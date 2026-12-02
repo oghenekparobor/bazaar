@@ -21,7 +21,8 @@ export function GameCanvas() {
         width: WORLD.width,
         height: WORLD.height,
         backgroundColor: "#9cc46b",
-        scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+        // The canvas fills the screen; MarketScene's camera frames the market for its shape (phone or desktop).
+        scale: { mode: Phaser.Scale.RESIZE },
         scene: [MarketScene],
       });
     })();

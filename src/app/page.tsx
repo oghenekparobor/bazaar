@@ -19,7 +19,7 @@ export default function Home() {
   return (
     <WalletProviders>
       <WalletBridge />
-      <main className="relative h-screen w-screen overflow-hidden bg-[#9cc46b]">
+      <main className="relative h-dvh w-screen overflow-hidden bg-[#9cc46b]">
         <GameCanvas />
         <Hud />
         <TripPanel />

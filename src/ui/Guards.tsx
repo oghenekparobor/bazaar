@@ -62,7 +62,7 @@ function GuardButton({
         <span className="block text-xs font-normal opacity-75">{set != null ? price(set) : "not set"}</span>
       </button>
       {open && (
-        <div className="absolute bottom-full left-1/2 mb-2 w-72 -translate-x-1/2 whitespace-normal rounded-lg bg-amber-50 p-3 text-stone-900 shadow-xl">
+        <div className="fixed inset-x-3 bottom-36 z-20 whitespace-normal rounded-lg bg-amber-50 p-3 text-stone-900 shadow-xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-1/2 sm:mb-2 sm:w-72 sm:-translate-x-1/2">
           <p className="mb-2 text-xs text-stone-600">
             {kind === "gutter"
               ? "Dig a gutter to drain the water away. If the price reaches it, the trader packs up and leaves with what is left (stop loss)."

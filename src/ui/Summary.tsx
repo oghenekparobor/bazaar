@@ -29,8 +29,8 @@ export function Summary() {
 
   const washed = ending.reason === "liquidated";
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-      <section className="w-96 rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/30">
+      <section className="w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
         <h2 className={`text-2xl font-bold ${washed ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
         <p className="mb-4 mt-1 text-sm text-stone-600">
           {GOOD_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? "full crates (long)" : "IOU crates (short)"}.{" "}

@@ -110,6 +110,9 @@ export class MarketScene extends Phaser.Scene {
     this.trader = this.add.image(HOME.door.x, HOME.door.y, "trader-idle").setOrigin(0.5, 1);
     this.trader.setDepth(this.trader.y);
 
+    this.fitCamera();
+    this.scale.on("resize", () => this.fitCamera());
+
     // Mirror the store: apply now, then on every change.
     this.apply(gameStore.getState(), null);
     this.unsubscribe = gameStore.subscribe((s, prev) => this.apply(s, prev));
@@ -249,6 +252,32 @@ export class MarketScene extends Phaser.Scene {
         onComplete: () => c.destroy(),
       });
     }
+  }
+
+  // --- camera: frame the market for the screen it is on ---
+
+  /**
+   * Wide screens see the whole world, as before. Tall (phone) screens zoom in on home, the watchtower and the
+   * stalls, and sit the market in the upper part of the screen: the HUD is on top and the trip panel slides up
+   * from the bottom. The flood edge is then partly off screen; the storm drifts in from that side.
+   */
+  private fitCamera() {
+    const cam = this.cameras.main;
+    const { width: w, height: h } = this.scale.gameSize;
+    const portrait = h > w;
+    const focus = portrait ? { x: 125, y: 60, w: 940, h: 770 } : { x: 0, y: 0, w: WORLD.width, h: WORLD.height };
+    const zoom = Math.min(w / focus.w, h / focus.h);
+    cam.setZoom(zoom);
+    const cx = focus.x + focus.w / 2;
+    // Portrait: top of the focus just under the HUD (~110 px), the rest of the screen below it for the panel.
+    const cy = portrait ? focus.y - 110 / zoom + h / zoom / 2 : focus.y + focus.h / 2;
+    cam.centerOn(cx, cy);
+
+    // Zoomed far out (phones), the price tags and the coin label would be unreadable: grow them back toward
+    // their on-screen size. Tags stay at most ~2.2x so neighbours do not overlap.
+    const tagScale = Phaser.Math.Clamp(0.8 / zoom, 1, 2.2);
+    for (const g of GOODS) this.stalls[g]?.tag.setScale(tagScale);
+    this.chestLabel?.setScale(Phaser.Math.Clamp(0.6 / zoom, 1, 1.6));
   }
 
   // --- flood: clouds from 0.5, rain and rising water from 0.75, moving from the flood edge to the stall ---
@@ -467,15 +496,17 @@ export class MarketScene extends Phaser.Scene {
 
   private drawGround() {
     const g = this.add.graphics().setDepth(-1000);
-    g.fillStyle(0x9cc46b).fillRect(0, 0, WORLD.width, WORLD.height);
+    // Tall screens see past the world's edges, so the grass runs on beyond them.
+    const M = 900;
+    g.fillStyle(0x9cc46b).fillRect(-M, -M, WORLD.width + 2 * M, WORLD.height + 2 * M);
 
     // Isometric grass tiles: tile (i, j) sits at ((i - j) * W/2, (i + j) * H/2); (i + j) parity gives a true checker.
-    const span = Math.ceil((WORLD.width + WORLD.height * 2) / TILE_W) + 2;
+    const span = Math.ceil((WORLD.width + WORLD.height * 2 + 4 * M) / TILE_W) + 2;
     for (let i = -span; i <= span; i++) {
       for (let j = -span; j <= span; j++) {
         const x = WORLD.width / 2 + ((i - j) * TILE_W) / 2;
         const y = ((i + j) * TILE_H) / 2;
-        if (x < -TILE_W || x > WORLD.width + TILE_W || y < -TILE_H || y > WORLD.height + TILE_H) continue;
+        if (x < -M || x > WORLD.width + M || y < -M || y > WORLD.height + M) continue;
         g.fillStyle((i + j) % 2 === 0 ? 0x9cc46b : 0xa5cc75);
         this.diamond(g, x, y, TILE_W, TILE_H);
       }

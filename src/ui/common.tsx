@@ -2,7 +2,7 @@
 
 export function Panel({ children }: { children: React.ReactNode }) {
   return (
-    <aside className="absolute right-4 top-20 w-80 rounded-lg border border-stone-300 bg-amber-50/95 p-4 text-stone-900 shadow-lg">
+    <aside className="fixed inset-x-0 bottom-0 z-10 max-h-[55dvh] overflow-y-auto rounded-t-xl border border-stone-300 bg-amber-50/95 p-4 text-stone-900 shadow-lg sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-20 sm:max-h-[calc(100dvh-6rem)] sm:w-80 sm:rounded-lg">
       {children}
     </aside>
   );

@@ -42,7 +42,7 @@ export function LoadCoinsDialog() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="load-title"
-        className="w-96 rounded-lg bg-amber-50 p-5 text-stone-900 shadow-xl"
+        className="w-[calc(100vw-2rem)] max-w-sm rounded-lg bg-amber-50 p-5 text-stone-900 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-baseline justify-between">

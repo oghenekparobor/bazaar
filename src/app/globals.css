@@ -24,3 +24,15 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Phones: a smaller wallet button so it shares the top row with the mode switch. */
+@media (max-width: 639px) {
+  .wallet-adapter-button {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .wallet-adapter-button-start-icon {
+    margin-right: 6px;
+  }
+}

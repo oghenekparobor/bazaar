@@ -17,7 +17,7 @@ export function LiveWarning() {
   const { acceptLiveWarning, dismissLiveWarning } = gameStore.getState();
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
-      <div role="dialog" aria-modal="true" aria-labelledby="live-warning-title" className="w-96 rounded-lg bg-amber-50 p-5 text-stone-900 shadow-xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="live-warning-title" className="w-[calc(100vw-2rem)] max-w-sm rounded-lg bg-amber-50 p-5 text-stone-900 shadow-xl">
         <h2 id="live-warning-title" className="mb-2 text-xl font-bold text-red-700">
           Live uses real money
         </h2>

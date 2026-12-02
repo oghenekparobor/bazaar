@@ -135,7 +135,7 @@ export function TripPanel() {
       )}
       {!paper && !needCoins && <p className="mb-2 text-xs text-red-700">Live: your wallet will ask you to approve this order.</p>}
       <button
-        className="w-full rounded bg-amber-600 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
+        className="sticky bottom-0 w-full rounded bg-amber-600 py-2 font-bold text-white shadow-[0_-8px_12px_-4px_rgba(255,251,235,0.95)] hover:bg-amber-500 disabled:bg-amber-300 sm:static sm:shadow-none"
         disabled={!canSend}
         onClick={() => {
           if (coins !== trip.coins) setTrip({ coins });

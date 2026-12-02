@@ -46,18 +46,18 @@ export function Watchtower() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="watchtower-title"
-        className="w-[720px] max-w-[95vw] rounded-lg bg-amber-50 p-4 text-stone-900 shadow-xl"
+        className="w-[720px] max-w-[calc(100vw-1rem)] rounded-lg bg-amber-50 p-3 text-stone-900 shadow-xl sm:p-4"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <h2 id="watchtower-title" className="text-lg font-bold">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="watchtower-title" className="text-base font-bold sm:text-lg">
             From the watchtower · last 60 minutes
           </h2>
           <div className="flex items-center gap-1">
             {GOODS.map((g) => (
               <button
                 key={g}
-                className={`rounded px-2 py-1 text-sm capitalize ${g === good ? "bg-stone-800 text-white" : "hover:bg-stone-200"}`}
+                className={`rounded px-2 py-1 text-xs capitalize sm:text-sm ${g === good ? "bg-stone-800 text-white" : "hover:bg-stone-200"}`}
                 onClick={() => setPicked(g)}
               >
                 {GOOD_NAME[g]} · {g}
@@ -91,7 +91,6 @@ function Chart({ good }: { good: Good }) {
     const el = box.current;
     if (!el) return;
     const c = createChart(el, {
-      height: 320,
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "#fffbeb" }, textColor: "#44403c" },
       grid: { vertLines: { color: "#f5f5f4" }, horzLines: { color: "#f5f5f4" } },
@@ -194,7 +193,7 @@ function Chart({ good }: { good: Good }) {
 
   return (
     <div>
-      <div ref={box} className="h-80 w-full" />
+      <div ref={box} className="h-56 w-full sm:h-80" />
       <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-stone-600">
         {status === "loading" && <span>Loading the last hour…</span>}
         {status === "failed" && <span className="text-red-700">Could not load the last hour from Phoenix. Live prices still show.</span>}

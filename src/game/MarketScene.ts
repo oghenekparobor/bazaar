@@ -7,7 +7,7 @@ import { GOODS, type Good } from "@/engine/types";
 import { gameStore, type GameStore } from "@/store/gameStore";
 import type { StallView as StallScene } from "./mapping";
 import {
-  FIRE_EDGE,
+  FLOOD_EDGE,
   GOOD_NAME,
   HOME,
   SQUARE,
@@ -16,7 +16,7 @@ import {
   WORLD,
   buyerSlot,
   chestSpot,
-  fireFront,
+  floodFront,
   pathToStall,
   stallFront,
   type Point,
@@ -44,12 +44,15 @@ export class MarketScene extends Phaser.Scene {
   private chestLabel!: Phaser.GameObjects.Text;
   private shownPnl = 0;
   private pnlTween: Phaser.Tweens.Tween | null = null;
-  private fire!: Phaser.GameObjects.Container;
-  private smoke: Phaser.GameObjects.Image[] = [];
-  private flames: Phaser.GameObjects.Image[] = [];
-  private fireTween: Phaser.Tweens.Tween | null = null;
-  private firebreak!: Phaser.GameObjects.Image;
-  private firebreakAt: number | null = null; // 0..1 along the fire's path
+  /** The storm front: clouds above, rain below them. Moves from the flood edge toward the stall. */
+  private flood!: Phaser.GameObjects.Container;
+  private clouds: Phaser.GameObjects.Image[] = [];
+  private rain: Phaser.GameObjects.Image[] = [];
+  /** Rising water on the ground under the storm front. */
+  private water!: Phaser.GameObjects.Image;
+  private floodTween: Phaser.Tweens.Tween | null = null;
+  private gutter!: Phaser.GameObjects.Image;
+  private gutterAt: number | null = null; // 0..1 along the flood's path
   private bell!: Phaser.GameObjects.Image;
   private bellSwing: Phaser.Tweens.Tween | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -77,7 +80,7 @@ export class MarketScene extends Phaser.Scene {
     this.add.image(HOME.hut.x, HOME.hut.y, "hut").setOrigin(0.5, 1).setDepth(HOME.hut.y);
     this.add.image(HOME.vault.x, HOME.vault.y, "vault").setOrigin(0.5, 1).setDepth(HOME.vault.y);
     this.add
-      .text(FIRE_EDGE.x, FIRE_EDGE.y, "fire edge", { fontSize: "12px", color: "#7a2e0e" })
+      .text(FLOOD_EDGE.x, FLOOD_EDGE.y, "flood edge", { fontSize: "12px", color: "#1f4e79" })
       .setOrigin(0.5)
       .setAlpha(0.6);
 
@@ -95,9 +98,9 @@ export class MarketScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setVisible(false);
 
-    this.firebreak = this.add.image(0, 0, "firebreak").setDepth(8_999).setAlpha(0);
+    this.gutter = this.add.image(0, 0, "gutter").setDepth(8_999).setAlpha(0);
     this.bell = this.add.image(0, 0, "bell-hanging").setOrigin(0.5, 0).setAlpha(0);
-    this.makeFire();
+    this.makeStorm();
 
     this.trader = this.add.image(HOME.door.x, HOME.door.y, "trader-idle").setOrigin(0.5, 1);
     this.trader.setDepth(this.trader.y);
@@ -116,8 +119,8 @@ export class MarketScene extends Phaser.Scene {
     if (!prev || s.trader.phase !== prev.trader.phase) this.onTraderPhase(s, prev);
     if (!prev || s.stall !== prev.stall || s.trader.phase !== prev.trader.phase) this.updateStall(s);
     if (prev && s.ending !== prev.ending && s.ending) {
-      if (s.ending.reason === "liquidated") this.burnDown(s.ending.good);
-      else if (s.ending.reason === "firebreak") this.firebreakHeld(s.ending.good);
+      if (s.ending.reason === "liquidated") this.washAway(s.ending.good);
+      else if (s.ending.reason === "gutter") this.gutterHeld(s.ending.good);
       else if (s.ending.reason === "bell") this.bellRang();
     }
   }
@@ -128,29 +131,29 @@ export class MarketScene extends Phaser.Scene {
     this.updateCrowd(view);
     this.updateChest(view);
     this.updateGuards(view);
-    this.updateFire(view);
+    this.updateFlood(view);
   }
 
-  // --- firebreak (a dug line across the fire's path) and bell (hung on the stall) ---
+  // --- gutter (a dug channel across the flood's path) and bell (hung on the stall) ---
 
   private updateGuards(view: StallScene | null) {
-    const at = view?.guards.firebreak ?? null;
+    const at = view?.guards.gutter ?? null;
     if (view && at != null) {
-      const p = fireFront(view.good, at);
-      const a = fireFront(view.good, 0);
-      const b = fireFront(view.good, 1);
+      const p = floodFront(view.good, at);
+      const a = floodFront(view.good, 0);
+      const b = floodFront(view.good, 1);
       // Lie across the path along whichever isometric axis is most nearly perpendicular to it.
       const path = Math.atan2(b.y - a.y, b.x - a.x);
       const iso = Math.atan2(1, 2);
       const angle = [iso, -iso].reduce((best, c) => (Math.abs(Math.sin(c - path)) > Math.abs(Math.sin(best - path)) ? c : best));
-      if (this.firebreakAt == null) this.firebreak.setScale(0.2, 1);
-      this.firebreak.setPosition(p.x, p.y).setRotation(angle);
-      this.tweens.add({ targets: this.firebreak, alpha: 1, scaleX: FIREBREAK_SCALE, duration: 500, ease: "Back.easeOut" });
-    } else if (this.firebreakAt != null && !this.endingGuard) {
-      this.tweens.add({ targets: this.firebreak, alpha: 0, duration: 400 });
+      if (this.gutterAt == null) this.gutter.setScale(0.2, 1);
+      this.gutter.setPosition(p.x, p.y).setRotation(angle);
+      this.tweens.add({ targets: this.gutter, alpha: 1, scaleX: GUTTER_SCALE, duration: 500, ease: "Back.easeOut" });
+    } else if (this.gutterAt != null && !this.endingGuard) {
+      this.tweens.add({ targets: this.gutter, alpha: 0, duration: 400 });
     }
-    this.firebreakAt = at;
-    if (at != null) this.lastFirebreakAt = at;
+    this.gutterAt = at;
+    if (at != null) this.lastGutterAt = at;
 
     const bell = !!view?.guards.bell;
     if (view && bell) {
@@ -167,36 +170,45 @@ export class MarketScene extends Phaser.Scene {
     }
   }
 
-  /** Set while an ending animation owns the firebreak or bell, so the stall closing does not hide them early. */
+  /** Set while an ending animation owns the gutter or bell, so the stall closing does not hide them early. */
   private endingGuard = false;
-  private lastFirebreakAt: number | null = null;
+  private lastGutterAt: number | null = null;
 
-  /** Firebreak held: the fire runs up to the line and dies there; the line stays a moment, then fades. */
-  private firebreakHeld(good: Good) {
-    const at = this.lastFirebreakAt ?? 0.5;
-    const stop = fireFront(good, Math.max(0, at - 0.06));
+  /** Gutter held: the storm stops at the gutter, the rain ends and the water drains away through the channel. */
+  private gutterHeld(good: Good) {
+    const at = this.lastGutterAt ?? 0.5;
+    const stop = floodFront(good, Math.max(0, at - 0.06));
     this.endingGuard = true;
-    this.tweens.killTweensOf(this.fire);
-    this.tweens.killTweensOf(this.firebreak);
-    this.firebreak.setAlpha(1).setScale(FIREBREAK_SCALE, 1);
-    for (const f of this.flames) f.setVisible(true);
-    this.fireTween = null;
-    this.tweens.add({
-      targets: this.fire,
-      x: stop.x,
-      y: stop.y,
-      alpha: 1,
-      duration: 500,
-      onComplete: () => {
-        for (const f of this.flames) f.setVisible(false); // flames die at the line, smoke lingers
-        this.tweens.add({
-          targets: [this.fire, this.firebreak],
-          alpha: 0,
-          delay: 1800,
-          duration: 1000,
-          onComplete: () => (this.endingGuard = false),
-        });
-      },
+    this.tweens.killTweensOf([this.flood, this.water, this.gutter]);
+    this.gutter.setAlpha(1).setScale(GUTTER_SCALE, 1);
+    this.showRain(true);
+    this.floodTween = null;
+    this.water.setVisible(true).setAlpha(0.9);
+    this.tweens.add({ targets: [this.flood, this.water], x: stop.x, y: stop.y, alpha: 1, duration: 500 });
+    this.tweens.add({ targets: this.water, scaleX: 1.2, scaleY: 1.2, duration: 500 });
+    this.time.delayedCall(600, () => {
+      this.showRain(false);
+      // Water runs into the channel: the pool shrinks toward the gutter and the channel fills blue for a moment.
+      const g = this.gutter;
+      this.tweens.add({ targets: this.water, x: g.x, y: g.y, scaleX: 0.05, scaleY: 0.05, alpha: 0.2, duration: 1400, ease: "Quad.easeIn" });
+      this.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: 1400,
+        yoyo: true,
+        onUpdate: (t) => g.setTint(Phaser.Display.Color.GetColor(...lerpRgb(0xffffff, 0x8fc1f0, t.getValue() ?? 0))),
+        onComplete: () => g.clearTint(),
+      });
+      this.tweens.add({
+        targets: [this.flood, this.gutter],
+        alpha: 0,
+        delay: 2200,
+        duration: 1000,
+        onComplete: () => {
+          this.water.setVisible(false);
+          this.endingGuard = false;
+        },
+      });
     });
   }
 
@@ -234,61 +246,79 @@ export class MarketScene extends Phaser.Scene {
     }
   }
 
-  // --- fire: smoke from 0.5, flames from 0.75, advancing from the fire edge to the stall ---
+  // --- flood: clouds from 0.5, rain and rising water from 0.75, moving from the flood edge to the stall ---
 
-  private makeFire() {
-    this.fire = this.add.container(FIRE_EDGE.x, FIRE_EDGE.y).setDepth(9_000).setAlpha(0);
+  private makeStorm() {
+    this.water = this.add.image(FLOOD_EDGE.x, FLOOD_EDGE.y, "flood-water").setOrigin(0.5, 0.75).setDepth(8_990).setVisible(false);
+    this.flood = this.add.container(FLOOD_EDGE.x, FLOOD_EDGE.y).setDepth(9_000).setAlpha(0);
     const offsets = [
-      { x: -50, y: 10 },
-      { x: 0, y: -10 },
-      { x: 50, y: 12 },
+      { x: -55, y: -150 },
+      { x: 0, y: -170 },
+      { x: 55, y: -148 },
     ];
     for (const o of offsets) {
-      const smoke = this.add.image(o.x, o.y - 30, "fire-smoke").setOrigin(0.5, 1);
-      const flame = this.add.image(o.x, o.y, "fire-flames").setOrigin(0.5, 1).setVisible(false);
-      this.fire.add([smoke, flame]);
-      this.smoke.push(smoke);
-      this.flames.push(flame);
-      // Idle motion: smoke drifts up and fades, flames flicker.
-      this.tweens.add({ targets: smoke, y: o.y - 60, alpha: 0.4, duration: 1600 + Math.random() * 600, yoyo: true, repeat: -1 });
-      this.tweens.add({
-        targets: flame,
-        scaleY: 1.18,
-        scaleX: 0.92,
-        duration: 220 + Math.random() * 120,
-        yoyo: true,
-        repeat: -1,
-      });
+      const rain = this.add.image(o.x, o.y + 70, "storm-rain").setOrigin(0.5, 0).setVisible(false);
+      const cloud = this.add.image(o.x, o.y, "storm-clouds").setOrigin(0.5, 0.5);
+      this.flood.add([rain, cloud]);
+      this.clouds.push(cloud);
+      this.rain.push(rain);
+      // Idle motion: clouds drift, rain falls.
+      this.tweens.add({ targets: cloud, x: o.x + 12, duration: 1800 + Math.random() * 800, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+      this.tweens.add({ targets: rain, y: o.y + 92, alpha: 0.5, duration: 380 + Math.random() * 120, repeat: -1 });
     }
   }
 
-  private updateFire(view: StallScene | null) {
-    const stage = view?.fire.stage ?? "none";
+  private showRain(on: boolean) {
+    for (const r of this.rain) r.setVisible(on);
+  }
+
+  private updateFlood(view: StallScene | null) {
+    const stage = view?.flood.stage ?? "none";
     if (!view || stage === "none") {
-      if (!this.endingGuard) this.tweens.add({ targets: this.fire, alpha: 0, duration: 600 });
+      if (!this.endingGuard) {
+        this.tweens.add({ targets: this.flood, alpha: 0, duration: 600 });
+        this.tweens.add({ targets: this.water, alpha: 0, duration: 600, onComplete: () => this.water.setVisible(false) });
+      }
       return;
     }
-    const limit = view.guards.firebreak != null ? Math.max(0, view.guards.firebreak - 0.06) : 1;
-    const to = fireFront(view.good, Math.min(view.fire.value, limit));
-    for (const f of this.flames) f.setVisible(stage === "flames" || stage === "burning");
-    this.fireTween?.stop();
-    this.fireTween = this.tweens.add({ targets: this.fire, x: to.x, y: to.y, alpha: 1, duration: 800, ease: "Sine.easeOut" });
+    // The storm never crosses a dug gutter while it holds.
+    const limit = view.guards.gutter != null ? Math.max(0, view.guards.gutter - 0.06) : 1;
+    const to = floodFront(view.good, Math.min(view.flood.value, limit));
+    const raining = stage === "rain" || stage === "washed";
+    this.showRain(raining);
+    this.floodTween?.stop();
+    this.floodTween = this.tweens.add({ targets: this.flood, x: to.x, y: to.y, alpha: 1, duration: 800, ease: "Sine.easeOut" });
+
+    // Water rises from 0.75 (small pool) to 1 (a pool as wide as a stall).
+    if (raining) {
+      const size = 0.5 + Math.min(1, (view.flood.value - 0.75) / 0.25) * 0.9;
+      if (!this.water.visible) this.water.setVisible(true).setAlpha(0).setScale(0.3).setPosition(to.x, to.y);
+      this.tweens.add({ targets: this.water, x: to.x, y: to.y, scaleX: size, scaleY: size, alpha: 0.9, duration: 800, ease: "Sine.easeOut" });
+    } else if (this.water.visible) {
+      this.tweens.add({ targets: this.water, alpha: 0, duration: 600, onComplete: () => this.water.setVisible(false) });
+    }
   }
 
-  /** Liquidated: the fire reaches the stall, it burns, and stays burnt until the next trip. */
-  private burnDown(good: Good) {
+  /** Liquidated: the water reaches the stall, floods it, and leaves it washed away until the next trip. */
+  private washAway(good: Good) {
     const stall = this.stalls[good].sprite;
-    const at = fireFront(good, 1);
-    for (const f of this.flames) f.setVisible(true);
-    this.tweens.killTweensOf(this.fire); // cancel the fade-out started when the stall closed
-    this.fireTween = null;
-    this.tweens.add({ targets: this.fire, x: at.x, y: at.y, alpha: 1, duration: 400 });
-    stall.setTexture("stall-burning");
-    const engulf = this.add.image(stall.x, stall.y, "fire-engulf").setOrigin(0.5, 1).setDepth(stall.depth + 3);
-    this.tweens.add({ targets: engulf, scaleY: 1.25, duration: 180, yoyo: true, repeat: 10 });
+    const at = floodFront(good, 1);
+    this.showRain(true);
+    this.tweens.killTweensOf([this.flood, this.water]); // cancel the fade-out started when the stall closed
+    this.floodTween = null;
+    this.tweens.add({ targets: this.flood, x: at.x, y: at.y, alpha: 1, duration: 400 });
+    stall.setTexture("stall-flooding");
+    this.water.setVisible(true).setAlpha(0.9).setPosition(stall.x, stall.y + 10).setDepth(stall.depth + 3);
+    this.tweens.add({ targets: this.water, scaleX: 1.8, scaleY: 1.6, duration: 1200, ease: "Sine.easeOut" });
     this.time.delayedCall(2600, () => {
-      stall.setTexture("stall-burnt");
-      this.tweens.add({ targets: [engulf, this.fire], alpha: 0, duration: 900, onComplete: () => engulf.destroy() });
+      stall.setTexture("stall-washed");
+      this.showRain(false);
+      this.tweens.add({
+        targets: [this.water, this.flood],
+        alpha: 0,
+        duration: 1200,
+        onComplete: () => this.water.setVisible(false).setDepth(8_990),
+      });
     });
   }
 
@@ -359,7 +389,7 @@ export class MarketScene extends Phaser.Scene {
   private onTraderPhase(s: GameStore, prev: GameStore | null) {
     const { phase, good, load, side } = s.trader;
     if (phase === "walking-out" && good) {
-      for (const g of GOODS) this.stalls[g].sprite.setTexture("stall-closed"); // clear any burnt stall
+      for (const g of GOODS) this.stalls[g].sprite.setTexture("stall-closed"); // rebuild any washed-away stall
       this.walk(pathToStall(good), `trader-${load}`);
     } else if (phase === "at-stall" && good) {
       // Arrived by walking, or restored from a save straight onto the stall.
@@ -457,9 +487,9 @@ export class MarketScene extends Phaser.Scene {
     for (let i = 1; i < road.length; i++) g.lineBetween(road[i - 1].x, road[i - 1].y, road[i].x, road[i].y);
     for (const p of road) g.fillStyle(0xc9a66b).fillCircle(p.x, p.y, 17);
 
-    // Scorched corner where the fire will come from.
-    g.fillStyle(0x6b5a3a, 0.35);
-    this.diamond(g, FIRE_EDGE.x, FIRE_EDGE.y + 30, 320, 160);
+    // Low, muddy corner where the flood will come from.
+    g.fillStyle(0x4f6b7a, 0.35);
+    this.diamond(g, FLOOD_EDGE.x, FLOOD_EDGE.y + 30, 320, 160);
   }
 
   private diamondPoints(cx: number, cy: number, w: number, h: number) {
@@ -476,8 +506,14 @@ export class MarketScene extends Phaser.Scene {
   }
 }
 
-/** The dug line is drawn a little shorter than the sprite so it does not reach across neighbouring stalls. */
-const FIREBREAK_SCALE = 0.7;
+/** The dug channel is drawn a little shorter than the sprite so it does not reach across neighbouring stalls. */
+const GUTTER_SCALE = 0.7;
+
+/** Blend two 0xRRGGBB colours, t = 0..1. */
+const lerpRgb = (a: number, b: number, t: number): [number, number, number] => {
+  const ch = (c: number, s: number) => (c >> s) & 0xff;
+  return [16, 8, 0].map((sh) => Math.round(ch(a, sh) + (ch(b, sh) - ch(a, sh)) * t)) as [number, number, number];
+};
 
 const formatUsdc = (x: number) => {
   const sign = x > 0.005 ? "+" : x < -0.005 ? "−" : "";

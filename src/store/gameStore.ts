@@ -34,7 +34,7 @@ export interface GameStore {
   selectedGood: Good | null;
   trip: { side: Side; coins: number; load: LoadSize };
   trader: { phase: TraderPhase; good: Good | null; load: LoadSize; side: Side };
-  /** What the scene draws at the open stall: crowd, chest, fire. null when no position. */
+  /** What the scene draws at the open stall: crowd, chest, flood. null when no position. */
   stall: StallView | null;
   /** The last finished trade, for the summary. */
   ending: Ending | null;
@@ -45,8 +45,8 @@ export interface GameStore {
   setTrip(patch: Partial<GameStore["trip"]>): void;
   sendTrader(): Promise<void>;
   packUp(): Promise<void>;
-  /** Firebreak preset: share f of the loaded coins the player accepts losing (null removes it). */
-  setFirebreak(f: number | null): Promise<void>;
+  /** Gutter preset: share f of the loaded coins the player accepts losing (null removes it). */
+  setGutter(f: number | null): Promise<void>;
   /** Bell preset: share g of the loaded coins the player wants to gain (null removes it). */
   setBell(g: number | null): Promise<void>;
   /** Called by the scene when a walk tween finishes. */
@@ -109,11 +109,11 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     }
   },
 
-  setFirebreak: async (f) => {
+  setGutter: async (f) => {
     const p = engine?.getState().position;
     if (!engine || !p) return;
     try {
-      await engine.setFirebreak(f == null ? null : stopPrice(p.side, p.entryPrice, p.leverage, f));
+      await engine.setGutter(f == null ? null : stopPrice(p.side, p.entryPrice, p.leverage, f));
     } catch {
       /* message is in state.error */
     }
@@ -176,7 +176,7 @@ function onEngineState(next: EngineState) {
     patch.trader = { phase: "at-stall", good: pos.good, load: loadForLeverage(pos.leverage), side: pos.side };
   }
 
-  // The position ended (pack up, bell, firebreak or fire): record it and walk home.
+  // The position ended (pack up, bell, gutter or flood): record it and walk home.
   const was = prev?.position;
   if (was && !pos && next.lastClose) {
     patch.ending = {

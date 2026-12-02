@@ -4,7 +4,7 @@
 // and, while a position is open, a bottom bar with the plain numbers and Pack up.
 // Paper/Live switch and wallet button arrive in step 13.
 
-import { distanceToFirePct } from "@/engine/math";
+import { distanceToFloodPct } from "@/engine/math";
 import { GOOD_NAME } from "@/game/layout";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { money, price, signedMoney } from "./common";
@@ -69,7 +69,7 @@ export function Hud() {
               {signedMoney(p.unrealizedPnl)}
             </p>
           </div>
-          <Stat label="Fire in" value={fireDistance(p.side, p.markPrice, p.liqPrice)} />
+          <Stat label="Flood in" value={floodDistance(p.side, p.markPrice, p.liqPrice)} />
           <Guards position={p} disabled={phase !== "at-stall" || !!engine.busy} />
           <button
             className="rounded bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
@@ -93,7 +93,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const fireDistance = (side: "long" | "short", mark: number, liq: number) => {
-  const d = distanceToFirePct(side, mark, liq);
-  return d == null ? "no fire" : `${d.toFixed(2)}% away`;
+const floodDistance = (side: "long" | "short", mark: number, liq: number) => {
+  const d = distanceToFloodPct(side, mark, liq);
+  return d == null ? "no flood" : `${d.toFixed(2)}% away`;
 };

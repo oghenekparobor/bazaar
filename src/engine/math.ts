@@ -10,8 +10,8 @@ export const MAINTENANCE_MARGIN = 0.01;
 export const LOAD_SIZES = { backpack: 1, cart: 5, caravan: 20 } as const;
 export type LoadSize = keyof typeof LOAD_SIZES;
 
-/** Share of loaded coins the player accepts losing (firebreak) or wants to gain (bell). */
-export const FIREBREAK_PRESETS = [0.25, 0.5, 0.75] as const;
+/** Share of loaded coins the player accepts losing (gutter) or wants to gain (bell). */
+export const GUTTER_PRESETS = [0.25, 0.5, 0.75] as const;
 export const BELL_PRESETS = [0.25, 0.5, 1.0] as const;
 
 /** Leverage actually used: the load size, capped at the market maximum. */
@@ -31,18 +31,18 @@ export const liqPrice = (side: Side, entry: number, leverage: number, m = MAINTE
   side === "long" ? entry * (1 - 1 / leverage + m) : entry * (1 + 1 / leverage - m);
 
 /**
- * Fire: adverse move so far / adverse move to liquidation, clamped 0..1.
+ * Flood: adverse move so far / adverse move to liquidation, clamped 0..1.
  * Returns 0 when there is no meaningful liquidation price (Phoenix reports -1 when none,
  * and a long's liquidation price can be ≤ 0 at low leverage).
  */
-export const fire = (side: Side, entry: number, mark: number, liq: number) => {
+export const flood = (side: Side, entry: number, mark: number, liq: number) => {
   const distance = side === "long" ? entry - liq : liq - entry;
   if (!(liq > 0) || !(distance > 0)) return 0;
   const adverse = side === "long" ? entry - mark : mark - entry;
   return clamp01(adverse / distance);
 };
 
-/** Firebreak (stop loss) price for losing share f of the loaded coins. */
+/** Gutter (stop loss) price for losing share f of the loaded coins. */
 export const stopPrice = (side: Side, entry: number, leverage: number, f: number) =>
   side === "long" ? entry * (1 - f / leverage) : entry * (1 + f / leverage);
 
@@ -54,8 +54,8 @@ export const takeProfitPrice = (side: Side, entry: number, leverage: number, g: 
 export const bellHit = (side: Side, mark: number, tp: number | null) =>
   tp != null && (side === "long" ? mark >= tp : mark <= tp);
 
-/** True when the mark has reached the firebreak (stop loss). */
-export const firebreakHit = (side: Side, mark: number, stop: number | null) =>
+/** True when the mark has reached the gutter (stop loss). */
+export const gutterHit = (side: Side, mark: number, stop: number | null) =>
   stop != null && (side === "long" ? mark <= stop : mark >= stop);
 
 /** True when the mark has reached the liquidation price. */
@@ -63,7 +63,7 @@ export const liquidationHit = (side: Side, mark: number, liq: number) =>
   liq > 0 && (side === "long" ? mark <= liq : mark >= liq);
 
 /** Percent move left before liquidation, for the HUD. null when there is no liquidation price. */
-export const distanceToFirePct = (side: Side, mark: number, liq: number) => {
+export const distanceToFloodPct = (side: Side, mark: number, liq: number) => {
   if (!(liq > 0) || !(mark > 0)) return null;
   const d = side === "long" ? (mark - liq) / mark : (liq - mark) / mark;
   return Math.max(0, d * 100);

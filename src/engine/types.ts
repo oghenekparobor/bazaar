@@ -4,7 +4,7 @@
 export type Good = "SOL" | "BTC" | "ETH";
 export type Side = "long" | "short";
 export type Mode = "paper" | "live";
-export type CloseReason = "manual" | "firebreak" | "bell" | "liquidated";
+export type CloseReason = "manual" | "gutter" | "bell" | "liquidated";
 
 export const GOODS: readonly Good[] = ["SOL", "BTC", "ETH"];
 
@@ -47,7 +47,7 @@ export interface TradingEngine {
   loadCoins(usdc: number): Promise<void>; // deposit; first-time setup in live
   takeCoinsHome(usdc: number): Promise<void>; // withdraw
   open(params: OpenParams): Promise<void>;
-  setFirebreak(price: number | null): Promise<void>;
+  setGutter(price: number | null): Promise<void>;
   setBell(price: number | null): Promise<void>;
   close(): Promise<void>;
   dispose(): void;

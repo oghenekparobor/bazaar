@@ -6,10 +6,10 @@
 import { useEffect, useState } from "react";
 import {
   BELL_PRESETS,
-  FIREBREAK_PRESETS,
+  GUTTER_PRESETS,
   LOAD_SIZES,
-  distanceToFirePct,
-  fire,
+  distanceToFloodPct,
+  flood,
   stopPrice,
   takeProfitPrice,
   type LoadSize,
@@ -17,7 +17,7 @@ import {
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type PriceTick, type Side } from "@/engine/types";
-import { chestStep, chestTone, crowdMood, crowdSize, fireStage } from "@/game/mapping";
+import { chestStep, chestTone, crowdMood, crowdSize, floodStage } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 
 const API_URL = process.env.NEXT_PUBLIC_PHOENIX_API_URL;
@@ -74,7 +74,7 @@ export default function DebugPage() {
   const n = (x: number | null | undefined, d = 4) =>
     x == null || !Number.isFinite(x) ? "-" : x.toLocaleString("en-US", { maximumFractionDigits: d });
 
-  const fireValue = p ? fire(p.side, p.entryPrice, p.markPrice, p.liqPrice) : 0;
+  const floodValue = p ? flood(p.side, p.entryPrice, p.markPrice, p.liqPrice) : 0;
   const tick = p ? ticks[p.good] : undefined;
 
   return (
@@ -185,10 +185,10 @@ export default function DebugPage() {
                     ["mark", n(p.markPrice)],
                     ["liq price", n(p.liqPrice)],
                     ["unrealized pnl", `${n(p.unrealizedPnl, 6)} USDC`],
-                    ["firebreak (stop)", n(p.stopPrice)],
+                    ["gutter (stop)", n(p.stopPrice)],
                     ["bell (take profit)", n(p.takeProfitPrice)],
-                    ["fire", `${fireValue.toFixed(4)} → ${fireStage(fireValue)}`],
-                    ["distance to fire", `${n(distanceToFirePct(p.side, p.markPrice, p.liqPrice), 3)}%`],
+                    ["flood", `${floodValue.toFixed(4)} → ${floodStage(floodValue)}`],
+                    ["distance to flood", `${n(distanceToFloodPct(p.side, p.markPrice, p.liqPrice), 3)}%`],
                     ["crowd", `${crowdSize(tick?.change60s ?? 0)} buyers, ${crowdMood(p.side, tick?.change60s ?? 0)}`],
                     ["chest", `step ${chestStep(p.collateralUsdc, p.unrealizedPnl)}/4, ${chestTone(p.unrealizedPnl)}`],
                   ] as const
@@ -201,16 +201,16 @@ export default function DebugPage() {
               </tbody>
             </table>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-24">Firebreak:</span>
-              {FIREBREAK_PRESETS.map((f) => {
+              <span className="w-24">Gutter:</span>
+              {GUTTER_PRESETS.map((f) => {
                 const price = stopPrice(p.side, p.entryPrice, p.leverage, f);
                 return (
-                  <button key={f} className={btn} onClick={act(() => engine.setFirebreak(price))}>
+                  <button key={f} className={btn} onClick={act(() => engine.setGutter(price))}>
                     lose {n(p.collateralUsdc * f, 2)} @ {n(price)}
                   </button>
                 );
               })}
-              <button className={btn} onClick={act(() => engine.setFirebreak(null))}>
+              <button className={btn} onClick={act(() => engine.setGutter(null))}>
                 clear
               </button>
             </div>

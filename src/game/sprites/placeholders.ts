@@ -10,7 +10,6 @@ const WOOD = 0x8b5a2b;
 const WOOD_DARK = 0x5e3b1a;
 const CLOTH = 0xd9a441;
 const SKIN = 0xf1c27d;
-const ASH = 0x3b3b3b;
 
 const person = (g: G, w: number, h: number, shirt: number) => {
   g.fillStyle(shirt).fillRoundedRect(w / 2 - 9, h * 0.38, 18, h * 0.42, 5);
@@ -40,13 +39,13 @@ const crates = (g: G, w: number, h: number, full: boolean) => {
   }
 };
 
-const flames = (g: G, w: number, h: number, big: boolean) => {
-  const n = big ? 5 : 3;
-  for (let i = 0; i < n; i++) {
-    const x = ((i + 0.5) * w) / n;
-    g.fillStyle(0xe8541e).fillTriangle(x - w / (n * 1.6), h, x + w / (n * 1.6), h, x, h * (big ? 0.05 : 0.2));
-    g.fillStyle(0xffc93c).fillTriangle(x - w / (n * 3), h, x + w / (n * 3), h, x, h * (big ? 0.4 : 0.5));
-  }
+const WATER = 0x3a7bd5;
+const WATER_LIGHT = 0x8fc1f0;
+
+/** Flood water: a flat isometric pool with a lighter ripple. */
+const water = (g: G, w: number, h: number, top: number) => {
+  g.fillStyle(WATER, 0.85).fillEllipse(w / 2, top + (h - top) / 2, w, h - top);
+  g.lineStyle(2, WATER_LIGHT, 0.9).strokeEllipse(w / 2, top + (h - top) / 2, w * 0.6, (h - top) * 0.5);
 };
 
 const DRAW: Record<SpriteKey, (g: G, w: number, h: number) => void> = {
@@ -82,14 +81,16 @@ const DRAW: Record<SpriteKey, (g: G, w: number, h: number) => void> = {
     awning(g, w, h, 0x6d4c9f, 0xffffff);
     crates(g, w, h, false);
   },
-  "stall-burning": (g, w, h) => {
+  "stall-flooding": (g, w, h) => {
     stallBase(g, w, h);
     awning(g, w, h, 0xcc3333, 0xffffff);
-    flames(g, w, h * 0.7, true);
+    water(g, w, h, h * 0.6);
   },
-  "stall-burnt": (g, w, h) => {
-    g.fillStyle(ASH).fillRect(10, h * 0.6, w - 20, h * 0.3);
-    g.fillStyle(0x1e1e1e).fillRect(14, h * 0.35, 6, h * 0.55).fillRect(w - 20, h * 0.45, 6, h * 0.45);
+  "stall-washed": (g, w, h) => {
+    // Only a tilted post and a few planks are left in a puddle.
+    g.fillStyle(WATER, 0.5).fillEllipse(w / 2, h * 0.85, w - 10, h * 0.25);
+    g.fillStyle(WOOD_DARK).fillRect(18, h * 0.45, 6, h * 0.42);
+    g.fillStyle(WOOD).fillRect(30, h * 0.78, 34, 6).fillRect(w - 52, h * 0.82, 28, 5);
   },
 
   "good-meat": (g, w, h) => {
@@ -118,14 +119,28 @@ const DRAW: Record<SpriteKey, (g: G, w: number, h: number) => void> = {
   "chest-3": (g, w, h) => chest(g, w, h, 3),
   "chest-4": (g, w, h) => chest(g, w, h, 4),
 
-  "fire-smoke": (g, w, h) => {
-    g.fillStyle(0x777777, 0.6).fillCircle(w * 0.35, h * 0.6, w * 0.25).fillCircle(w * 0.6, h * 0.4, w * 0.3);
+  "storm-clouds": (g, w, h) => {
+    g.fillStyle(0x5d6673, 0.9)
+      .fillCircle(w * 0.3, h * 0.6, w * 0.22)
+      .fillCircle(w * 0.55, h * 0.45, w * 0.28)
+      .fillCircle(w * 0.75, h * 0.62, w * 0.2);
+    g.fillStyle(0x4a525e, 0.9).fillRect(w * 0.12, h * 0.6, w * 0.76, h * 0.22);
   },
-  "fire-flames": (g, w, h) => flames(g, w, h, false),
-  "fire-engulf": (g, w, h) => flames(g, w, h, true),
+  "storm-rain": (g, w, h) => {
+    g.lineStyle(2, WATER_LIGHT, 0.9);
+    for (let i = 0; i < 9; i++) {
+      const x = 4 + ((i * 7) % (w - 8));
+      const y = (i * 13) % (h / 2);
+      g.lineBetween(x, y, x - 5, y + 16);
+      g.lineBetween(x + 3, y + h / 2, x - 2, y + h / 2 + 16);
+    }
+  },
+  "flood-water": (g, w, h) => water(g, w, h, h * 0.55),
 
-  firebreak: (g, w, h) => {
-    g.fillStyle(0x6b4f2a).fillRoundedRect(0, h / 3, w, h / 3, 4);
+  gutter: (g, w, h) => {
+    // A dug channel: dark earth with a lighter lip.
+    g.fillStyle(0x5a3f22).fillRoundedRect(0, h / 4, w, h / 2, 6);
+    g.fillStyle(0x3b2914).fillRoundedRect(4, h / 3, w - 8, h / 3, 4);
   },
   "bell-hanging": (g, w, h) => {
     g.fillStyle(WOOD_DARK).fillRect(w / 2 - 1, 0, 2, 10);

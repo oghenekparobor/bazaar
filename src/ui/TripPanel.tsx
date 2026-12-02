@@ -1,7 +1,7 @@
 "use client";
 
 // Trip panel (SPEC.md "Panels"): good, full or IOU crates, coins slider, load size,
-// then a plain-numbers summary (position size, where the fire starts, coins at risk). One button: Send trader.
+// then a plain-numbers summary (position size, where the flood takes the stall, coins at risk). One button: Send trader.
 
 import { LOAD_SIZES, effectiveLeverage, liqPrice, positionSize, type LoadSize } from "@/engine/math";
 import { GOOD_NAME } from "@/game/layout";
@@ -39,7 +39,7 @@ export function TripPanel() {
   const leverage = effectiveLeverage(LOAD_SIZES[trip.load], maxLev ?? LOAD_SIZES[trip.load]);
   const capped = leverage < LOAD_SIZES[trip.load];
   const size = mark ? positionSize(coins, leverage, mark) : null;
-  const fireAt = mark ? liqPrice(trip.side, mark, leverage) : null;
+  const floodAt = mark ? liqPrice(trip.side, mark, leverage) : null;
   const canSend = !!mark && coins > 0 && !engine?.position;
 
   const choice = (active: boolean) =>
@@ -112,8 +112,8 @@ export function TripPanel() {
         </dd>
         <dt className="text-stone-500">Worth</dt>
         <dd className="text-right font-medium">{money(coins * leverage)}</dd>
-        <dt className="text-stone-500">Fire starts at</dt>
-        <dd className="text-right font-medium">{fireAt != null && fireAt > 0 ? price(fireAt) : "never"}</dd>
+        <dt className="text-stone-500">Flood takes the stall at</dt>
+        <dd className="text-right font-medium">{floodAt != null && floodAt > 0 ? price(floodAt) : "never"}</dd>
         <dt className="text-stone-500">Coins at risk</dt>
         <dd className="text-right font-bold text-red-700">{money(coins)}</dd>
       </dl>

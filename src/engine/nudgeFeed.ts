@@ -1,5 +1,5 @@
 // Debug-only: a PriceFeed wrapper that shifts the live mark by a chosen percentage per good,
-// so firebreak, bell and liquidation can be tested without waiting for the market to move.
+// so gutter, bell and liquidation can be tested without waiting for the market to move.
 // The game only uses it when the page is opened with ?debug=1, and the HUD says so.
 
 import { PriceWindow } from "./priceFeed";

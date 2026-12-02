@@ -1,7 +1,7 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
-// Three rules: crowd means price, chest means money, fire means danger.
+// Three rules: crowd means price, chest means money, flood means danger.
 
-import { clamp01, fire } from "@/engine/math";
+import { clamp01, flood } from "@/engine/math";
 import type { Good, Position, Side } from "@/engine/types";
 
 export const MAX_BUYERS = 12;
@@ -21,14 +21,14 @@ export const crowdMood = (side: Side, change60s: number): CrowdMood => {
   return favourable ? "happy" : "angry";
 };
 
-export type FireStage = "none" | "smoke" | "flames" | "burning";
+export type FloodStage = "none" | "clouds" | "rain" | "washed";
 
-export const SMOKE_AT = 0.5;
-export const FLAMES_AT = 0.75;
+export const CLOUDS_AT = 0.5;
+export const RAIN_AT = 0.75;
 
-/** Fire stage from the fire value (0..1). "burning" = at liquidation. */
-export const fireStage = (fire: number): FireStage =>
-  fire >= 1 ? "burning" : fire >= FLAMES_AT ? "flames" : fire >= SMOKE_AT ? "smoke" : "none";
+/** Flood stage from the flood value (0..1). "washed" = at liquidation. */
+export const floodStage = (flood: number): FloodStage =>
+  flood >= 1 ? "washed" : flood >= RAIN_AT ? "rain" : flood >= CLOUDS_AT ? "clouds" : "none";
 
 export const CHEST_STEPS = 5;
 
@@ -54,15 +54,15 @@ export interface StallView {
   side: Side;
   crowd: { count: number; mood: CrowdMood };
   chest: { step: number; tone: ChestTone; pnl: number };
-  fire: { value: number; stage: FireStage };
-  /** Firebreak: where the dug line sits on the fire's path (0 = fire edge, 1 = stall), or null if none. Bell: hung or not. */
-  guards: { firebreak: number | null; bell: boolean };
+  flood: { value: number; stage: FloodStage };
+  /** Gutter: where the dug channel sits on the flood's path (0 = flood edge, 1 = stall), or null if none. Bell: hung or not. */
+  guards: { gutter: number | null; bell: boolean };
 }
 
 /** Derive the scene's view of the open position. null when the trader has no position. */
 export function deriveStallView(position: Position | null, change60s: number): StallView | null {
   if (!position) return null;
-  const f = fire(position.side, position.entryPrice, position.markPrice, position.liqPrice);
+  const f = flood(position.side, position.entryPrice, position.markPrice, position.liqPrice);
   return {
     good: position.good,
     side: position.side,
@@ -72,12 +72,12 @@ export function deriveStallView(position: Position | null, change60s: number): S
       tone: chestTone(position.unrealizedPnl),
       pnl: position.unrealizedPnl,
     },
-    fire: { value: f, stage: fireStage(f) },
+    flood: { value: f, stage: floodStage(f) },
     guards: {
-      firebreak:
+      gutter:
         position.stopPrice == null
           ? null
-          : fire(position.side, position.entryPrice, position.stopPrice, position.liqPrice) || 0.5, // no liq price: draw it midway
+          : flood(position.side, position.entryPrice, position.stopPrice, position.liqPrice) || 0.5, // no liq price: draw it midway
       bell: position.takeProfitPrice != null,
     },
   };

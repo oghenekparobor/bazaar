@@ -10,16 +10,16 @@ import { money, signedMoney } from "./common";
 const TITLE: Record<Ending["reason"], string> = {
   manual: "Packed up",
   bell: "The bell rang",
-  firebreak: "The firebreak held",
-  liquidated: "Burned down",
+  gutter: "The gutter held",
+  liquidated: "Washed away",
 };
 
 const LINE: Record<Ending["reason"], string> = {
   manual: "You closed the stall and the trader carried the chest home.",
   bell: "The price reached your bell (take profit). The trader came home with a full chest.",
-  firebreak: "The price reached your firebreak (stop loss). The fire stopped at the line and the trader left with what was left.",
+  gutter: "The price reached your gutter (stop loss). The water drained away at the gutter and the trader left with what was left.",
   liquidated:
-    "The price moved far enough against you to reach the fire (liquidation). The stall burned down and the coins loaded on the trader are gone.",
+    "The price moved far enough against you to reach the flood (liquidation). The stall was washed away and the coins loaded on the trader are gone.",
 };
 
 export function Summary() {
@@ -27,11 +27,11 @@ export function Summary() {
   const home = useGameStore((s) => s.trader.phase === "home");
   if (!ending || !home) return null;
 
-  const burnt = ending.reason === "liquidated";
+  const washed = ending.reason === "liquidated";
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-black/30">
       <section className="w-96 rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
-        <h2 className={`text-2xl font-bold ${burnt ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
+        <h2 className={`text-2xl font-bold ${washed ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
         <p className="mb-4 mt-1 text-sm text-stone-600">
           {GOOD_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? "full crates (long)" : "IOU crates (short)"}.{" "}
           {LINE[ending.reason]}

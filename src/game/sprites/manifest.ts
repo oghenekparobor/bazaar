@@ -9,12 +9,12 @@ export const SPRITES = {
   "trader-cart": { file: null, w: 64, h: 48 },
   "trader-caravan": { file: null, w: 96, h: 56 },
 
-  // Stall (one set, tinted per good by the good icon): closed, full crates, IOU crates, burning, burnt
+  // Stall (one set, tinted per good by the good icon): closed, full crates, IOU crates, flooding, washed away
   "stall-closed": { file: null, w: 120, h: 96 },
   "stall-long": { file: null, w: 120, h: 96 },
   "stall-short": { file: null, w: 120, h: 96 },
-  "stall-burning": { file: null, w: 120, h: 96 },
-  "stall-burnt": { file: null, w: 120, h: 96 },
+  "stall-flooding": { file: null, w: 120, h: 96 },
+  "stall-washed": { file: null, w: 120, h: 96 },
 
   // Goods shown on each stall
   "good-meat": { file: null, w: 36, h: 28 },
@@ -33,13 +33,13 @@ export const SPRITES = {
   "chest-3": { file: null, w: 44, h: 34 },
   "chest-4": { file: null, w: 44, h: 34 },
 
-  // Fire: smoke, flames, engulfing
-  "fire-smoke": { file: null, w: 64, h: 64 },
-  "fire-flames": { file: null, w: 64, h: 72 },
-  "fire-engulf": { file: null, w: 96, h: 96 },
+  // Storm: clouds, rain, rising flood water
+  "storm-clouds": { file: null, w: 64, h: 64 },
+  "storm-rain": { file: null, w: 64, h: 72 },
+  "flood-water": { file: null, w: 96, h: 96 },
 
-  // Firebreak and bell
-  firebreak: { file: null, w: 160, h: 24 },
+  // Gutter and bell
+  gutter: { file: null, w: 160, h: 24 },
   "bell-hanging": { file: null, w: 28, h: 40 },
   "bell-ringing": { file: null, w: 36, h: 40 },
 

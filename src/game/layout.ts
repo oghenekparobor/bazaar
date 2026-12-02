@@ -1,6 +1,6 @@
 // Scene layout in world pixels (1440 × 900), from SPEC.md "Scene layout".
 // Home bottom left, road to a market square in the centre, three stalls in a row,
-// fire edge top right, watchtower top left.
+// flood edge top right, watchtower top left.
 
 import type { Good } from "@/engine/types";
 
@@ -13,10 +13,10 @@ export interface Point {
 
 export const HOME = { hut: { x: 230, y: 700 }, vault: { x: 345, y: 760 }, door: { x: 250, y: 765 } } as const;
 export const WATCHTOWER: Point = { x: 170, y: 250 };
-export const FIRE_EDGE: Point = { x: 1290, y: 150 };
+export const FLOOD_EDGE: Point = { x: 1290, y: 150 };
 export const SQUARE: Point = { x: 760, y: 420 };
 
-/** The three stalls run along the isometric axis, toward the fire edge. */
+/** The three stalls run along the isometric axis, toward the flood edge. */
 export const STALLS: Record<Good, Point> = {
   SOL: { x: 580, y: 500 },
   BTC: { x: 760, y: 410 },
@@ -46,11 +46,11 @@ export const buyerSlot = (good: Good, i: number): Point => ({
   y: STALLS[good].y + 30 + i * 11,
 });
 
-/** Fire front: travels from the fire edge (fire = 0) to the stall (fire = 1). */
-export const fireFront = (good: Good, fire: number): Point => {
-  const t = Math.min(1, Math.max(0, fire));
+/** Flood front: travels from the flood edge (flood = 0) to the stall (flood = 1). */
+export const floodFront = (good: Good, flood: number): Point => {
+  const t = Math.min(1, Math.max(0, flood));
   return {
-    x: FIRE_EDGE.x + (STALLS[good].x + 40 - FIRE_EDGE.x) * t,
-    y: FIRE_EDGE.y + (STALLS[good].y - 30 - FIRE_EDGE.y) * t,
+    x: FLOOD_EDGE.x + (STALLS[good].x + 40 - FLOOD_EDGE.x) * t,
+    y: FLOOD_EDGE.y + (STALLS[good].y - 30 - FLOOD_EDGE.y) * t,
   };
 };

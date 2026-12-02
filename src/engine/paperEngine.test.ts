@@ -166,15 +166,15 @@ describe("endings", () => {
     expect(s.lastClose).toEqual({ reason: "liquidated", realizedPnl: -100, at: 1234 });
   });
 
-  it("firebreak at 195 closes at the trigger price, keeping 50", async () => {
+  it("gutter at 195 closes at the trigger price, keeping 50", async () => {
     await openWorkedExample();
-    await engine.setFirebreak(195);
+    await engine.setGutter(195);
     feed.tick("SOL", 196);
     expect(engine.getState().position).not.toBeNull();
     feed.tick("SOL", 194.5); // gaps past the line: still fills at 195
     const s = engine.getState();
     expect(s.position).toBeNull();
-    expect(s.lastClose).toMatchObject({ reason: "firebreak", realizedPnl: -50 });
+    expect(s.lastClose).toMatchObject({ reason: "gutter", realizedPnl: -50 });
     expect(s.marketUsdc).toBe(50);
   });
 
@@ -187,11 +187,11 @@ describe("endings", () => {
     expect(s.marketUsdc).toBe(150);
   });
 
-  it("checks bell, then firebreak, then liquidation", async () => {
+  it("checks bell, then gutter, then liquidation", async () => {
     await openWorkedExample();
-    await engine.setFirebreak(195);
-    feed.tick("SOL", 150); // past both the firebreak and liquidation in one tick
-    expect(engine.getState().lastClose!.reason).toBe("firebreak");
+    await engine.setGutter(195);
+    feed.tick("SOL", 150); // past both the gutter and liquidation in one tick
+    expect(engine.getState().lastClose!.reason).toBe("gutter");
   });
 
   it("manual close (pack up) at mark", async () => {
@@ -214,17 +214,17 @@ describe("endings", () => {
   });
 });
 
-describe("firebreak and bell validation", () => {
-  it("long: firebreak must be below the price, bell above", async () => {
+describe("gutter and bell validation", () => {
+  it("long: gutter must be below the price, bell above", async () => {
     await openWorkedExample();
-    await expect(engine.setFirebreak(201)).rejects.toThrow("must be below the current price");
+    await expect(engine.setGutter(201)).rejects.toThrow("must be below the current price");
     await expect(engine.setBell(199)).rejects.toThrow("must be above the current price");
   });
 
   it("can be removed with null", async () => {
     await openWorkedExample();
-    await engine.setFirebreak(195);
-    await engine.setFirebreak(null);
+    await engine.setGutter(195);
+    await engine.setGutter(null);
     expect(engine.getState().position!.stopPrice).toBeNull();
   });
 
@@ -255,7 +255,7 @@ describe("persistence and reset", () => {
     engine.dispose();
     engine = makeEngine(storage);
     await openWorkedExample();
-    await engine.setFirebreak(195);
+    await engine.setGutter(195);
     feed.tick("SOL", 198);
     const saved = JSON.parse(storage.getItem(PAPER_STORAGE_KEY)!);
     expect(saved.position.stopPrice).toBe(195);

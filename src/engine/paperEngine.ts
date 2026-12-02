@@ -1,11 +1,11 @@
 // Paper engine: an in-memory simulator on live Phoenix prices (SPEC.md "Paper engine").
 // 1,000 paper USDC, instant load/take-home, fills at mark, no fees, m = 0.01.
-// On every tick: update mark and PnL, then check bell, firebreak, liquidation, in that order.
+// On every tick: update mark and PnL, then check bell, gutter, liquidation, in that order.
 
 import {
   bellHit,
   effectiveLeverage,
-  firebreakHit,
+  gutterHit,
   liqPrice,
   liquidationHit,
   pnl,
@@ -161,12 +161,12 @@ export class PaperEngine implements TradingEngine {
     this.syncHeartbeat();
   }
 
-  async setFirebreak(price: number | null): Promise<void> {
+  async setGutter(price: number | null): Promise<void> {
     const p = this.requirePosition();
     if (price != null) {
-      this.check(price > 0, "Pick a firebreak price above zero.");
+      this.check(price > 0, "Pick a gutter price above zero.");
       const ok = p.side === "long" ? price < p.markPrice : price > p.markPrice;
-      this.check(ok, `The firebreak must be ${p.side === "long" ? "below" : "above"} the current price (${fmt(p.markPrice)}).`);
+      this.check(ok, `The gutter must be ${p.side === "long" ? "below" : "above"} the current price (${fmt(p.markPrice)}).`);
     }
     this.set({ position: { ...p, stopPrice: price }, error: null });
   }
@@ -213,7 +213,7 @@ export class PaperEngine implements TradingEngine {
     const mark = t.mark;
     const updated: Position = { ...p, markPrice: mark, unrealizedPnl: pnl(p.side, p.size, p.entryPrice, mark) };
     if (bellHit(p.side, mark, p.takeProfitPrice)) return this.settle(updated, p.takeProfitPrice!, "bell");
-    if (firebreakHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "firebreak");
+    if (gutterHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "gutter");
     if (liquidationHit(p.side, mark, p.liqPrice)) return this.settle(updated, p.liqPrice, "liquidated");
     this.set({ position: updated, ready: true }, false); // ticks are not saved: the mark is live data
   }

@@ -87,18 +87,61 @@ export function toPosition(
   };
 }
 
+/** One row of Phoenix's /trades-history (only the fields the game reads). Newest first. */
+export interface FillInput {
+  marketSymbol: string;
+  instructionType: string;
+  tradeType: string;
+  baseLotsBefore: string;
+  baseLotsAfter: string;
+  price: string;
+  realizedPnl: string;
+  fees: string;
+}
+
 /**
- * The position vanished without the player packing up. Which ending was it?
- * A bell or gutter that the last mark had reached (within 0.5%) wins; otherwise it was washed away.
+ * How did the last trade on this good end, according to Phoenix's own fills?
+ * Finds the newest fill that took the position to zero, walks back to the fill that opened it,
+ * and returns the reason plus realized PnL net of every fee on the way. null if not in the history yet.
+ */
+export function closeFromFills(
+  fills: readonly FillInput[],
+  p: Pick<Position, "good" | "stopPrice" | "takeProfitPrice">,
+): { reason: CloseReason; realizedPnl: number; exitPrice: number } | null {
+  const mine = fills.filter((f) => f.marketSymbol === p.good);
+  const closeAt = mine.findIndex((f) => Number(f.baseLotsAfter) === 0 && Number(f.baseLotsBefore) !== 0);
+  if (closeAt < 0) return null;
+  const close = mine[closeAt];
+  let pnl = 0;
+  for (let i = closeAt; i < mine.length; i++) {
+    const f = mine[i];
+    pnl += Number(f.realizedPnl) - Number(f.fees);
+    if (Number(f.baseLotsBefore) === 0) break; // the opening fill
+  }
+  const exitPrice = Number(close.price);
+  let reason: CloseReason = "manual";
+  if (/liquidat|adl/i.test(close.tradeType) || /liquidat/i.test(close.instructionType)) reason = "liquidated";
+  else if (/conditional/i.test(close.instructionType)) {
+    const dist = (x: number | null) => (x == null ? Infinity : Math.abs(exitPrice - x));
+    reason = dist(p.takeProfitPrice) <= dist(p.stopPrice) ? "bell" : "gutter";
+  }
+  return { reason, realizedPnl: Math.round(pnl * 1e6) / 1e6 + 0, exitPrice };
+}
+
+/**
+ * Fallback when the fill history has not caught up: name the ending from the last mark.
+ * A bell or gutter the mark reached (within 0.5%) wins. It is only a flood if the mark actually
+ * reached the liquidation price (within 1%); anything else was closed somewhere else (another tab, Phoenix's site).
  */
 export function inferCloseReason(p: Position, lastMark: number): CloseReason {
-  const near = (target: number) => Math.abs(lastMark / target - 1) <= 0.005;
+  const near = (target: number, tol: number) => Math.abs(lastMark / target - 1) <= tol;
   const long = p.side === "long";
   if (p.takeProfitPrice != null && (long ? lastMark >= p.takeProfitPrice : lastMark <= p.takeProfitPrice)) return "bell";
   if (p.stopPrice != null && (long ? lastMark <= p.stopPrice : lastMark >= p.stopPrice)) return "gutter";
-  if (p.takeProfitPrice != null && near(p.takeProfitPrice)) return "bell";
-  if (p.stopPrice != null && near(p.stopPrice)) return "gutter";
-  return "liquidated";
+  if (p.takeProfitPrice != null && near(p.takeProfitPrice, 0.005)) return "bell";
+  if (p.stopPrice != null && near(p.stopPrice, 0.005)) return "gutter";
+  if (p.liqPrice > 0 && ((long ? lastMark <= p.liqPrice : lastMark >= p.liqPrice) || near(p.liqPrice, 0.01))) return "liquidated";
+  return "manual";
 }
 
 /** One plain message per failure the player can actually hit. */

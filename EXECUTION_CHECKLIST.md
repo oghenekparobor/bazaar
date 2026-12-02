@@ -134,7 +134,7 @@ Answer each question from the Spike B results:
 - ⛔ **Cut line (16:00):** if a live trade doesn't run in-game, deploy Paper with Live marked "coming", and finish Live on the buffer days.
 
 ### Step 14 — Watchtower · CC
-- [ ] lightweight-charts, last 60 min, lines for entry, gutter, bell, and flood
+- [x] lightweight-charts, last 60 min, lines for entry, gutter, bell, and flood
 - **Done when:** the chart shows price with all four lines.
 
 ### Step 15 — Deploy · O, CC
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 14 | Done. Watchtower (click the tower): lightweight-charts v5, 60 min of Phoenix 1m closes + live ticks, tabs per good, entry/gutter/bell/flood price lines; lines within 15% stretch the scale, farther ones are listed as off the chart. Verified: 20x paper trade shows all four lines; 1x live short shows entry with gutter/flood off-chart. Also fixed: a live position closed elsewhere (another tab) was reported as washed away −3.00; endings now come from Phoenix fills (reason + PnL net of fees), fallback only calls a flood if the mark reached it. 76 tests pass |
 | 3 Dec | 13 | Done. Paper/Live switch (blue/red, red frame in Live, locked while the trader is out), one-time Live warning, wallet button, Load coins dialog (setup sentence on first load), busy line + error toast, trader waits at the stall until a live fill confirms. Player ran connect → load (incl. first-time Phoenix account setup) → open in-game on mainnet with a brand-new wallet (6zKt…dyKE), no errors. Paper flow re-checked. 72 tests pass |
 | 3 Dec | 12 | Done. `/debug` has a Paper/Live switch + wallet; the same buttons ran live on mainnet (1x, ~4 USDC): open, gutter, bell, clear, pack up (`manual`), and a bell that fired on its own — Phoenix fill `ExecuteConditionalOrders` 4Db4Wo9x…, ending `bell`. Realized figures match Phoenix's fill history (fees included, 6 decimals). Coded + unit-tested but not run live: first-time registration (account already existed) and liquidation detection. 72 tests pass |
 | 2 Dec | Theme | Fire → storm, per the updated spec doc: flood (clouds ≥0.5, rain and rising water ≥0.75, stall washed away), gutter replaces firebreak (`setGutter`, reason `gutter`). Code, tests, placeholder art and SPEC.md renamed; both endings re-checked in Paper (washed away −100, gutter held −75) |

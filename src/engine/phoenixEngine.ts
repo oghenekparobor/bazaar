@@ -39,16 +39,18 @@ import {
   type TraderAddress,
 } from "@ellipsis-labs/rise";
 import {
+  closeFromFills,
   friendlyError,
   inferCloseReason,
   lotsToUnits,
   sizeInLots,
   toPosition,
   uiNumber,
+  type FillInput,
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
-import { GOODS, type CloseReason, type EngineState, type Good, type OpenParams, type PriceFeed, type TradingEngine } from "./types";
+import { GOODS, type CloseReason, type EngineState, type Good, type OpenParams, type Position, type PriceFeed, type TradingEngine } from "./types";
 
 /** What the engine needs from the connected wallet. The React layer adapts wallet-adapter to this. */
 export interface WalletPort {
@@ -296,10 +298,7 @@ export class PhoenixEngine implements TradingEngine {
         position,
       };
       if (before && !position) {
-        const reason: CloseReason = this.closing ? "manual" : inferCloseReason(before, this.marks.get(before.good) ?? before.markPrice);
-        const collateralBefore = this.closing?.collateralBefore ?? this.accountCollateral;
-        const realizedPnl = reason === "liquidated" ? -before.collateralUsdc : usdc6(collateral - collateralBefore);
-        patch.lastClose = { reason, realizedPnl, at: this.now() };
+        patch.lastClose = { ...(await this.howItEnded(before, collateral)), at: this.now() };
         this.saveRecord(null);
       }
       this.accountCollateral = collateral;
@@ -309,6 +308,26 @@ export class PhoenixEngine implements TradingEngine {
     } finally {
       if (!this.disposed) this.poll = setTimeout(() => void this.refresh(), this.state.position ? POLL_OPEN_MS : POLL_IDLE_MS);
     }
+  }
+
+  /**
+   * The position is gone. Ask Phoenix's fill history how (a pack-up here or elsewhere, a trigger, or a liquidation)
+   * and what it realized after fees. The history can lag a few seconds; until then, fall back to the last mark.
+   */
+  private async howItEnded(before: Position, collateral: number): Promise<{ reason: CloseReason; realizedPnl: number }> {
+    for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
+      try {
+        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: before.good, limit: 20 });
+        const found = closeFromFills(res.data as unknown as FillInput[], before);
+        if (found) return { reason: this.closing ? "manual" : found.reason, realizedPnl: found.realizedPnl };
+      } catch {
+        /* history unavailable: retry, then fall back */
+      }
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+    if (this.closing) return { reason: "manual", realizedPnl: usdc6(collateral - this.closing.collateralBefore) };
+    const reason = inferCloseReason(before, this.marks.get(before.good) ?? before.markPrice);
+    return { reason, realizedPnl: reason === "liquidated" ? -before.collateralUsdc : usdc6(before.unrealizedPnl) };
   }
 
   private onMark(good: Good, mark: number) {

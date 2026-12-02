@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { friendlyError, inferCloseReason, lotsToUnits, sizeInLots, ticksToUsd, toPosition, type MarketParams } from "./phoenixMapping";
+import { closeFromFills, friendlyError, inferCloseReason, lotsToUnits, sizeInLots, ticksToUsd, toPosition, type MarketParams } from "./phoenixMapping";
 import type { Position } from "./types";
+import type { FillInput } from "./phoenixMapping";
 
 const SOL: MarketParams = { symbol: "SOL", tickSize: 100, baseLotsDecimals: 2, marketPubkey: "x" };
 
@@ -63,6 +64,56 @@ describe("inferCloseReason", () => {
     expect(inferCloseReason(p, 70.2)).toBe("gutter"); // within 0.5%: the trigger fired between ticks
     expect(inferCloseReason(p, 68.9)).toBe("gutter"); // crossed the gutter on the way down
     expect(inferCloseReason({ ...p, stopPrice: null }, 68.9)).toBe("liquidated");
+    expect(inferCloseReason({ ...p, stopPrice: null }, 69.5)).toBe("liquidated"); // within 1% of the flood
+  });
+
+  it("does not call a close made elsewhere a flood", () => {
+    // Seen live: a 1x short packed up in another tab, mark nowhere near the gutter, bell or flood.
+    const short = { side: "short", stopPrice: 89.92, takeProfitPrice: null, liqPrice: 144.04 } as Position;
+    expect(inferCloseReason(short, 71.9)).toBe("manual");
+    expect(inferCloseReason({ ...p, liqPrice: -1, stopPrice: null, takeProfitPrice: null }, 50)).toBe("manual");
+  });
+});
+
+describe("closeFromFills", () => {
+  const f = (o: Partial<FillInput>): FillInput => ({
+    marketSymbol: "SOL",
+    instructionType: "PlaceMarketOrder",
+    tradeType: "market",
+    baseLotsBefore: "0",
+    baseLotsAfter: "0",
+    price: "72",
+    realizedPnl: "0",
+    fees: "0.001",
+    ...o,
+  });
+  const p = { good: "SOL" as const, stopPrice: 70, takeProfitPrice: 72.12 };
+
+  it("reads a manual close, net of both fees", () => {
+    const fills = [
+      f({ baseLotsBefore: "1.1", baseLotsAfter: "0", price: "72.32", realizedPnl: "-0.176", fees: "0.027844" }),
+      f({ baseLotsBefore: "0", baseLotsAfter: "1.1", price: "72.48", fees: "0.027905" }),
+      f({ baseLotsBefore: "1.1", baseLotsAfter: "0", realizedPnl: "5" }), // an older trade: not counted
+    ];
+    const r = closeFromFills(fills, p)!;
+    expect(r.reason).toBe("manual");
+    expect(r.realizedPnl).toBeCloseTo(-0.231749, 6);
+  });
+
+  it("reads a bell from a conditional fill, and a liquidation from the trade type", () => {
+    const bell = [
+      f({ instructionType: "ExecuteConditionalOrders", tradeType: "limit", baseLotsBefore: "0.05", price: "72.11", fees: "0.001262" }),
+      f({ baseLotsAfter: "0.05", price: "72.11", fees: "0.001262" }),
+    ];
+    expect(closeFromFills(bell, p)).toMatchObject({ reason: "bell", exitPrice: 72.11 });
+    expect(closeFromFills(bell, p)!.realizedPnl).toBeCloseTo(-0.002524, 6);
+    const liq = [f({ tradeType: "liquidation", baseLotsBefore: "-1", realizedPnl: "-2.9" }), f({ baseLotsAfter: "-1" })];
+    expect(closeFromFills(liq, p)!.reason).toBe("liquidated");
+  });
+
+  it("is null until the closing fill is in the history, and ignores other goods", () => {
+    expect(closeFromFills([f({ baseLotsAfter: "1" })], p)).toBeNull();
+    expect(closeFromFills([f({ marketSymbol: "ETH", baseLotsBefore: "1" })], p)).toBeNull();
   });
 });
 

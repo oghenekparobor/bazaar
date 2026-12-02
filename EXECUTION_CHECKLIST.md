@@ -89,8 +89,8 @@ Answer each question from the Spike B results:
 - ⚠️ One design pass only. Fill any missing sprite with the tile pack or simple shapes.
 
 ### Step 8 — MarketScene · CC
-- [ ] Phaser scene: home, road, three stalls with live price tags, fire edge, watchtower
-- [ ] Trader walk with backpack, cart, and caravan sprites
+- [x] Phaser scene: home, road, three stalls with live price tags, fire edge, watchtower
+- [x] Trader walk with backpack, cart, and caravan sprites
 - **Done when:** clicking a stall and pressing Send trader walks the avatar to it.
 
 ### Step 9 — Trip panel and store wiring · CC
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 8 | Done with placeholder shapes (art not delivered yet). Sprite keys follow the spec table in `src/game/sprites/manifest.ts`: drop a PNG in `public/assets/` and set its `file` to swap it in. Phaser 3.90 needs `import * as Phaser` |
 | 2 Dec | 6 | Done. Paper engine + /debug (live prices with a debug-only nudge). Liquidation, firebreak, bell, pack up and reload all checked by hand; 62 tests pass |
 | 2 Dec | 5 | Done. 38 unit tests pass (`npm test`), incl. the worked example, short side, Phoenix `-1` liq price, crowd/chest/fire mapping, feed reconnect + candles. Live feed checked against Phoenix. Watchtower uses candle `markClose` |
 | 2 Dec | 4 | **GO on Phoenix.** All seven questions answered above. Carry into step 12: read size from `basePositionLots` (`basePositionUnits` is optional), withdraw ≤ `margin.withdrawableQuoteCollateral`, register with `maxPositions: 32`, try bundling register + first deposit, prove TP/SL first |

@@ -74,11 +74,11 @@ Answer each question from the Spike B results:
 - **Done when:** tests pass.
 
 ### Step 6 — Paper engine + /debug · CC
-- [ ] 1,000 paper USDC at home; load and take home are instant
-- [ ] Fills at mark; m = 0.01; on each tick, check bell → firebreak → liquidation, in that order
-- [ ] `open` rejects if a position exists, if collateral > marketUsdc, or if leverage > the market max
-- [ ] localStorage persistence (try/catch) and a Reset button
-- [ ] `/debug`: buttons plus raw state numbers
+- [x] 1,000 paper USDC at home; load and take home are instant
+- [x] Fills at mark; m = 0.01; on each tick, check bell → firebreak → liquidation, in that order
+- [x] `open` rejects if a position exists, if collateral > marketUsdc, or if leverage > the market max
+- [x] localStorage persistence (try/catch) and a Reset button
+- [x] `/debug`: buttons plus raw state numbers
 - **Done when:** open, firebreak, bell, close, and liquidation all show correct numbers.
 
 ### Step 7 — Design (parallel with 5–6) · Design
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 6 | Done. Paper engine + /debug (live prices with a debug-only nudge). Liquidation, firebreak, bell, pack up and reload all checked by hand; 62 tests pass |
 | 2 Dec | 5 | Done. 38 unit tests pass (`npm test`), incl. the worked example, short side, Phoenix `-1` liq price, crowd/chest/fire mapping, feed reconnect + candles. Live feed checked against Phoenix. Watchtower uses candle `markClose` |
 | 2 Dec | 4 | **GO on Phoenix.** All seven questions answered above. Carry into step 12: read size from `basePositionLots` (`basePositionUnits` is optional), withdraw ≤ `margin.withdrawableQuoteCollateral`, register with `maxPositions: 32`, try bundling register + first deposit, prove TP/SL first |
 | 2 Dec | 3 | Done on mainnet, one approval each: [register](https://solscan.io/tx/2KJmCjRmpoe52seWECg4Bmny2BcixYmiwTLNd3LhwHF7DS5wXPVr6voLyRZP3hrCWcQEQ3Ka8m7zzhhyZqp5y8fL), [deposit 5](https://solscan.io/tx/4er28eGdTRVYt5cJqyX7c1WgQNRCndSwfzmnkgipVZv1VW3qHBF89ep1zaxsiQwJZkwoonJEE7JWmK2FRmhfNBTT), [open 0.05 SOL](https://solscan.io/tx/cxWLPywSXsspugPg8jYFjTX5YUqp5jDujDg3SX2bU6FfMiXSiosMhPjxYZaH4qMWgHmxuiBSTcSpQ9PRgZynMyy), [close](https://solscan.io/tx/5WViVQvPcuH2MM6oWsKT3C3TrZoAf98S7wtbPCBD3WvVH8ZfoY7aeggfEudiFdkHJtzVCE2cbHMzJNk1hP1EDzSp), [withdraw](https://solscan.io/tx/4QLPuhVGvVdn2TSPpWuCeEaVfPsGFgucyo5GjtR37foJzdmeqtocTpcsMSHYd7yDFwMHjEGTgXoMnuBmbKoiy64L). Registration needs ~0.04–0.065 SOL rent (failed at 0.018 SOL). Round-trip fee ≈ 0.0025 USDC on 0.05 SOL |

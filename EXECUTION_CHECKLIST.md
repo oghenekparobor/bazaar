@@ -116,11 +116,11 @@ Answer each question from the Spike B results:
 - **Done when:** both endings play correctly in Paper.
 
 ### Step 12 — Phoenix engine · CC
-- [ ] `phoenixEngine.ts` built from the spike code, behind `TradingEngine`
-- [ ] On connect, detect a missing trader account; first `loadCoins` registers, then deposits
-- [ ] `busy` is set while waiting for the wallet and confirmation; the scene changes only after confirm
-- [ ] Liquidation detected when the position vanishes from trader state → `lastClose.reason = liquidated`
-- [ ] Each failure has its own plain message: wallet rejected, no SOL for fees, low USDC, below min order, RPC timeout
+- [x] `phoenixEngine.ts` built from the spike code, behind `TradingEngine`
+- [x] On connect, detect a missing trader account; first `loadCoins` registers, then deposits
+- [x] `busy` is set while waiting for the wallet and confirmation; the scene changes only after confirm
+- [x] Liquidation detected when the position vanishes from trader state → `lastClose.reason = liquidated`
+- [x] Each failure has its own plain message: wallet rejected, no SOL for fees, low USDC, below min order, RPC timeout
 - **Done when:** `/debug` runs the same buttons in Live with real transactions.
 - ⛔ **Cut line (midday):** if step 12 isn't passing, drop step 14 and give the time to Live.
 
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 12 | Done. `/debug` has a Paper/Live switch + wallet; the same buttons ran live on mainnet (1x, ~4 USDC): open, gutter, bell, clear, pack up (`manual`), and a bell that fired on its own — Phoenix fill `ExecuteConditionalOrders` 4Db4Wo9x…, ending `bell`. Realized figures match Phoenix's fill history (fees included, 6 decimals). Coded + unit-tested but not run live: first-time registration (account already existed) and liquidation detection. 72 tests pass |
 | 2 Dec | Theme | Fire → storm, per the updated spec doc: flood (clouds ≥0.5, rain and rising water ≥0.75, stall washed away), gutter replaces firebreak (`setGutter`, reason `gutter`). Code, tests, placeholder art and SPEC.md renamed; both endings re-checked in Paper (washed away −100, gutter held −75) |
 | 2 Dec | 11 | Done. Firebreak/Bell buttons in the HUD bar, presets shown as coins and price; dug line across the fire's path (fire front stops short of it), bell hung on the stall. Verified in Paper: firebreak held at $70.24 = −50.00 USDC, bell rang at $72.91 = +25.00 USDC. Also fixed: paper save was clobbered by a second tab (/debug) — ticks no longer save, and tabs adopt each other's saved changes |
 | 2 Dec | 10 | Done. Fire front advances from the fire edge (smoke ≥0.5, flames ≥0.75); liquidation burns the stall down (burning → burnt, stays until next trip); Summary panel for all four endings. `?debug=1` adds price nudges with a SIMULATED PRICE badge (60 s change recomputed on nudged marks). Verified: 20x ETH short burned at +4%, −100 USDC |

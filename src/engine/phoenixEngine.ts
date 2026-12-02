@@ -293,7 +293,7 @@ export class PhoenixEngine implements TradingEngine {
       if (before && !position) {
         const reason: CloseReason = this.closing ? "manual" : inferCloseReason(before, this.marks.get(before.good) ?? before.markPrice);
         const collateralBefore = this.closing?.collateralBefore ?? this.accountCollateral;
-        const realizedPnl = reason === "liquidated" ? -before.collateralUsdc : round2(collateral - collateralBefore);
+        const realizedPnl = reason === "liquidated" ? -before.collateralUsdc : usdc6(collateral - collateralBefore);
         patch.lastClose = { reason, realizedPnl, at: this.now() };
         this.saveRecord(null);
       }
@@ -542,7 +542,8 @@ const toMicro = (usdc: number, rounding: "round" | "floor" = "round") =>
 const bytesToBase64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const bigintSafe = (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const round2 = (x: number) => Math.round(x * 100) / 100;
+/** Money to 1e-6 USDC, fees included; never -0. */
+const usdc6 = (x: number) => Math.round(x * 1e6) / 1e6 + 0;
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function defaultStorage(): Storage | null {

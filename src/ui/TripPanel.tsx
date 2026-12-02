@@ -1,42 +1,26 @@
 "use client";
 
-// Step 8 version of the trip panel: choose crates and load size, then send the trader.
-// Step 9 adds the coins slider, the position summary and the engine.
+// Trip panel (SPEC.md "Panels"): good, full or IOU crates, coins slider, load size,
+// then a plain-numbers summary (position size, where the fire starts, coins at risk). One button: Send trader.
 
-import { LOAD_SIZES, type LoadSize } from "@/engine/math";
+import { LOAD_SIZES, effectiveLeverage, liqPrice, positionSize, type LoadSize } from "@/engine/math";
 import { GOOD_NAME } from "@/game/layout";
 import { gameStore, useGameStore } from "@/store/gameStore";
+import { Panel, money, price } from "./common";
 
 const LOAD_LABEL: Record<LoadSize, string> = { backpack: "Backpack", cart: "Donkey cart", caravan: "Caravan" };
 
 export function TripPanel() {
   const selectedGood = useGameStore((s) => s.selectedGood);
   const trip = useGameStore((s) => s.trip);
-  const trader = useGameStore((s) => s.trader);
-  const mark = useGameStore((s) => (s.selectedGood ? s.prices[s.selectedGood]?.mark : undefined));
-  const { setTrip, sendTrader, packUp, selectGood } = gameStore.getState(); // actions are stable
+  const phase = useGameStore((s) => s.trader.phase);
+  const tick = useGameStore((s) => (s.selectedGood ? s.prices[s.selectedGood] : undefined));
+  const history = useGameStore((s) => (s.selectedGood ? s.history[s.selectedGood] : undefined));
+  const maxLev = useGameStore((s) => (s.selectedGood ? s.maxLeverage[s.selectedGood] : undefined));
+  const engine = useGameStore((s) => s.engine);
+  const { setTrip, sendTrader, selectGood } = gameStore.getState(); // actions are stable
 
-  if (trader.phase === "walking-out" || trader.phase === "walking-home") {
-    return (
-      <Panel>
-        <p className="text-sm text-stone-600">
-          Trader is {trader.phase === "walking-out" ? "on the way to" : "coming home from"} the {GOOD_NAME[trader.good!]}{" "}
-          stall…
-        </p>
-      </Panel>
-    );
-  }
-
-  if (trader.phase === "at-stall") {
-    return (
-      <Panel>
-        <h2 className="text-lg font-bold">Trading {GOOD_NAME[trader.good!]}</h2>
-        <button className="mt-3 w-full rounded bg-stone-800 py-2 font-bold text-white hover:bg-stone-700" onClick={packUp}>
-          Pack up
-        </button>
-      </Panel>
-    );
-  }
+  if (phase !== "home") return null;
 
   if (!selectedGood) {
     return (
@@ -45,6 +29,17 @@ export function TripPanel() {
       </Panel>
     );
   }
+
+  const mark = tick?.mark;
+  const paper = engine?.mode === "paper";
+  // Paper: coins at home and at market can both go on the trader. Live: only coins at market.
+  const available = Math.floor((engine ? engine.marketUsdc + (paper ? engine.walletUsdc : 0) : 0) * 100) / 100;
+  const coins = Math.min(trip.coins, available);
+  const leverage = effectiveLeverage(LOAD_SIZES[trip.load], maxLev ?? LOAD_SIZES[trip.load]);
+  const capped = leverage < LOAD_SIZES[trip.load];
+  const size = mark ? positionSize(coins, leverage, mark) : null;
+  const fireAt = mark ? liqPrice(trip.side, mark, leverage) : null;
+  const canSend = !!mark && coins > 0 && !engine?.position;
 
   const choice = (active: boolean) =>
     `flex-1 rounded border px-2 py-1.5 text-sm ${active ? "border-stone-800 bg-stone-800 text-white" : "border-stone-300 hover:bg-stone-100"}`;
@@ -59,38 +54,104 @@ export function TripPanel() {
           close
         </button>
       </div>
-      <p className="mb-3 text-2xl font-bold">{mark ? `$${mark.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : "…"}</p>
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-2xl font-bold">{mark ? price(mark) : "…"}</p>
+          <p className={`text-xs ${(tick?.change60s ?? 0) >= 0 ? "text-green-700" : "text-red-700"}`}>
+            {tick ? `${tick.change60s >= 0 ? "+" : ""}${(tick.change60s * 100).toFixed(3)}% in the last 60 s` : ""}
+          </p>
+        </div>
+        <Sparkline points={history ?? []} />
+      </div>
 
-      <p className="mb-1 text-xs uppercase text-stone-500">Crates</p>
+      <Label>Crates</Label>
       <div className="mb-3 flex gap-2">
         <button className={choice(trip.side === "long")} onClick={() => setTrip({ side: "long" })}>
-          Full crates (long)
+          Full crates
+          <br />
+          <span className="text-xs opacity-75">wins if price rises</span>
         </button>
         <button className={choice(trip.side === "short")} onClick={() => setTrip({ side: "short" })}>
-          IOU crates (short)
+          IOU crates
+          <br />
+          <span className="text-xs opacity-75">wins if price falls</span>
         </button>
       </div>
 
-      <p className="mb-1 text-xs uppercase text-stone-500">Load</p>
-      <div className="mb-4 flex gap-2">
+      <Label>
+        Coins to load: <b className="text-stone-900">{money(coins)}</b> of {money(available)}
+      </Label>
+      <input
+        type="range"
+        className="mb-3 w-full accent-amber-600"
+        min={1}
+        max={Math.max(1, available)}
+        step={1}
+        value={coins}
+        onChange={(e) => setTrip({ coins: Number(e.target.value) })}
+        disabled={available < 1}
+      />
+
+      <Label>Load</Label>
+      <div className="mb-1 flex gap-2">
         {(Object.keys(LOAD_SIZES) as LoadSize[]).map((k) => (
           <button key={k} className={choice(trip.load === k)} onClick={() => setTrip({ load: k })}>
-            {LOAD_LABEL[k]} {LOAD_SIZES[k]}x
+            {LOAD_LABEL[k]}
+            <br />
+            <span className="text-xs opacity-75">{LOAD_SIZES[k]}x</span>
           </button>
         ))}
       </div>
+      {capped && <p className="mb-1 text-xs text-amber-700">This market allows at most {maxLev}x, so the load is {leverage}x.</p>}
 
-      <button className="w-full rounded bg-amber-600 py-2 font-bold text-white hover:bg-amber-500" onClick={sendTrader}>
+      <dl className="my-3 grid grid-cols-2 gap-y-1 rounded bg-white/70 p-3 text-sm">
+        <dt className="text-stone-500">Position size</dt>
+        <dd className="text-right font-medium">
+          {size != null ? `${size.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${selectedGood}` : "…"}
+        </dd>
+        <dt className="text-stone-500">Worth</dt>
+        <dd className="text-right font-medium">{money(coins * leverage)}</dd>
+        <dt className="text-stone-500">Fire starts at</dt>
+        <dd className="text-right font-medium">{fireAt != null && fireAt > 0 ? price(fireAt) : "never"}</dd>
+        <dt className="text-stone-500">Coins at risk</dt>
+        <dd className="text-right font-bold text-red-700">{money(coins)}</dd>
+      </dl>
+
+      <button
+        className="w-full rounded bg-amber-600 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
+        disabled={!canSend}
+        onClick={() => {
+          if (coins !== trip.coins) setTrip({ coins });
+          void sendTrader();
+        }}
+      >
         Send trader
       </button>
     </Panel>
   );
 }
 
-function Panel({ children }: { children: React.ReactNode }) {
+function Label({ children }: { children: React.ReactNode }) {
+  return <p className="mb-1 text-xs uppercase text-stone-500">{children}</p>;
+}
+
+/** Last 60 s of the mark, as a tiny line. */
+function Sparkline({ points }: { points: { at: number; mark: number }[] }) {
+  const W = 120;
+  const H = 36;
+  if (points.length < 2) return <svg width={W} height={H} />;
+  const t0 = points[0].at;
+  const t1 = points[points.length - 1].at || t0 + 1;
+  const lo = Math.min(...points.map((p) => p.mark));
+  const hi = Math.max(...points.map((p) => p.mark));
+  const span = hi - lo || 1;
+  const d = points
+    .map((p, i) => `${i ? "L" : "M"}${(((p.at - t0) / (t1 - t0 || 1)) * W).toFixed(1)},${(H - 2 - ((p.mark - lo) / span) * (H - 4)).toFixed(1)}`)
+    .join(" ");
+  const up = points[points.length - 1].mark >= points[0].mark;
   return (
-    <aside className="absolute right-4 top-4 w-80 rounded-lg border border-stone-300 bg-amber-50/95 p-4 text-stone-900 shadow-lg">
-      {children}
-    </aside>
+    <svg width={W} height={H} aria-label="Price over the last 60 seconds">
+      <path d={d} fill="none" stroke={up ? "#15803d" : "#b91c1c"} strokeWidth={2} />
+    </svg>
   );
 }

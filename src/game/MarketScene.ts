@@ -5,6 +5,7 @@
 import * as Phaser from "phaser";
 import { GOODS, type Good } from "@/engine/types";
 import { gameStore, type GameStore } from "@/store/gameStore";
+import type { StallView as StallScene } from "./mapping";
 import {
   FIRE_EDGE,
   GOOD_NAME,
@@ -13,7 +14,10 @@ import {
   STALLS,
   WATCHTOWER,
   WORLD,
+  buyerSlot,
+  chestSpot,
   pathToStall,
+  stallFront,
   type Point,
 } from "./layout";
 import { SPRITES, type SpriteKey } from "./sprites/manifest";
@@ -34,6 +38,11 @@ export class MarketScene extends Phaser.Scene {
   private stalls = {} as Record<Good, StallView>;
   private trader!: Phaser.GameObjects.Image;
   private walkTween: Phaser.Tweens.TweenChain | null = null;
+  private buyers: Phaser.GameObjects.Image[] = [];
+  private chest!: Phaser.GameObjects.Image;
+  private chestLabel!: Phaser.GameObjects.Text;
+  private shownPnl = 0;
+  private pnlTween: Phaser.Tweens.Tween | null = null;
   private unsubscribe: (() => void) | null = null;
 
   constructor() {
@@ -65,6 +74,18 @@ export class MarketScene extends Phaser.Scene {
 
     for (const good of GOODS) this.stalls[good] = this.makeStall(good);
 
+    this.chest = this.add.image(0, 0, "chest-2").setOrigin(0.5, 1).setVisible(false);
+    this.chestLabel = this.add
+      .text(0, 0, "", {
+        fontSize: "26px",
+        fontStyle: "bold",
+        color: "#ffffff",
+        stroke: "#1d1d1d",
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5, 0)
+      .setVisible(false);
+
     this.trader = this.add.image(HOME.door.x, HOME.door.y, "trader-idle").setOrigin(0.5, 1);
     this.trader.setDepth(this.trader.y);
 
@@ -80,6 +101,65 @@ export class MarketScene extends Phaser.Scene {
     if (!prev || s.prices !== prev.prices) this.updatePriceTags(s);
     if (!prev || s.selectedGood !== prev.selectedGood) this.updateSelection(s.selectedGood);
     if (!prev || s.trader.phase !== prev.trader.phase) this.onTraderPhase(s, prev);
+    if (!prev || s.stall !== prev.stall || s.trader.phase !== prev.trader.phase) this.updateStall(s);
+  }
+
+  /** Crowd and chest are shown only while the trader is at an open stall. */
+  private updateStall(s: GameStore) {
+    const view = s.trader.phase === "at-stall" ? s.stall : null;
+    this.updateCrowd(view);
+    this.updateChest(view);
+  }
+
+  private updateCrowd(view: StallScene | null) {
+    const target = view?.crowd.count ?? 0;
+    const texture = !view ? "buyer-walk" : view.crowd.mood === "happy" ? "buyer-happy" : view.crowd.mood === "angry" ? "buyer-angry" : "buyer-walk";
+
+    // Buyers leave from the back of the queue.
+    while (this.buyers.length > target) {
+      const b = this.buyers.pop()!;
+      b.setTexture("buyer-walk");
+      this.tweens.add({ targets: b, x: b.x + 160, y: b.y + 80, alpha: 0, duration: 900, onComplete: () => b.destroy() });
+    }
+    // New buyers walk in to the next free slot.
+    while (view && this.buyers.length < target) {
+      const slot = buyerSlot(view.good, this.buyers.length);
+      const b = this.add.image(slot.x + 160, slot.y + 80, "buyer-walk").setOrigin(0.5, 1).setAlpha(0).setDepth(slot.y);
+      this.tweens.add({ targets: b, x: slot.x, y: slot.y, alpha: 1, duration: 900, ease: "Sine.easeOut" });
+      this.buyers.push(b);
+    }
+    for (const b of this.buyers) b.setTexture(texture);
+  }
+
+  private updateChest(view: StallScene | null) {
+    if (!view) {
+      this.chest.setVisible(false);
+      this.chestLabel.setVisible(false);
+      this.pnlTween?.stop();
+      this.shownPnl = 0;
+      return;
+    }
+    const spot = chestSpot(view.good);
+    this.chest.setTexture(`chest-${view.chest.step}`).setPosition(spot.x, spot.y).setDepth(spot.y).setVisible(true);
+    this.chestLabel
+      .setPosition(spot.x, spot.y + 4)
+      .setDepth(10_000)
+      .setColor(view.chest.tone === "profit" ? "#7CFC6B" : view.chest.tone === "loss" ? "#FF5A4E" : "#ffffff")
+      .setVisible(true);
+
+    // Ease the number toward the new value so nothing jumps.
+    this.pnlTween?.stop();
+    const counter = { v: this.shownPnl };
+    this.pnlTween = this.tweens.add({
+      targets: counter,
+      v: view.chest.pnl,
+      duration: 800,
+      ease: "Sine.easeOut",
+      onUpdate: () => {
+        this.shownPnl = counter.v;
+        this.chestLabel.setText(formatUsdc(counter.v));
+      },
+    });
   }
 
   private updatePriceTags(s: GameStore) {
@@ -100,14 +180,22 @@ export class MarketScene extends Phaser.Scene {
     if (phase === "walking-out" && good) {
       this.walk(pathToStall(good), `trader-${load}`);
     } else if (phase === "at-stall" && good) {
-      this.trader.setTexture("trader-idle");
+      // Arrived by walking, or restored from a save straight onto the stall.
+      if (!this.walkTween) {
+        const spot = stallFront(good);
+        this.trader.setPosition(spot.x, spot.y).setDepth(spot.y);
+      }
+      this.trader.setTexture("trader-idle").setFlipX(false);
       this.stalls[good].sprite.setTexture(side === "long" ? "stall-long" : "stall-short");
     } else if (phase === "walking-home") {
       const from = prev?.trader.good ?? good;
       if (from) this.stalls[from].sprite.setTexture("stall-closed");
       if (from) this.walk([...pathToStall(from)].reverse(), `trader-${load}`);
     } else if (phase === "home") {
-      this.trader.setTexture("trader-idle").setPosition(HOME.door.x, HOME.door.y);
+      this.walkTween?.stop();
+      this.walkTween = null;
+      for (const g of GOODS) this.stalls[g].sprite.setTexture("stall-closed");
+      this.trader.setTexture("trader-idle").setFlipX(false).setPosition(HOME.door.x, HOME.door.y);
     }
   }
 
@@ -206,3 +294,8 @@ export class MarketScene extends Phaser.Scene {
     g.fillPoints(this.diamondPoints(cx, cy, w, h), true);
   }
 }
+
+const formatUsdc = (x: number) => {
+  const sign = x > 0.005 ? "+" : x < -0.005 ? "−" : "";
+  return `${sign}${Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`;
+};

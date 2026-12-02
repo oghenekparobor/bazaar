@@ -33,3 +33,15 @@ export const ROAD: Point[] = [HOME.door, { x: 380, y: 700 }, { x: 470, y: 640 }]
 
 /** Full walking path from home to a stall. Reverse it to walk home. */
 export const pathToStall = (good: Good): Point[] => [...ROAD, stallFront(good)];
+
+/** Coin chest: on the ground beside the trader. */
+export const chestSpot = (good: Good): Point => {
+  const f = stallFront(good);
+  return { x: f.x - 12, y: f.y + 40 };
+};
+
+/** Buyer queue: slot i runs from the stall's right side down the isometric axis. */
+export const buyerSlot = (good: Good, i: number): Point => ({
+  x: STALLS[good].x + 70 + i * 22,
+  y: STALLS[good].y + 30 + i * 11,
+});

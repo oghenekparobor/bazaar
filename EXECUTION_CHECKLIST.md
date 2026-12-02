@@ -94,9 +94,9 @@ Answer each question from the Spike B results:
 - **Done when:** clicking a stall and pressing Send trader walks the avatar to it.
 
 ### Step 9 — Trip panel and store wiring · CC
-- [ ] Zustand `gameStore`. Scene and HUD read only the store, never an engine.
-- [ ] Trip panel: side, coins slider, load size; summary of size, fire price, coins at risk
-- [ ] Crowd and chest bound to engine state, refreshed at 1 Hz with eased animation; USDC number always visible
+- [x] Zustand `gameStore`. Scene and HUD read only the store, never an engine.
+- [x] Trip panel: side, coins slider, load size; summary of size, fire price, coins at risk
+- [x] Crowd and chest bound to engine state, refreshed at 1 Hz with eased animation; USDC number always visible
 - **Done when:** a paper trade shows crowd and chest moving with price.
 
 ### Step 10 — Fire and burn-down · CC
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 9 | Done. Paper engine behind the store; trip panel with 60 s sparkline + plain-numbers summary; crowd (count + mood) and chest (5 steps + eased USDC label) bound to engine state; HUD bar with Pack up; open stall restored after reload. Paper Send trader auto-loads the shortfall from home until the Load coins dialog (step 13) |
 | 2 Dec | 8 | Done with placeholder shapes (art not delivered yet). Sprite keys follow the spec table in `src/game/sprites/manifest.ts`: drop a PNG in `public/assets/` and set its `file` to swap it in. Phaser 3.90 needs `import * as Phaser` |
 | 2 Dec | 6 | Done. Paper engine + /debug (live prices with a debug-only nudge). Liquidation, firebreak, bell, pack up and reload all checked by hand; 62 tests pass |
 | 2 Dec | 5 | Done. 38 unit tests pass (`npm test`), incl. the worked example, short side, Phoenix `-1` liq price, crowd/chest/fire mapping, feed reconnect + candles. Live feed checked against Phoenix. Watchtower uses candle `markClose` |

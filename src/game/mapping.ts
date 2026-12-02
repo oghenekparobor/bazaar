@@ -1,8 +1,8 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
 // Three rules: crowd means price, chest means money, fire means danger.
 
-import { clamp01 } from "@/engine/math";
-import type { Side } from "@/engine/types";
+import { clamp01, fire } from "@/engine/math";
+import type { Good, Position, Side } from "@/engine/types";
 
 export const MAX_BUYERS = 12;
 /** change60s range mapped onto the crowd: -0.5% .. +0.5%. */
@@ -46,3 +46,30 @@ export type ChestTone = "profit" | "loss" | "even";
 
 export const chestTone = (unrealizedPnl: number): ChestTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
+
+// --- everything the scene needs for an open stall, in one object ---
+
+export interface StallView {
+  good: Good;
+  side: Side;
+  crowd: { count: number; mood: CrowdMood };
+  chest: { step: number; tone: ChestTone; pnl: number };
+  fire: { value: number; stage: FireStage };
+}
+
+/** Derive the scene's view of the open position. null when the trader has no position. */
+export function deriveStallView(position: Position | null, change60s: number): StallView | null {
+  if (!position) return null;
+  const f = fire(position.side, position.entryPrice, position.markPrice, position.liqPrice);
+  return {
+    good: position.good,
+    side: position.side,
+    crowd: { count: crowdSize(change60s), mood: crowdMood(position.side, change60s) },
+    chest: {
+      step: chestStep(position.collateralUsdc, position.unrealizedPnl),
+      tone: chestTone(position.unrealizedPnl),
+      pnl: position.unrealizedPnl,
+    },
+    fire: { value: f, stage: fireStage(f) },
+  };
+}

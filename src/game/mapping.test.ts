@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chestStep, chestTone, crowdMood, crowdSize, fireStage } from "./mapping";
+import { chestStep, chestTone, crowdMood, crowdSize, deriveStallView, fireStage } from "./mapping";
 
 describe("crowd size: -0.5%..+0.5% onto 0..12 buyers", () => {
   it("maps the ends and the middle", () => {
@@ -62,5 +62,36 @@ describe("coin chest", () => {
     expect(chestTone(1)).toBe("profit");
     expect(chestTone(-1)).toBe("loss");
     expect(chestTone(0)).toBe("even");
+  });
+});
+
+describe("deriveStallView", () => {
+  const position = {
+    good: "SOL" as const,
+    side: "long" as const,
+    collateralUsdc: 100,
+    leverage: 20,
+    size: 10,
+    entryPrice: 200,
+    markPrice: 196,
+    liqPrice: 192,
+    unrealizedPnl: -40,
+    stopPrice: null,
+    takeProfitPrice: null,
+    openedAt: 0,
+  };
+
+  it("is null with no position", () => {
+    expect(deriveStallView(null, 0)).toBeNull();
+  });
+
+  it("worked example at mark 196: smoke, chest one step below even, angry crowd on a falling price", () => {
+    expect(deriveStallView(position, -0.0025)).toEqual({
+      good: "SOL",
+      side: "long",
+      crowd: { count: 3, mood: "angry" },
+      chest: { step: 1, tone: "loss", pnl: -40 },
+      fire: { value: 0.5, stage: "smoke" },
+    });
   });
 });

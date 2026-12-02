@@ -100,11 +100,11 @@ Answer each question from the Spike B results:
 - **Done when:** a paper trade shows crowd and chest moving with price.
 
 ### Step 10 — Fire and burn-down · CC
-- [ ] Smoke, flames, engulfing, burnt stall
-- [ ] Summary panel on every ending (reason, coins in, coins out, P&L)
+- [x] Smoke, flames, engulfing, burnt stall
+- [x] Summary panel on every ending (reason, coins in, coins out, P&L)
 - **Done when:** a 20x paper trade can be watched from smoke to burnt stall.
 
-- [ ] **End of Day 1:** everything committed and pushed
+- [x] **End of Day 1:** everything committed and pushed
 
 ---
 
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 10 | Done. Fire front advances from the fire edge (smoke ≥0.5, flames ≥0.75); liquidation burns the stall down (burning → burnt, stays until next trip); Summary panel for all four endings. `?debug=1` adds price nudges with a SIMULATED PRICE badge (60 s change recomputed on nudged marks). Verified: 20x ETH short burned at +4%, −100 USDC |
 | 2 Dec | 9 | Done. Paper engine behind the store; trip panel with 60 s sparkline + plain-numbers summary; crowd (count + mood) and chest (5 steps + eased USDC label) bound to engine state; HUD bar with Pack up; open stall restored after reload. Paper Send trader auto-loads the shortfall from home until the Load coins dialog (step 13) |
 | 2 Dec | 8 | Done with placeholder shapes (art not delivered yet). Sprite keys follow the spec table in `src/game/sprites/manifest.ts`: drop a PNG in `public/assets/` and set its `file` to swap it in. Phaser 3.90 needs `import * as Phaser` |
 | 2 Dec | 6 | Done. Paper engine + /debug (live prices with a debug-only nudge). Liquidation, firebreak, bell, pack up and reload all checked by hand; 62 tests pass |

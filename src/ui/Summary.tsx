@@ -1,0 +1,60 @@
+"use client";
+
+// Summary panel (SPEC.md "Panels" and "Endings a trade can have"):
+// shown on every ending once the trader is home. Reason, coins in, coins out, profit or loss.
+
+import { GOOD_NAME } from "@/game/layout";
+import { gameStore, useGameStore, type Ending } from "@/store/gameStore";
+import { money, signedMoney } from "./common";
+
+const TITLE: Record<Ending["reason"], string> = {
+  manual: "Packed up",
+  bell: "The bell rang",
+  firebreak: "The firebreak held",
+  liquidated: "Burned down",
+};
+
+const LINE: Record<Ending["reason"], string> = {
+  manual: "You closed the stall and the trader carried the chest home.",
+  bell: "The price reached your bell (take profit). The trader came home with a full chest.",
+  firebreak: "The price reached your firebreak (stop loss). The fire stopped at the line and the trader left with what was left.",
+  liquidated:
+    "The price moved far enough against you to reach the fire (liquidation). The stall burned down and the coins loaded on the trader are gone.",
+};
+
+export function Summary() {
+  const ending = useGameStore((s) => s.ending);
+  const home = useGameStore((s) => s.trader.phase === "home");
+  if (!ending || !home) return null;
+
+  const burnt = ending.reason === "liquidated";
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+      <section className="w-96 rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
+        <h2 className={`text-2xl font-bold ${burnt ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
+        <p className="mb-4 mt-1 text-sm text-stone-600">
+          {GOOD_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? "full crates (long)" : "IOU crates (short)"}.{" "}
+          {LINE[ending.reason]}
+        </p>
+        <dl className="grid grid-cols-2 gap-y-1 rounded bg-white/80 p-3 text-sm">
+          <dt className="text-stone-500">Coins in</dt>
+          <dd className="text-right">{money(ending.coinsIn)}</dd>
+          <dt className="text-stone-500">Coins out</dt>
+          <dd className="text-right">{money(ending.coinsOut)}</dd>
+          <dt className="self-center font-bold">Profit or loss</dt>
+          <dd
+            className={`whitespace-nowrap text-right text-2xl font-bold ${ending.realizedPnl > 0 ? "text-green-700" : ending.realizedPnl < 0 ? "text-red-700" : ""}`}
+          >
+            {signedMoney(ending.realizedPnl)}
+          </dd>
+        </dl>
+        <button
+          className="mt-4 w-full rounded bg-stone-800 py-2 font-bold text-white hover:bg-stone-700"
+          onClick={gameStore.getState().dismissEnding}
+        >
+          Back to the market
+        </button>
+      </section>
+    </div>
+  );
+}

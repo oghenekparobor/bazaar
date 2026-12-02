@@ -4,6 +4,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { LOAD_SIZES, effectiveLeverage, type LoadSize } from "@/engine/math";
+import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
@@ -37,6 +38,8 @@ export interface GameStore {
   stall: StallView | null;
   /** The last finished trade, for the summary. */
   ending: Ending | null;
+  /** ?debug=1 only: price offsets per good. Any non-zero offset means the HUD says "simulated price". */
+  debug: { enabled: boolean; offsets: Partial<Record<Good, number>> };
 
   selectGood(good: Good | null): void;
   setTrip(patch: Partial<GameStore["trip"]>): void;
@@ -47,9 +50,12 @@ export interface GameStore {
   dismissEnding(): void;
   dismissError(): void;
   resetPaper(): void;
+  /** ?debug=1 only: shift a good's price by delta (e.g. -0.01), or back to live with null. */
+  nudge(good: Good, delta: number | null): void;
 }
 
 let engine: TradingEngine | null = null;
+let nudgeFeed: NudgeFeed | null = null;
 
 const loadForLeverage = (lev: number): LoadSize => (lev <= 1 ? "backpack" : lev <= 5 ? "cart" : "caravan");
 
@@ -63,6 +69,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   trader: { phase: "home", good: null, load: "backpack", side: "long" },
   stall: null,
   ending: null,
+  debug: { enabled: false, offsets: {} },
 
   selectGood: (good) => {
     if (get().trader.phase !== "home") return; // one trip at a time
@@ -119,6 +126,13 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   resetPaper: () => {
     if (engine instanceof PaperEngine && !engine.getState().position) engine.reset();
   },
+
+  nudge: (good, delta) => {
+    if (!nudgeFeed) return;
+    const next = delta == null ? 0 : nudgeFeed.offset(good) + delta;
+    nudgeFeed.setOffset(good, next);
+    set((s) => ({ debug: { ...s.debug, offsets: { ...s.debug.offsets, [good]: next } } }));
+  },
 }));
 
 export const useGameStore = <T>(selector: (s: GameStore) => T) => useStore(gameStore, selector);
@@ -172,7 +186,11 @@ let teardown: (() => void) | null = null;
 export function startGame(): () => void {
   users++;
   if (!teardown) {
-    const feed = new PhoenixPriceFeed({ apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL });
+    const live = new PhoenixPriceFeed({ apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL });
+    const debug = new URLSearchParams(window.location.search).get("debug") === "1";
+    nudgeFeed = debug ? new NudgeFeed(live) : null;
+    const feed = nudgeFeed ?? live;
+    gameStore.setState({ debug: { enabled: debug, offsets: {} } });
     const offs = GOODS.map((g) => feed.subscribe(g, onTick));
     GOODS.forEach((g) =>
       feed.getMaxLeverage(g).then(
@@ -186,7 +204,9 @@ export function startGame(): () => void {
       offs.forEach((off) => off());
       engine?.dispose();
       engine = null;
-      feed.dispose();
+      nudgeFeed?.dispose();
+      nudgeFeed = null;
+      live.dispose();
     };
   }
   return () => {

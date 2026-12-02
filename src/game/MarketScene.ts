@@ -16,6 +16,7 @@ import {
   WORLD,
   buyerSlot,
   chestSpot,
+  fireFront,
   pathToStall,
   stallFront,
   type Point,
@@ -43,6 +44,10 @@ export class MarketScene extends Phaser.Scene {
   private chestLabel!: Phaser.GameObjects.Text;
   private shownPnl = 0;
   private pnlTween: Phaser.Tweens.Tween | null = null;
+  private fire!: Phaser.GameObjects.Container;
+  private smoke: Phaser.GameObjects.Image[] = [];
+  private flames: Phaser.GameObjects.Image[] = [];
+  private fireTween: Phaser.Tweens.Tween | null = null;
   private unsubscribe: (() => void) | null = null;
 
   constructor() {
@@ -86,6 +91,8 @@ export class MarketScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setVisible(false);
 
+    this.makeFire();
+
     this.trader = this.add.image(HOME.door.x, HOME.door.y, "trader-idle").setOrigin(0.5, 1);
     this.trader.setDepth(this.trader.y);
 
@@ -102,6 +109,7 @@ export class MarketScene extends Phaser.Scene {
     if (!prev || s.selectedGood !== prev.selectedGood) this.updateSelection(s.selectedGood);
     if (!prev || s.trader.phase !== prev.trader.phase) this.onTraderPhase(s, prev);
     if (!prev || s.stall !== prev.stall || s.trader.phase !== prev.trader.phase) this.updateStall(s);
+    if (prev && s.ending !== prev.ending && s.ending?.reason === "liquidated") this.burnDown(s.ending.good);
   }
 
   /** Crowd and chest are shown only while the trader is at an open stall. */
@@ -109,6 +117,64 @@ export class MarketScene extends Phaser.Scene {
     const view = s.trader.phase === "at-stall" ? s.stall : null;
     this.updateCrowd(view);
     this.updateChest(view);
+    this.updateFire(view);
+  }
+
+  // --- fire: smoke from 0.5, flames from 0.75, advancing from the fire edge to the stall ---
+
+  private makeFire() {
+    this.fire = this.add.container(FIRE_EDGE.x, FIRE_EDGE.y).setDepth(9_000).setAlpha(0);
+    const offsets = [
+      { x: -50, y: 10 },
+      { x: 0, y: -10 },
+      { x: 50, y: 12 },
+    ];
+    for (const o of offsets) {
+      const smoke = this.add.image(o.x, o.y - 30, "fire-smoke").setOrigin(0.5, 1);
+      const flame = this.add.image(o.x, o.y, "fire-flames").setOrigin(0.5, 1).setVisible(false);
+      this.fire.add([smoke, flame]);
+      this.smoke.push(smoke);
+      this.flames.push(flame);
+      // Idle motion: smoke drifts up and fades, flames flicker.
+      this.tweens.add({ targets: smoke, y: o.y - 60, alpha: 0.4, duration: 1600 + Math.random() * 600, yoyo: true, repeat: -1 });
+      this.tweens.add({
+        targets: flame,
+        scaleY: 1.18,
+        scaleX: 0.92,
+        duration: 220 + Math.random() * 120,
+        yoyo: true,
+        repeat: -1,
+      });
+    }
+  }
+
+  private updateFire(view: StallScene | null) {
+    const stage = view?.fire.stage ?? "none";
+    if (!view || stage === "none") {
+      this.tweens.add({ targets: this.fire, alpha: 0, duration: 600 });
+      return;
+    }
+    const to = fireFront(view.good, view.fire.value);
+    for (const f of this.flames) f.setVisible(stage === "flames" || stage === "burning");
+    this.fireTween?.stop();
+    this.fireTween = this.tweens.add({ targets: this.fire, x: to.x, y: to.y, alpha: 1, duration: 800, ease: "Sine.easeOut" });
+  }
+
+  /** Liquidated: the fire reaches the stall, it burns, and stays burnt until the next trip. */
+  private burnDown(good: Good) {
+    const stall = this.stalls[good].sprite;
+    const at = fireFront(good, 1);
+    for (const f of this.flames) f.setVisible(true);
+    this.tweens.killTweensOf(this.fire); // cancel the fade-out started when the stall closed
+    this.fireTween = null;
+    this.tweens.add({ targets: this.fire, x: at.x, y: at.y, alpha: 1, duration: 400 });
+    stall.setTexture("stall-burning");
+    const engulf = this.add.image(stall.x, stall.y, "fire-engulf").setOrigin(0.5, 1).setDepth(stall.depth + 3);
+    this.tweens.add({ targets: engulf, scaleY: 1.25, duration: 180, yoyo: true, repeat: 10 });
+    this.time.delayedCall(2600, () => {
+      stall.setTexture("stall-burnt");
+      this.tweens.add({ targets: [engulf, this.fire], alpha: 0, duration: 900, onComplete: () => engulf.destroy() });
+    });
   }
 
   private updateCrowd(view: StallScene | null) {
@@ -178,6 +244,7 @@ export class MarketScene extends Phaser.Scene {
   private onTraderPhase(s: GameStore, prev: GameStore | null) {
     const { phase, good, load, side } = s.trader;
     if (phase === "walking-out" && good) {
+      for (const g of GOODS) this.stalls[g].sprite.setTexture("stall-closed"); // clear any burnt stall
       this.walk(pathToStall(good), `trader-${load}`);
     } else if (phase === "at-stall" && good) {
       // Arrived by walking, or restored from a save straight onto the stall.
@@ -189,12 +256,11 @@ export class MarketScene extends Phaser.Scene {
       this.stalls[good].sprite.setTexture(side === "long" ? "stall-long" : "stall-short");
     } else if (phase === "walking-home") {
       const from = prev?.trader.good ?? good;
-      if (from) this.stalls[from].sprite.setTexture("stall-closed");
+      if (from && s.ending?.reason !== "liquidated") this.stalls[from].sprite.setTexture("stall-closed");
       if (from) this.walk([...pathToStall(from)].reverse(), `trader-${load}`);
     } else if (phase === "home") {
       this.walkTween?.stop();
       this.walkTween = null;
-      for (const g of GOODS) this.stalls[g].sprite.setTexture("stall-closed");
       this.trader.setTexture("trader-idle").setFlipX(false).setPosition(HOME.door.x, HOME.door.y);
     }
   }

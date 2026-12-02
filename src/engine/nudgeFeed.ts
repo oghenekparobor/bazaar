@@ -1,14 +1,17 @@
 // Debug-only: a PriceFeed wrapper that shifts the live mark by a chosen percentage per good,
 // so firebreak, bell and liquidation can be tested without waiting for the market to move.
-// Never used by the game itself.
+// The game only uses it when the page is opened with ?debug=1, and the HUD says so.
 
-import type { Candle, Good, PriceFeed, PriceTick } from "@/engine/types";
+import { PriceWindow } from "./priceFeed";
+import type { Candle, Good, PriceFeed, PriceTick } from "./types";
 
 export class NudgeFeed implements PriceFeed {
   private readonly offsets = new Map<Good, number>();
   private readonly last = new Map<Good, PriceTick>();
   private readonly listeners = new Map<Good, Set<(t: PriceTick) => void>>();
   private readonly unsubs = new Map<Good, () => void>();
+  /** change60s is recomputed on the nudged marks, so the crowd reacts to the simulated move too. */
+  private readonly windows = new Map<Good, PriceWindow>();
 
   constructor(private readonly inner: PriceFeed) {}
 
@@ -61,7 +64,10 @@ export class NudgeFeed implements PriceFeed {
   private emit(good: Good) {
     const t = this.last.get(good);
     if (!t) return;
-    const nudged: PriceTick = { ...t, mark: t.mark * (1 + this.offset(good)) };
+    const mark = t.mark * (1 + this.offset(good));
+    let w = this.windows.get(good);
+    if (!w) this.windows.set(good, (w = new PriceWindow()));
+    const nudged: PriceTick = { ...t, mark, change60s: w.push(Date.now(), mark) };
     for (const l of this.listeners.get(good) ?? []) l(nudged);
   }
 }

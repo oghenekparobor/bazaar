@@ -45,3 +45,12 @@ export const buyerSlot = (good: Good, i: number): Point => ({
   x: STALLS[good].x + 70 + i * 22,
   y: STALLS[good].y + 30 + i * 11,
 });
+
+/** Fire front: travels from the fire edge (fire = 0) to the stall (fire = 1). */
+export const fireFront = (good: Good, fire: number): Point => {
+  const t = Math.min(1, Math.max(0, fire));
+  return {
+    x: FIRE_EDGE.x + (STALLS[good].x + 40 - FIRE_EDGE.x) * t,
+    y: FIRE_EDGE.y + (STALLS[good].y - 30 - FIRE_EDGE.y) * t,
+  };
+};

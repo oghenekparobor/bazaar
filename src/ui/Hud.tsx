@@ -12,6 +12,7 @@ import { money, price, signedMoney } from "./common";
 export function Hud() {
   const engine = useGameStore((s) => s.engine);
   const phase = useGameStore((s) => s.trader.phase);
+  const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
   const { packUp, dismissError, resetPaper } = gameStore.getState();
   if (!engine) return null;
   const p = engine.position;
@@ -23,6 +24,11 @@ export function Hud() {
           <span className="rounded-full bg-sky-700 px-3 py-1 text-sm font-bold uppercase tracking-wide text-white shadow">
             Paper
           </span>
+          {simulated && (
+            <span className="rounded-full bg-fuchsia-700 px-3 py-1 text-sm font-bold uppercase tracking-wide text-white shadow">
+              Simulated price
+            </span>
+          )}
           {engine.mode === "paper" && !p && (
             <button className="rounded bg-white/80 px-2 py-1 text-xs text-stone-700 shadow hover:bg-white" onClick={resetPaper}>
               Reset paper coins

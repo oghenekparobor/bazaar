@@ -18,7 +18,7 @@ import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type PriceTick, type Side } from "@/engine/types";
 import { chestStep, chestTone, crowdMood, crowdSize, fireStage } from "@/game/mapping";
-import { NudgeFeed } from "./nudgeFeed";
+import { NudgeFeed } from "@/engine/nudgeFeed";
 
 const API_URL = process.env.NEXT_PUBLIC_PHOENIX_API_URL;
 const NUDGES = [-0.05, -0.01, -0.0025, 0.0025, 0.01, 0.05];

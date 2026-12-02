@@ -2,8 +2,10 @@
 
 import { useEffect } from "react";
 import { startGame } from "@/store/gameStore";
+import { DebugNudge } from "@/ui/DebugNudge";
 import { GameCanvas } from "@/ui/GameCanvas";
 import { Hud } from "@/ui/Hud";
+import { Summary } from "@/ui/Summary";
 import { TripPanel } from "@/ui/TripPanel";
 
 export default function Home() {
@@ -14,6 +16,8 @@ export default function Home() {
       <GameCanvas />
       <Hud />
       <TripPanel />
+      <DebugNudge />
+      <Summary />
     </main>
   );
 }

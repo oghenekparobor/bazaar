@@ -20,7 +20,8 @@ export function TripPanel() {
   const engine = useGameStore((s) => s.engine);
   const { setTrip, sendTrader, selectGood } = gameStore.getState(); // actions are stable
 
-  if (phase !== "home") return null;
+  const ending = useGameStore((s) => s.ending);
+  if (phase !== "home" || ending) return null; // the Summary is up
 
   if (!selectedGood) {
     return (

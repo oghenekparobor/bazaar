@@ -121,6 +121,11 @@ export class PhoenixEngine implements TradingEngine {
     void this.refresh();
   }
 
+  /** True once the first snapshot shows this wallet has no Phoenix trading account yet. */
+  get needsSetup(): boolean {
+    return this.registered === false;
+  }
+
   // --- TradingEngine ---
 
   getState(): EngineState {

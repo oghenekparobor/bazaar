@@ -5,7 +5,9 @@ import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import type { ReactNode } from "react";
 
-export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://api.mainnet-beta.solana.com";
+import { RPC_URL } from "./rpc";
+
+export { RPC_URL };
 
 // wallets = []: rely on Wallet Standard auto-detection (Phantom, Solflare, Backpack, Jupiter...).
 export function WalletProviders({ children }: { children: ReactNode }) {

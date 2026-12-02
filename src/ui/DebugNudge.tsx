@@ -12,7 +12,8 @@ export function DebugNudge() {
   const enabled = useGameStore((s) => s.debug.enabled);
   const good = useGameStore((s) => s.trader.good ?? s.selectedGood);
   const offset = useGameStore((s) => (good ? (s.debug.offsets[good] ?? 0) : 0));
-  if (!enabled || !good) return null;
+  const live = useGameStore((s) => s.mode === "live");
+  if (!enabled || !good || live) return null; // Live never uses simulated prices
   const { nudge } = gameStore.getState();
 
   return (

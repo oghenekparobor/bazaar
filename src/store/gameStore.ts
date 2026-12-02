@@ -6,8 +6,10 @@ import { createStore } from "zustand/vanilla";
 import { LOAD_SIZES, effectiveLeverage, stopPrice, takeProfitPrice, type LoadSize } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
+import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type Mode, type PriceFeed, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
+import { RPC_URL } from "@/ui/rpc";
 import { deriveStallView, type StallView } from "@/game/mapping";
 
 /** Where the trader is. The scene animates between these; the store owns the truth. */
@@ -24,6 +26,16 @@ export interface Ending {
 }
 
 export interface GameStore {
+  /** Paper (default) or Live. Live without a connected wallet has no engine yet. */
+  mode: Mode;
+  /** Connected wallet address (Live signs with it). */
+  walletAddress: string | null;
+  /** The one-time Live warning is up, waiting for the player's answer. */
+  liveWarning: boolean;
+  /** The Load coins dialog is open. */
+  loadDialog: boolean;
+  /** Live, first load: the wallet has no Phoenix account yet, so loading also sets it up. */
+  needsSetup: boolean;
   /** Live marks per good. */
   prices: Partial<Record<Good, PriceTick>>;
   /** Last 60 s of marks per good, for the trip panel's sparkline. */
@@ -41,6 +53,16 @@ export interface GameStore {
   /** ?debug=1 only: price offsets per good. Any non-zero offset means the HUD says "simulated price". */
   debug: { enabled: boolean; offsets: Partial<Record<Good, number>> };
 
+  /** Flip Paper/Live. Blocked while the trader is out. The first switch to Live shows the warning. */
+  setMode(mode: Mode): void;
+  /** The player read the Live warning and goes on. */
+  acceptLiveWarning(): void;
+  dismissLiveWarning(): void;
+  /** From the React wallet bridge: the connected wallet, or null. */
+  setWallet(wallet: WalletPort | null): void;
+  setLoadDialog(open: boolean): void;
+  loadCoins(usdc: number): Promise<boolean>;
+  takeCoinsHome(usdc: number): Promise<boolean>;
   selectGood(good: Good | null): void;
   setTrip(patch: Partial<GameStore["trip"]>): void;
   sendTrader(): Promise<void>;
@@ -59,11 +81,33 @@ export interface GameStore {
 }
 
 let engine: TradingEngine | null = null;
+let engineOff: (() => void) | null = null;
 let nudgeFeed: NudgeFeed | null = null;
+/** Raw Phoenix feed: the live engine never sees debug nudges. */
+let liveFeed: PriceFeed | null = null;
+let wallet: WalletPort | null = null;
+/** The scene finished the walk while a live order was still confirming: open the stall when it lands. */
+let arrivedWhileOpening = false;
+
+const MODE_KEY = "bazaar.mode";
+const WARNED_KEY = "bazaar.liveWarningSeen";
+const local = () => {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+};
+const outAtMarket = () => gameStore.getState().trader.phase !== "home" || !!engine?.getState().position;
 
 const loadForLeverage = (lev: number): LoadSize => (lev <= 1 ? "backpack" : lev <= 5 ? "cart" : "caravan");
 
 export const gameStore = createStore<GameStore>()((set, get) => ({
+  mode: "paper",
+  walletAddress: null,
+  liveWarning: false,
+  loadDialog: false,
+  needsSetup: false,
   prices: {},
   history: {},
   maxLeverage: {},
@@ -74,6 +118,55 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   stall: null,
   ending: null,
   debug: { enabled: false, offsets: {} },
+
+  setMode: (mode) => {
+    if (mode === get().mode || outAtMarket()) return;
+    if (mode === "live" && local()?.getItem(WARNED_KEY) !== "1") {
+      set({ liveWarning: true });
+      return;
+    }
+    applyMode(mode);
+  },
+
+  acceptLiveWarning: () => {
+    local()?.setItem(WARNED_KEY, "1");
+    set({ liveWarning: false });
+    if (!outAtMarket()) applyMode("live");
+  },
+
+  dismissLiveWarning: () => set({ liveWarning: false }),
+
+  setWallet: (w) => {
+    const before = wallet?.address ?? null;
+    wallet = w;
+    if ((w?.address ?? null) === before) return; // same wallet, maybe a fresh signer: nothing to rebuild
+    set({ walletAddress: w?.address ?? null });
+    if (get().mode === "live") buildEngine();
+  },
+
+  setLoadDialog: (open) => set({ loadDialog: open }),
+
+  loadCoins: async (usdc) => {
+    if (!engine) return false;
+    try {
+      await engine.loadCoins(usdc);
+      return true;
+    } catch {
+      return false; // message is in state.error
+    } finally {
+      syncSetup();
+    }
+  },
+
+  takeCoinsHome: async (usdc) => {
+    if (!engine) return false;
+    try {
+      await engine.takeCoinsHome(usdc);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 
   selectGood: (good) => {
     if (get().trader.phase !== "home") return; // one trip at a time
@@ -89,14 +182,20 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
     const leverage = effectiveLeverage(LOAD_SIZES[trip.load], maxLeverage[good] ?? LOAD_SIZES[trip.load]);
     set({ ending: null, trader: { phase: "walking-out", good, load: trip.load, side: trip.side } });
+    arrivedWhileOpening = false;
     try {
       // Paper: coins come straight from home. (Live: the Load coins dialog moves them first.)
       const shortfall = trip.coins - state.marketUsdc;
       if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
       await engine.open({ good, side: trip.side, collateralUsdc: trip.coins, leverage });
+      // Live: the fill confirmed after the trader reached the stall. Open it now.
+      if (arrivedWhileOpening && get().trader.phase === "walking-out") set({ trader: { ...get().trader, phase: "at-stall" } });
     } catch {
       // The engine already put a plain-language message in state.error. Call the trader back.
-      set({ trader: { ...get().trader, phase: "home", good: null } });
+      const phase = get().trader.phase;
+      set({ trader: { ...get().trader, phase: arrivedWhileOpening && phase === "walking-out" ? "walking-home" : "home", good: arrivedWhileOpening ? get().trader.good : null } });
+    } finally {
+      arrivedWhileOpening = false;
     }
   },
 
@@ -132,8 +231,12 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   traderArrived: () => {
     const { trader } = get();
     if (trader.phase === "walking-out") {
-      // The stall only opens once the fill is confirmed.
+      // The stall only opens once the fill is confirmed. Still waiting on the wallet or the chain: wait at the stall.
       const open = engine?.getState().position != null;
+      if (!open && engine?.getState().busy) {
+        arrivedWhileOpening = true;
+        return;
+      }
       set({ trader: { ...trader, phase: open ? "at-stall" : "walking-home" } });
     } else if (trader.phase === "walking-home") {
       set({ trader: { ...trader, phase: "home", good: null }, selectedGood: null });
@@ -171,8 +274,8 @@ function onEngineState(next: EngineState) {
   const patch: Partial<GameStore> = { engine: next };
   const pos = next.position;
 
-  // Restored from a save with a stall already open: put the trader there.
-  if (!prev && pos && s.trader.phase === "home") {
+  // A stall already open when the engine starts (paper save, or a live position found on Phoenix): put the trader there.
+  if (!prev?.position && pos && s.trader.phase === "home") {
     patch.trader = { phase: "at-stall", good: pos.good, load: loadForLeverage(pos.leverage), side: pos.side };
   }
 
@@ -203,6 +306,56 @@ function onTick(t: PriceTick) {
   });
 }
 
+/** Point the store at the engine for the current mode and wallet. Live without a wallet has none. */
+function buildEngine() {
+  engineOff?.();
+  engineOff = null;
+  engine?.dispose();
+  engine = null;
+  arrivedWhileOpening = false;
+  const { mode } = gameStore.getState();
+  gameStore.setState({
+    engine: null,
+    needsSetup: false,
+    ending: null,
+    selectedGood: null,
+    loadDialog: false,
+    stall: null,
+    trader: { phase: "home", good: null, load: "backpack", side: "long" },
+  });
+  if (!liveFeed) return;
+  if (mode === "paper") {
+    engine = new PaperEngine(nudgeFeed ?? liveFeed);
+  } else if (wallet) {
+    const port = wallet;
+    engine = new PhoenixEngine(
+      liveFeed,
+      { address: port.address, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
+      { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL },
+    );
+  }
+  if (engine) engineOff = engine.subscribe((s) => {
+    onEngineState(s);
+    syncSetup();
+  });
+}
+
+function syncSetup() {
+  const needs = engine instanceof PhoenixEngine && engine.needsSetup;
+  if (gameStore.getState().needsSetup !== needs) gameStore.setState({ needsSetup: needs });
+}
+
+function applyMode(mode: Mode) {
+  local()?.setItem(MODE_KEY, mode);
+  // Live never uses simulated prices.
+  if (mode === "live" && nudgeFeed) {
+    for (const g of GOODS) nudgeFeed.setOffset(g, 0);
+    gameStore.setState((s) => ({ debug: { ...s.debug, offsets: {} } }));
+  }
+  gameStore.setState({ mode });
+  buildEngine();
+}
+
 let users = 0;
 let teardown: (() => void) | null = null;
 
@@ -222,12 +375,18 @@ export function startGame(): () => void {
         () => {},
       ),
     );
-    engine = new PaperEngine(feed);
-    offs.push(engine.subscribe(onEngineState));
+    liveFeed = live;
+    // Paper is the default; a player who already chose Live (and saw the warning) comes back to Live.
+    const saved = local()?.getItem(MODE_KEY) === "live" && local()?.getItem(WARNED_KEY) === "1" ? "live" : "paper";
+    gameStore.setState({ mode: saved });
+    buildEngine();
     teardown = () => {
       offs.forEach((off) => off());
+      engineOff?.();
+      engineOff = null;
       engine?.dispose();
       engine = null;
+      liveFeed = null;
       nudgeFeed?.dispose();
       nudgeFeed = null;
       live.dispose();

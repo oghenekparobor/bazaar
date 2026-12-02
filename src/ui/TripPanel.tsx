@@ -18,10 +18,19 @@ export function TripPanel() {
   const history = useGameStore((s) => (s.selectedGood ? s.history[s.selectedGood] : undefined));
   const maxLev = useGameStore((s) => (s.selectedGood ? s.maxLeverage[s.selectedGood] : undefined));
   const engine = useGameStore((s) => s.engine);
-  const { setTrip, sendTrader, selectGood } = gameStore.getState(); // actions are stable
+  const mode = useGameStore((s) => s.mode);
+  const { setTrip, sendTrader, selectGood, setLoadDialog } = gameStore.getState(); // actions are stable
 
   const ending = useGameStore((s) => s.ending);
   if (phase !== "home" || ending) return null; // the Summary is up
+
+  if (mode === "live" && !engine) {
+    return (
+      <Panel>
+        <p className="text-sm text-stone-600">Live mode: connect a wallet (top right) to trade with your own USDC on Phoenix.</p>
+      </Panel>
+    );
+  }
 
   if (!selectedGood) {
     return (
@@ -40,7 +49,8 @@ export function TripPanel() {
   const capped = leverage < LOAD_SIZES[trip.load];
   const size = mark ? positionSize(coins, leverage, mark) : null;
   const floodAt = mark ? liqPrice(trip.side, mark, leverage) : null;
-  const canSend = !!mark && coins > 0 && !engine?.position;
+  const canSend = !!mark && coins > 0 && !engine?.position && !engine?.busy;
+  const needCoins = !paper && available < 1;
 
   const choice = (active: boolean) =>
     `flex-1 rounded border px-2 py-1.5 text-sm ${active ? "border-stone-800 bg-stone-800 text-white" : "border-stone-300 hover:bg-stone-100"}`;
@@ -113,11 +123,17 @@ export function TripPanel() {
         <dt className="text-stone-500">Worth</dt>
         <dd className="text-right font-medium">{money(coins * leverage)}</dd>
         <dt className="text-stone-500">Flood takes the stall at</dt>
-        <dd className="text-right font-medium">{floodAt != null && floodAt > 0 ? price(floodAt) : "never"}</dd>
+        <dd className="text-right font-medium">{floodAt != null && floodAt > 0 && !(trip.side === "long" && leverage <= 1) ? price(floodAt) : "never"}</dd>
         <dt className="text-stone-500">Coins at risk</dt>
         <dd className="text-right font-bold text-red-700">{money(coins)}</dd>
       </dl>
 
+      {needCoins && (
+        <button className="mb-2 w-full rounded border border-amber-600 py-2 font-bold text-amber-700 hover:bg-amber-100" onClick={() => setLoadDialog(true)}>
+          Load coins to the market first
+        </button>
+      )}
+      {!paper && !needCoins && <p className="mb-2 text-xs text-red-700">Live: your wallet will ask you to approve this order.</p>}
       <button
         className="w-full rounded bg-amber-600 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
         disabled={!canSend}

@@ -1,0 +1,119 @@
+// Pure helpers for the live engine: Phoenix units <-> game numbers, reading the trader snapshot,
+// why a position ended, and plain-language errors. Kept free of SDK calls so they can be tested.
+
+import { pnl } from "./math";
+import type { CloseReason, Good, Position, Side } from "./types";
+
+export interface MarketParams {
+  symbol: Good;
+  tickSize: number; // quote lots per base lot per tick
+  baseLotsDecimals: number;
+  marketPubkey: string;
+}
+
+/** Ticks -> USD. Checked on mainnet: SOL tickSize 100, baseLotsDecimals 2, 7447 ticks = $74.47. */
+export const ticksToUsd = (ticks: number | string, m: Pick<MarketParams, "tickSize" | "baseLotsDecimals">) =>
+  (Number(ticks) * m.tickSize * 10 ** m.baseLotsDecimals) / 1e6;
+
+/** Base lots -> units of the good (SOL baseLotsDecimals 2: 5 lots = 0.05 SOL). */
+export const lotsToUnits = (lots: number | string, m: Pick<MarketParams, "baseLotsDecimals">) =>
+  Number(lots) / 10 ** m.baseLotsDecimals;
+
+/** Size for an open, rounded down to whole lots. Returns 0 when below one lot (Phoenix's minimum order). */
+export const sizeInLots = (collateralUsdc: number, leverage: number, mark: number, m: Pick<MarketParams, "baseLotsDecimals">) =>
+  mark > 0 ? Math.floor(((collateralUsdc * leverage) / mark) * 10 ** m.baseLotsDecimals + 1e-9) : 0;
+
+/** A TokenAmount's `ui` string ("1,234.5") as a number. */
+export const uiNumber = (ui: string | undefined | null) => {
+  if (ui == null) return NaN;
+  const n = parseFloat(ui.replace(/,/g, ""));
+  return Number.isFinite(n) ? n : NaN;
+};
+
+/** What the game remembers about a live open that the chain does not: coins loaded and load size. */
+export interface LiveOpenRecord {
+  good: Good;
+  side: Side;
+  collateralUsdc: number;
+  leverage: number;
+  openedAt: number;
+}
+
+export interface SnapshotPositionInput {
+  symbol: string;
+  basePositionLots: string;
+  entryPriceTicks: string;
+  entryPriceUsd?: string;
+  conditionalTakeProfitTriggers?: { trigger: { triggerPriceTicks: string }; status: string }[];
+  conditionalStopLossTriggers?: { trigger: { triggerPriceTicks: string }; status: string }[];
+}
+
+/**
+ * Build the game's Position from a Phoenix position row.
+ * Collateral and leverage come from the record saved at open; if it is missing (opened elsewhere,
+ * or storage cleared), the whole account collateral is treated as the load.
+ */
+export function toPosition(
+  row: SnapshotPositionInput,
+  m: MarketParams,
+  opts: { mark: number | undefined; liqUi: string | undefined; accountCollateral: number; record: LiveOpenRecord | null; now: number },
+): Position | null {
+  const lots = Number(row.basePositionLots);
+  if (!Number.isFinite(lots) || lots === 0) return null;
+  const side: Side = lots > 0 ? "long" : "short";
+  const size = Math.abs(lotsToUnits(lots, m));
+  const entryPrice = row.entryPriceUsd != null ? Number(row.entryPriceUsd) : ticksToUsd(row.entryPriceTicks, m);
+  const markPrice = opts.mark ?? entryPrice;
+  const liq = uiNumber(opts.liqUi);
+  const record = opts.record && opts.record.good === m.symbol && opts.record.side === side ? opts.record : null;
+  const collateralUsdc = record?.collateralUsdc ?? opts.accountCollateral;
+  const leverage = record?.leverage ?? (collateralUsdc > 0 ? Math.max(1, Math.round((size * entryPrice) / collateralUsdc)) : 1);
+  const active = (t: { status: string }) => t.status === "active";
+  const stop = row.conditionalStopLossTriggers?.find(active);
+  const tp = row.conditionalTakeProfitTriggers?.find(active);
+  return {
+    good: m.symbol,
+    side,
+    collateralUsdc,
+    leverage,
+    size,
+    entryPrice,
+    markPrice,
+    liqPrice: Number.isFinite(liq) && liq > 0 ? liq : -1, // Phoenix reports -1 when there is none
+    unrealizedPnl: pnl(side, size, entryPrice, markPrice),
+    stopPrice: stop ? ticksToUsd(stop.trigger.triggerPriceTicks, m) : null,
+    takeProfitPrice: tp ? ticksToUsd(tp.trigger.triggerPriceTicks, m) : null,
+    openedAt: record?.openedAt ?? opts.now,
+  };
+}
+
+/**
+ * The position vanished without the player packing up. Which ending was it?
+ * A bell or gutter that the last mark had reached (within 0.5%) wins; otherwise it was washed away.
+ */
+export function inferCloseReason(p: Position, lastMark: number): CloseReason {
+  const near = (target: number) => Math.abs(lastMark / target - 1) <= 0.005;
+  const long = p.side === "long";
+  if (p.takeProfitPrice != null && (long ? lastMark >= p.takeProfitPrice : lastMark <= p.takeProfitPrice)) return "bell";
+  if (p.stopPrice != null && (long ? lastMark <= p.stopPrice : lastMark >= p.stopPrice)) return "gutter";
+  if (p.takeProfitPrice != null && near(p.takeProfitPrice)) return "bell";
+  if (p.stopPrice != null && near(p.stopPrice)) return "gutter";
+  return "liquidated";
+}
+
+/** One plain message per failure the player can actually hit. */
+export function friendlyError(e: unknown): string {
+  const err = e as { name?: string; message?: string; logs?: unknown; context?: unknown };
+  const text = [err?.name, err?.message, JSON.stringify(err?.logs ?? ""), JSON.stringify(err?.context ?? "")].join(" ");
+  if (/User rejected|rejected the request|WalletSignTransactionError|declined|denied/i.test(text))
+    return "You cancelled in your wallet. Nothing was sent.";
+  if (/insufficient funds for fee|insufficient lamports|no record of a prior credit|InsufficientFundsForFee/i.test(text))
+    return "Your wallet needs a little SOL for network fees (about 0.02 SOL).";
+  if (/insufficient funds|0x1\b.*Tokenkeg|TokenInsufficientFunds/i.test(text)) return "Not enough USDC in your wallet for that.";
+  if (/0x5004|exceeds withdrawable|withdrawable/i.test(text)) return "That is more than you can take home right now.";
+  if (/Not confirmed after|timed? ?out|Failed to fetch|NetworkError|ECONN|fetch failed/i.test(text))
+    return "The network did not answer in time. Your coins are safe; check again in a moment.";
+  if (/blockhash not found|block height exceeded/i.test(text)) return "The transaction expired before it landed. Please try again.";
+  const short = (err?.message ?? String(e)).split("\n")[0].slice(0, 160);
+  return `Phoenix did not accept that: ${short}`;
+}

@@ -23,11 +23,16 @@ import {
   type Signature,
 } from "@solana/kit";
 import {
+  buildCancelConditionalOrderIx,
+  buildTakeProfitStopLossTriggerOrders,
   createPhoenixClient,
+  decodeConditionalOrderCollection,
   OrderFlags,
+  priceUsdToTicksWithMarketParams,
   Side,
   symbol,
   type Authority,
+  type MarketAddress,
   type RegisterIxInstruction,
 } from "@ellipsis-labs/rise";
 import { RPC_URL } from "./WalletProviders";
@@ -80,6 +85,8 @@ export function LiveSpike() {
   const [withdrawUsdc, setWithdrawUsdc] = useState("5");
   const [snapshot, setSnapshot] = useState<string>("");
   const [positionSize, setPositionSize] = useState<string | null>(null);
+  const [stopPct, setStopPct] = useState("3");
+  const [tpPct, setTpPct] = useState("3");
 
   const log = (text: string, kind: Log["kind"] = "info") =>
     setLogs((l) => [{ at: new Date().toLocaleTimeString(), text, kind }, ...l]);
@@ -224,6 +231,86 @@ export function LiveSpike() {
     return sendAndConfirm(instructions);
   });
 
+  // --- Spike C: firebreak and bell as on-exchange conditional (trigger) orders ---
+
+  const conditionalAccounts = async () => {
+    const traderAccount = await client.pda.getTraderAddress({ authority: authority(), traderPdaIndex: 0, subaccountIndex: 0 });
+    const conditional = await client.pda.getConditionalOrdersAddress({ traderAccount });
+    const { value } = await rpc.getAccountInfo(conditional, { encoding: "base64" }).send();
+    return { traderAccount, conditional, exists: value != null, data: value?.data?.[0] };
+  };
+
+  const setTpSl = run("Set firebreak + bell (SL/TP)", async () => {
+    const [market, markRes] = await Promise.all([
+      fetch(`${API_URL}/v1/view/exchange/market/SOL`).then((r) => r.json()),
+      fetch(`${API_URL}/v1/market/SOL/mark-price`).then((r) => r.json()),
+    ]);
+    const mark: number = markRes.markPrice.price;
+    const params = { tickSize: market.tickSize, baseLotsDecimals: market.baseLotsDecimals };
+    const stop = mark * (1 - Number(stopPct) / 100);
+    const tp = mark * (1 + Number(tpPct) / 100);
+    log(`Mark ${mark}: firebreak (stop) at ${stop.toFixed(3)}, bell (take profit) at ${tp.toFixed(3)}`);
+    const triggers = buildTakeProfitStopLossTriggerOrders({
+      primarySide: Side.Bid, // the position is a long
+      stopLossPrice: priceUsdToTicksWithMarketParams(stop, params),
+      takeProfitPrice: priceUsdToTicksWithMarketParams(tp, params),
+    });
+    const acct = await conditionalAccounts();
+    const ixs: Instruction[] = [];
+    if (!acct.exists) {
+      log(`No conditional orders account yet (${acct.conditional}): creating it in the same transaction.`);
+      ixs.push(await client.ixs.buildCreateConditionalOrdersAccount({ authority: authority(), capacity: 8 }));
+    }
+    ixs.push(
+      await client.ixs.buildPlacePositionConditionalOrder({
+        authority: authority(),
+        symbol: SOL,
+        greaterTriggerOrder: triggers.greaterTriggerOrder,
+        lessTriggerOrder: triggers.lessTriggerOrder,
+        sizePercent: 100,
+      }),
+    );
+    return sendAndConfirm(ixs);
+  });
+
+  const readConditionals = run("Read conditional orders", async () => {
+    const acct = await conditionalAccounts();
+    if (!acct.exists || !acct.data) return log("No conditional orders account.");
+    const col = decodeConditionalOrderCollection(Uint8Array.from(atob(acct.data), (c) => c.charCodeAt(0)));
+    log(`Account ${acct.conditional}: capacity ${col.header.capacity}, active indices [${col.activeOrderIndices.join(", ")}]`);
+    for (const i of col.activeOrderIndices) {
+      const o = col.orders[i];
+      const t = (x: typeof o.greaterTriggerOrder) =>
+        `${x.isActive ? "active" : "off"} trigger ${x.triggerPrice} exec ${x.executionPrice} side ${x.tradeSide} kind ${x.orderKind}`;
+      log(`#${i} asset ${o.assetId} percent ${o.usePercent ? o.percent : "-"} · greater: ${t(o.greaterTriggerOrder)} · less: ${t(o.lessTriggerOrder)}`);
+    }
+    const snap = await client.api.traders().getTraderStateSnapshot(authority(), { traderPdaIndex: 0 });
+    const pos = snap.snapshot.subaccounts?.[0]?.positions?.find((p) => p.symbol === "SOL");
+    log(
+      `Trader state: conditional TP ${JSON.stringify(pos?.conditionalTakeProfitTriggers ?? [])} · conditional SL ${JSON.stringify(pos?.conditionalStopLossTriggers ?? [])}`,
+    );
+  });
+
+  const cancelConditionals = run("Cancel conditional orders", async () => {
+    const acct = await conditionalAccounts();
+    if (!acct.exists || !acct.data) return log("No conditional orders account.");
+    const col = decodeConditionalOrderCollection(Uint8Array.from(atob(acct.data), (c) => c.charCodeAt(0)));
+    if (col.activeOrderIndices.length === 0) return log("Nothing to cancel.");
+    const market = await fetch(`${API_URL}/v1/view/exchange/market/SOL`).then((r) => r.json());
+    const ixs = col.activeOrderIndices.map((i) =>
+      buildCancelConditionalOrderIx({
+        traderAccount: acct.traderAccount,
+        traderWallet: authority(),
+        orderbook: address(market.marketPubkey) as MarketAddress,
+        traderConditionalOrders: acct.conditional,
+        conditionalOrderIndex: i,
+        disableFirst: true,
+        disableSecond: true,
+      }),
+    );
+    return sendAndConfirm(ixs);
+  });
+
   const btn = "rounded border px-3 py-1.5 hover:bg-zinc-100 disabled:opacity-40 dark:hover:bg-zinc-800";
   const input = "w-20 rounded border bg-transparent px-2 py-1 text-right";
   const disabled = !!busy || !wallet.connected;
@@ -251,6 +338,16 @@ export function LiveSpike() {
           <button className={btn} disabled={disabled} onClick={withdraw}>Withdraw</button>
           <input className={input} value={withdrawUsdc} onChange={(e) => setWithdrawUsdc(e.target.value)} /> USDC
         </span>
+      </div>
+      <h3 className="mb-2 font-bold">Spike C: firebreak and bell on the exchange</h3>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <span className="flex items-center gap-1">
+          <button className={btn} disabled={disabled} onClick={setTpSl}>Set SL/TP</button>
+          stop −<input className={input} value={stopPct} onChange={(e) => setStopPct(e.target.value)} />% · take profit +
+          <input className={input} value={tpPct} onChange={(e) => setTpPct(e.target.value)} />%
+        </span>
+        <button className={btn} disabled={disabled} onClick={readConditionals}>Read conditional orders</button>
+        <button className={btn} disabled={disabled} onClick={cancelConditionals}>Cancel conditional orders</button>
       </div>
       <ol className="space-y-1">
         {logs.map((l, i) => (

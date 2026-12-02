@@ -1,25 +1,25 @@
 "use client";
 
-// Trip panel (SPEC.md "Panels"): good, full or IOU crates, coins slider, load size,
-// then a plain-numbers summary (position size, where the flood takes the stall, coins at risk). One button: Send trader.
+// Trip panel (SPEC.md "Panels"): farm, produce or IOU pre-orders, coins slider, crew size,
+// then a plain-numbers summary (position size, where the flood takes the farm, coins at risk). One button: Start harvest.
 
 import { LOAD_SIZES, effectiveLeverage, liqPrice, positionSize, type LoadSize } from "@/engine/math";
-import { GOOD_NAME } from "@/game/layout";
+import { FARM_NAME, PRODUCE } from "@/game/layout";
+import { crewForLeverage, crewLabel } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { Panel, money, price } from "./common";
 
-const LOAD_LABEL: Record<LoadSize, string> = { backpack: "Backpack", cart: "Donkey cart", caravan: "Caravan" };
 
 export function TripPanel() {
   const selectedGood = useGameStore((s) => s.selectedGood);
   const trip = useGameStore((s) => s.trip);
-  const phase = useGameStore((s) => s.trader.phase);
+  const phase = useGameStore((s) => s.crew.phase);
   const tick = useGameStore((s) => (s.selectedGood ? s.prices[s.selectedGood] : undefined));
   const history = useGameStore((s) => (s.selectedGood ? s.history[s.selectedGood] : undefined));
   const maxLev = useGameStore((s) => (s.selectedGood ? s.maxLeverage[s.selectedGood] : undefined));
   const engine = useGameStore((s) => s.engine);
   const mode = useGameStore((s) => s.mode);
-  const { setTrip, sendTrader, selectGood, setLoadDialog } = gameStore.getState(); // actions are stable
+  const { setTrip, startHarvest, selectGood, setLoadDialog } = gameStore.getState(); // actions are stable
 
   const ending = useGameStore((s) => s.ending);
   if (phase !== "home" || ending) return null; // the Summary is up
@@ -35,14 +35,14 @@ export function TripPanel() {
   if (!selectedGood) {
     return (
       <Panel>
-        <p className="text-sm text-stone-600">Click a stall to pick a good: meat (SOL), fish (BTC) or grain (ETH).</p>
+        <p className="text-sm text-stone-600">Click a farm to start: the maize field (SOL), the cattle pen (BTC, sells meat) or the tree lot (ETH, sells logs).</p>
       </Panel>
     );
   }
 
   const mark = tick?.mark;
   const paper = engine?.mode === "paper";
-  // Paper: coins at home and at market can both go on the trader. Live: only coins at market.
+  // Paper: coins at home and at market can both be loaded. Live: only coins at market.
   const available = Math.floor((engine ? engine.marketUsdc + (paper ? engine.walletUsdc : 0) : 0) * 100) / 100;
   const coins = Math.min(trip.coins, available);
   const leverage = effectiveLeverage(LOAD_SIZES[trip.load], maxLev ?? LOAD_SIZES[trip.load]);
@@ -59,7 +59,7 @@ export function TripPanel() {
     <Panel>
       <div className="flex items-baseline justify-between">
         <h2 className="text-lg font-bold capitalize">
-          {GOOD_NAME[selectedGood]} · {selectedGood}
+          {FARM_NAME[selectedGood]} · {selectedGood}
         </h2>
         <button className="text-sm text-stone-500 hover:underline" onClick={() => selectGood(null)}>
           close
@@ -75,15 +75,15 @@ export function TripPanel() {
         <Sparkline points={history ?? []} />
       </div>
 
-      <Label>Crates</Label>
+      <Label>Sell</Label>
       <div className="mb-3 flex gap-2">
         <button className={choice(trip.side === "long")} onClick={() => setTrip({ side: "long" })}>
-          Full crates
+          <span className="capitalize">{PRODUCE[selectedGood]}</span>
           <br />
           <span className="text-xs opacity-75">wins if price rises</span>
         </button>
         <button className={choice(trip.side === "short")} onClick={() => setTrip({ side: "short" })}>
-          IOU crates
+          IOU pre-orders
           <br />
           <span className="text-xs opacity-75">wins if price falls</span>
         </button>
@@ -103,17 +103,17 @@ export function TripPanel() {
         disabled={available < 1}
       />
 
-      <Label>Load</Label>
+      <Label>Crew size</Label>
       <div className="mb-1 flex gap-2">
         {(Object.keys(LOAD_SIZES) as LoadSize[]).map((k) => (
           <button key={k} className={choice(trip.load === k)} onClick={() => setTrip({ load: k })}>
-            {LOAD_LABEL[k]}
+            {crewLabel(crewForLeverage(LOAD_SIZES[k]))}
             <br />
             <span className="text-xs opacity-75">{LOAD_SIZES[k]}x</span>
           </button>
         ))}
       </div>
-      {capped && <p className="mb-1 text-xs text-amber-700">This market allows at most {maxLev}x, so the load is {leverage}x.</p>}
+      {capped && <p className="mb-1 text-xs text-amber-700">This market allows at most {maxLev}x, so this crew works at {leverage}x.</p>}
 
       <dl className="my-3 grid grid-cols-2 gap-y-1 rounded bg-white/70 p-3 text-sm">
         <dt className="text-stone-500">Position size</dt>
@@ -122,7 +122,7 @@ export function TripPanel() {
         </dd>
         <dt className="text-stone-500">Worth</dt>
         <dd className="text-right font-medium">{money(coins * leverage)}</dd>
-        <dt className="text-stone-500">Flood takes the stall at</dt>
+        <dt className="text-stone-500">Flood takes the farm at</dt>
         <dd className="text-right font-medium">{floodAt != null && floodAt > 0 && !(trip.side === "long" && leverage <= 1) ? price(floodAt) : "never"}</dd>
         <dt className="text-stone-500">Coins at risk</dt>
         <dd className="text-right font-bold text-red-700">{money(coins)}</dd>
@@ -139,10 +139,10 @@ export function TripPanel() {
         disabled={!canSend}
         onClick={() => {
           if (coins !== trip.coins) setTrip({ coins });
-          void sendTrader();
+          void startHarvest();
         }}
       >
-        Send trader
+        Start harvest
       </button>
     </Panel>
   );

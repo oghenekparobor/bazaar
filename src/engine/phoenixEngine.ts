@@ -181,7 +181,7 @@ export class PhoenixEngine implements TradingEngine {
   async open(params: OpenParams): Promise<void> {
     return this.action("Sending the trader", async () => {
       const { good, side, collateralUsdc, leverage } = params;
-      this.check(!this.state.position, "Your trader is already at a stall. Pack up first.");
+      this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
       this.check(collateralUsdc > 0, "Load some coins first.");
       this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} USDC is at the market. Load more coins first.`);
       const max = await this.feed.getMaxLeverage(good);

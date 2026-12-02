@@ -231,7 +231,7 @@ export function LiveSpike() {
     return sendAndConfirm(instructions);
   });
 
-  // --- Spike C: firebreak and bell as on-exchange conditional (trigger) orders ---
+  // --- Spike C: gutter and bell as on-exchange conditional (trigger) orders ---
 
   const conditionalAccounts = async () => {
     const traderAccount = await client.pda.getTraderAddress({ authority: authority(), traderPdaIndex: 0, subaccountIndex: 0 });
@@ -240,7 +240,7 @@ export function LiveSpike() {
     return { traderAccount, conditional, exists: value != null, data: value?.data?.[0] };
   };
 
-  const setTpSl = run("Set firebreak + bell (SL/TP)", async () => {
+  const setTpSl = run("Set gutter + bell (SL/TP)", async () => {
     const [market, markRes] = await Promise.all([
       fetch(`${API_URL}/v1/view/exchange/market/SOL`).then((r) => r.json()),
       fetch(`${API_URL}/v1/market/SOL/mark-price`).then((r) => r.json()),
@@ -249,7 +249,7 @@ export function LiveSpike() {
     const params = { tickSize: market.tickSize, baseLotsDecimals: market.baseLotsDecimals };
     const stop = mark * (1 - Number(stopPct) / 100);
     const tp = mark * (1 + Number(tpPct) / 100);
-    log(`Mark ${mark}: firebreak (stop) at ${stop.toFixed(3)}, bell (take profit) at ${tp.toFixed(3)}`);
+    log(`Mark ${mark}: gutter (stop) at ${stop.toFixed(3)}, bell (take profit) at ${tp.toFixed(3)}`);
     const triggers = buildTakeProfitStopLossTriggerOrders({
       primarySide: Side.Bid, // the position is a long
       stopLossPrice: priceUsdToTicksWithMarketParams(stop, params),
@@ -339,7 +339,7 @@ export function LiveSpike() {
           <input className={input} value={withdrawUsdc} onChange={(e) => setWithdrawUsdc(e.target.value)} /> USDC
         </span>
       </div>
-      <h3 className="mb-2 font-bold">Spike C: firebreak and bell on the exchange</h3>
+      <h3 className="mb-2 font-bold">Spike C: gutter and bell on the exchange</h3>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="flex items-center gap-1">
           <button className={btn} disabled={disabled} onClick={setTpSl}>Set SL/TP</button>

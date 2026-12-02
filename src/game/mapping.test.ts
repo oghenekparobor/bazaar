@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chestStep, chestTone, crowdMood, crowdSize, deriveStallView, floodStage } from "./mapping";
+import { cashStep, cashTone, crewForLeverage, crowdMood, crowdSize, deriveFarmView, floodStage } from "./mapping";
 
 describe("crowd size: -0.5%..+0.5% onto 0..12 buyers", () => {
   it("maps the ends and the middle", () => {
@@ -20,7 +20,7 @@ describe("crowd size: -0.5%..+0.5% onto 0..12 buyers", () => {
 });
 
 describe("crowd mood", () => {
-  it("happy when the move helps the stall", () => {
+  it("happy when the move helps the farm", () => {
     expect(crowdMood("long", 0.001)).toBe("happy");
     expect(crowdMood("short", -0.001)).toBe("happy");
   });
@@ -47,25 +47,35 @@ describe("flood stages", () => {
   });
 });
 
-describe("coin chest", () => {
+describe("cash stack", () => {
   it("five steps: empty at total loss, middle at even, full at double", () => {
-    expect(chestStep(100, -100)).toBe(0);
-    expect(chestStep(100, -50)).toBe(1);
-    expect(chestStep(100, 0)).toBe(2);
-    expect(chestStep(100, 50)).toBe(3);
-    expect(chestStep(100, 100)).toBe(4);
-    expect(chestStep(100, 500)).toBe(4);
-    expect(chestStep(0, 0)).toBe(0);
+    expect(cashStep(100, -100)).toBe(0);
+    expect(cashStep(100, -50)).toBe(1);
+    expect(cashStep(100, 0)).toBe(2);
+    expect(cashStep(100, 50)).toBe(3);
+    expect(cashStep(100, 100)).toBe(4);
+    expect(cashStep(100, 500)).toBe(4);
+    expect(cashStep(0, 0)).toBe(0);
   });
 
   it("tone follows the sign of pnl", () => {
-    expect(chestTone(1)).toBe("profit");
-    expect(chestTone(-1)).toBe("loss");
-    expect(chestTone(0)).toBe("even");
+    expect(cashTone(1)).toBe("profit");
+    expect(cashTone(-1)).toBe("loss");
+    expect(cashTone(0)).toBe("even");
   });
 });
 
-describe("deriveStallView", () => {
+describe("crew size", () => {
+  it("is 1, 2 and 3 workers at 1x, 5x and 20x", () => {
+    expect([1, 5, 20].map(crewForLeverage)).toEqual([1, 2, 3]);
+  });
+  it("follows the leverage actually used when a market caps it", () => {
+    expect(crewForLeverage(3)).toBe(2);
+    expect(crewForLeverage(10)).toBe(3);
+  });
+});
+
+describe("deriveFarmView", () => {
   const position = {
     good: "SOL" as const,
     side: "long" as const,
@@ -82,22 +92,23 @@ describe("deriveStallView", () => {
   };
 
   it("is null with no position", () => {
-    expect(deriveStallView(null, 0)).toBeNull();
+    expect(deriveFarmView(null, 0)).toBeNull();
   });
 
-  it("worked example at mark 196: clouds, chest one step below even, angry crowd on a falling price", () => {
-    expect(deriveStallView(position, -0.0025)).toEqual({
+  it("worked example at mark 196: clouds, cash stack one step below even, angry crowd on a falling price", () => {
+    expect(deriveFarmView(position, -0.0025)).toEqual({
       good: "SOL",
       side: "long",
+      crew: 3,
       crowd: { count: 3, mood: "angry" },
-      chest: { step: 1, tone: "loss", pnl: -40 },
+      cash: { step: 1, tone: "loss", pnl: -40 },
       flood: { value: 0.5, stage: "clouds" },
       guards: { gutter: null, bell: false },
     });
   });
 
-  it("places a gutter at 195 five eighths of the way to the stall (liq 192), and shows a hung bell", () => {
-    const v = deriveStallView({ ...position, stopPrice: 195, takeProfitPrice: 205 }, 0);
+  it("places a gutter at 195 five eighths of the way to the farm (liq 192), and shows a hung bell", () => {
+    const v = deriveFarmView({ ...position, stopPrice: 195, takeProfitPrice: 205 }, 0);
     expect(v?.guards.gutter).toBeCloseTo(0.625);
     expect(v?.guards.bell).toBe(true);
   });

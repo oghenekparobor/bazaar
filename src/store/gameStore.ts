@@ -10,10 +10,10 @@ import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type Candle, type EngineState, type Good, type Mode, type PriceFeed, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
 import { RPC_URL } from "@/ui/rpc";
-import { deriveStallView, type StallView } from "@/game/mapping";
+import { crewForLeverage, deriveFarmView, type CrewSize, type FarmView } from "@/game/mapping";
 
-/** Where the trader is. The scene animates between these; the store owns the truth. */
-export type TraderPhase = "home" | "walking-out" | "at-stall" | "walking-home";
+/** Where the crew is. The scene animates between these; the store owns the truth. */
+export type CrewPhase = "home" | "walking-out" | "at-farm" | "walking-home";
 
 export interface Ending {
   reason: NonNullable<EngineState["lastClose"]>["reason"];
@@ -47,15 +47,15 @@ export interface GameStore {
 
   selectedGood: Good | null;
   trip: { side: Side; coins: number; load: LoadSize };
-  trader: { phase: TraderPhase; good: Good | null; load: LoadSize; side: Side };
-  /** What the scene draws at the open stall: crowd, chest, flood. null when no position. */
-  stall: StallView | null;
+  crew: { phase: CrewPhase; good: Good | null; size: CrewSize; side: Side };
+  /** What the scene draws at the open farm: buyer queue, cash stack, flood. null when no position. */
+  farm: FarmView | null;
   /** The last finished trade, for the summary. */
   ending: Ending | null;
   /** ?debug=1 only: price offsets per good. Any non-zero offset means the HUD says "simulated price". */
   debug: { enabled: boolean; offsets: Partial<Record<Good, number>> };
 
-  /** Flip Paper/Live. Blocked while the trader is out. The first switch to Live shows the warning. */
+  /** Flip Paper/Live. Blocked while the crew is out. The first switch to Live shows the warning. */
   setMode(mode: Mode): void;
   /** The player read the Live warning and goes on. */
   acceptLiveWarning(): void;
@@ -70,14 +70,14 @@ export interface GameStore {
   takeCoinsHome(usdc: number): Promise<boolean>;
   selectGood(good: Good | null): void;
   setTrip(patch: Partial<GameStore["trip"]>): void;
-  sendTrader(): Promise<void>;
+  startHarvest(): Promise<void>;
   packUp(): Promise<void>;
   /** Gutter preset: share f of the loaded coins the player accepts losing (null removes it). */
   setGutter(f: number | null): Promise<void>;
   /** Bell preset: share g of the loaded coins the player wants to gain (null removes it). */
   setBell(g: number | null): Promise<void>;
   /** Called by the scene when a walk tween finishes. */
-  traderArrived(): void;
+  crewArrived(): void;
   dismissEnding(): void;
   dismissError(): void;
   resetPaper(): void;
@@ -91,7 +91,7 @@ let nudgeFeed: NudgeFeed | null = null;
 /** Raw Phoenix feed: the live engine never sees debug nudges. */
 let liveFeed: PriceFeed | null = null;
 let wallet: WalletPort | null = null;
-/** The scene finished the walk while a live order was still confirming: open the stall when it lands. */
+/** The scene finished the walk while a live order was still confirming: open the farm when it lands. */
 let arrivedWhileOpening = false;
 
 const MODE_KEY = "bazaar.mode";
@@ -103,9 +103,7 @@ const local = () => {
     return null;
   }
 };
-const outAtMarket = () => gameStore.getState().trader.phase !== "home" || !!engine?.getState().position;
-
-const loadForLeverage = (lev: number): LoadSize => (lev <= 1 ? "backpack" : lev <= 5 ? "cart" : "caravan");
+const outAtMarket = () => gameStore.getState().crew.phase !== "home" || !!engine?.getState().position;
 
 export const gameStore = createStore<GameStore>()((set, get) => ({
   mode: "paper",
@@ -120,8 +118,8 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   engine: null,
   selectedGood: null,
   trip: { side: "long", coins: 100, load: "backpack" },
-  trader: { phase: "home", good: null, load: "backpack", side: "long" },
-  stall: null,
+  crew: { phase: "home", good: null, size: 1, side: "long" },
+  farm: null,
   ending: null,
   debug: { enabled: false, offsets: {} },
 
@@ -179,40 +177,40 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   },
 
   selectGood: (good) => {
-    if (get().trader.phase !== "home") return; // one trip at a time
+    if (get().crew.phase !== "home") return; // one trip at a time
     set({ selectedGood: good });
   },
 
   setTrip: (patch) => set((s) => ({ trip: { ...s.trip, ...patch } })),
 
-  sendTrader: async () => {
-    const { selectedGood: good, trader, trip, maxLeverage } = get();
+  startHarvest: async () => {
+    const { selectedGood: good, crew, trip, maxLeverage } = get();
     const state = engine?.getState();
-    if (!engine || !state || !good || trader.phase !== "home" || state.position) return;
+    if (!engine || !state || !good || crew.phase !== "home" || state.position) return;
 
     const leverage = effectiveLeverage(LOAD_SIZES[trip.load], maxLeverage[good] ?? LOAD_SIZES[trip.load]);
-    set({ ending: null, trader: { phase: "walking-out", good, load: trip.load, side: trip.side } });
+    set({ ending: null, crew: { phase: "walking-out", good, size: crewForLeverage(leverage), side: trip.side } });
     arrivedWhileOpening = false;
     try {
       // Paper: coins come straight from home. (Live: the Load coins dialog moves them first.)
       const shortfall = trip.coins - state.marketUsdc;
       if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
       await engine.open({ good, side: trip.side, collateralUsdc: trip.coins, leverage });
-      // Live: the fill confirmed after the trader reached the stall. Open it now.
-      if (arrivedWhileOpening && get().trader.phase === "walking-out") set({ trader: { ...get().trader, phase: "at-stall" } });
+      // Live: the fill confirmed after the crew reached the farm. Open it now.
+      if (arrivedWhileOpening && get().crew.phase === "walking-out") set({ crew: { ...get().crew, phase: "at-farm" } });
     } catch {
-      // The engine already put a plain-language message in state.error. Call the trader back.
-      const phase = get().trader.phase;
-      set({ trader: { ...get().trader, phase: arrivedWhileOpening && phase === "walking-out" ? "walking-home" : "home", good: arrivedWhileOpening ? get().trader.good : null } });
+      // The engine already put a plain-language message in state.error. Call the crew back.
+      const phase = get().crew.phase;
+      set({ crew: { ...get().crew, phase: arrivedWhileOpening && phase === "walking-out" ? "walking-home" : "home", good: arrivedWhileOpening ? get().crew.good : null } });
     } finally {
       arrivedWhileOpening = false;
     }
   },
 
   packUp: async () => {
-    if (!engine || get().trader.phase !== "at-stall") return;
+    if (!engine || get().crew.phase !== "at-farm") return;
     try {
-      await engine.close(); // the engine subscription walks the trader home
+      await engine.close(); // the engine subscription walks the crew home
     } catch {
       /* message is in state.error */
     }
@@ -238,18 +236,18 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     }
   },
 
-  traderArrived: () => {
-    const { trader } = get();
-    if (trader.phase === "walking-out") {
-      // The stall only opens once the fill is confirmed. Still waiting on the wallet or the chain: wait at the stall.
+  crewArrived: () => {
+    const { crew } = get();
+    if (crew.phase === "walking-out") {
+      // The farm only opens once the fill is confirmed. Still waiting on the wallet or the chain: wait at the farm.
       const open = engine?.getState().position != null;
       if (!open && engine?.getState().busy) {
         arrivedWhileOpening = true;
         return;
       }
-      set({ trader: { ...trader, phase: open ? "at-stall" : "walking-home" } });
-    } else if (trader.phase === "walking-home") {
-      set({ trader: { ...trader, phase: "home", good: null }, selectedGood: null });
+      set({ crew: { ...crew, phase: open ? "at-farm" : "walking-home" } });
+    } else if (crew.phase === "walking-home") {
+      set({ crew: { ...crew, phase: "home", good: null }, selectedGood: null });
     }
   },
 
@@ -284,9 +282,9 @@ function onEngineState(next: EngineState) {
   const patch: Partial<GameStore> = { engine: next };
   const pos = next.position;
 
-  // A stall already open when the engine starts (paper save, or a live position found on Phoenix): put the trader there.
-  if (!prev?.position && pos && s.trader.phase === "home") {
-    patch.trader = { phase: "at-stall", good: pos.good, load: loadForLeverage(pos.leverage), side: pos.side };
+  // A farm already open when the engine starts (paper save, or a live position found on Phoenix): put the crew there.
+  if (!prev?.position && pos && s.crew.phase === "home") {
+    patch.crew = { phase: "at-farm", good: pos.good, size: crewForLeverage(pos.leverage), side: pos.side };
   }
 
   // The position ended (pack up, bell, gutter or flood): record it and walk home.
@@ -301,11 +299,11 @@ function onEngineState(next: EngineState) {
       realizedPnl: next.lastClose.realizedPnl,
       at: next.lastClose.at,
     };
-    const phase = s.trader.phase;
-    if (phase === "at-stall" || phase === "walking-out") patch.trader = { ...s.trader, phase: "walking-home" };
+    const phase = s.crew.phase;
+    if (phase === "at-farm" || phase === "walking-out") patch.crew = { ...s.crew, phase: "walking-home" };
   }
 
-  patch.stall = deriveStallView(pos, pos ? (s.prices[pos.good]?.change60s ?? 0) : 0);
+  patch.farm = deriveFarmView(pos, pos ? (s.prices[pos.good]?.change60s ?? 0) : 0);
   gameStore.setState(patch);
 }
 
@@ -330,8 +328,8 @@ function buildEngine() {
     ending: null,
     selectedGood: null,
     loadDialog: false,
-    stall: null,
-    trader: { phase: "home", good: null, load: "backpack", side: "long" },
+    farm: null,
+    crew: { phase: "home", good: null, size: 1, side: "long" },
   });
   if (!liveFeed) return;
   if (mode === "paper") {

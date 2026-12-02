@@ -2,51 +2,84 @@
 // To swap in Claude Design's art: put the PNG in public/assets/ and set `file` below.
 // Anything without a file is drawn as a simple placeholder shape (see placeholders.ts).
 
+const s = (w: number, h: number) => ({ file: null, w, h });
+
 export const SPRITES = {
-  // Trader: idle, walking with backpack / cart / caravan
-  "trader-idle": { file: null, w: 28, h: 48 },
-  "trader-backpack": { file: null, w: 32, h: 50 },
-  "trader-cart": { file: null, w: 64, h: 48 },
-  "trader-caravan": { file: null, w: 96, h: 56 },
+  // Worker: idle (also used for walking, with a bob), working each farm, carrying produce (or IOU slips for shorts)
+  "worker-idle": s(26, 46),
+  "worker-maize": s(36, 46),
+  "worker-cattle": s(36, 46),
+  "worker-trees": s(36, 46),
+  "worker-carry-maize": s(30, 50),
+  "worker-carry-meat": s(30, 50),
+  "worker-carry-logs": s(30, 50),
+  "worker-carry-iou": s(30, 50),
 
-  // Stall (one set, tinted per good by the good icon): closed, full crates, IOU crates, flooding, washed away
-  "stall-closed": { file: null, w: 120, h: 96 },
-  "stall-long": { file: null, w: 120, h: 96 },
-  "stall-short": { file: null, w: 120, h: 96 },
-  "stall-flooding": { file: null, w: 120, h: 96 },
-  "stall-washed": { file: null, w: 120, h: 96 },
+  // Farms: the whole plot. Idle, worked, flooding, washed away. Regrowing is the crop items below popping back.
+  "farm-maize-idle": s(300, 180),
+  "farm-maize-work": s(300, 180),
+  "farm-maize-flooding": s(300, 180),
+  "farm-maize-washed": s(300, 180),
+  "farm-cattle-idle": s(300, 180),
+  "farm-cattle-work": s(300, 180),
+  "farm-cattle-flooding": s(300, 180),
+  "farm-cattle-washed": s(300, 180),
+  "farm-trees-idle": s(300, 180),
+  "farm-trees-work": s(300, 180),
+  "farm-trees-flooding": s(300, 180),
+  "farm-trees-washed": s(300, 180),
 
-  // Goods shown on each stall
-  "good-meat": { file: null, w: 36, h: 28 },
-  "good-fish": { file: null, w: 40, h: 22 },
-  "good-grain": { file: null, w: 30, h: 34 },
+  // What grows on each plot, harvested and respawning while a crew works
+  "crop-maize": s(18, 38),
+  "crop-cattle": s(38, 26),
+  "crop-trees": s(34, 58),
 
-  // Buyer NPC: walking in, queuing happy, queuing angry with IOU, walking out
-  "buyer-walk": { file: null, w: 20, h: 40 },
-  "buyer-happy": { file: null, w: 20, h: 40 },
-  "buyer-angry": { file: null, w: 24, h: 40 },
+  // Produce pile in front of the farm: three sizes (crew of 1, 2, 3), and empty crates with IOU tags for shorts
+  "pile-maize-1": s(64, 46),
+  "pile-maize-2": s(64, 46),
+  "pile-maize-3": s(64, 46),
+  "pile-meat-1": s(64, 46),
+  "pile-meat-2": s(64, 46),
+  "pile-meat-3": s(64, 46),
+  "pile-logs-1": s(64, 46),
+  "pile-logs-2": s(64, 46),
+  "pile-logs-3": s(64, 46),
+  "pile-iou-1": s(64, 46),
+  "pile-iou-2": s(64, 46),
+  "pile-iou-3": s(64, 46),
 
-  // Coin chest: empty to full in five steps
-  "chest-0": { file: null, w: 44, h: 34 },
-  "chest-1": { file: null, w: 44, h: 34 },
-  "chest-2": { file: null, w: 44, h: 34 },
-  "chest-3": { file: null, w: 44, h: 34 },
-  "chest-4": { file: null, w: 44, h: 34 },
+  // Sales desk: empty, with produce (or IOU pre-orders), washed away
+  "desk-empty": s(180, 96),
+  "desk-long": s(180, 96),
+  "desk-short": s(180, 96),
+  "desk-washed": s(180, 96),
 
-  // Storm: clouds, rain, rising flood water
-  "storm-clouds": { file: null, w: 64, h: 64 },
-  "storm-rain": { file: null, w: 64, h: 72 },
-  "flood-water": { file: null, w: 96, h: 96 },
+  // Buyer NPC: walking in and out, queuing happy, queuing angry waving an IOU
+  "buyer-walk": s(20, 40),
+  "buyer-happy": s(20, 40),
+  "buyer-angry": s(24, 40),
+
+  // Cash stack on the desk: empty to tall in five steps
+  "cash-0": s(56, 60),
+  "cash-1": s(56, 60),
+  "cash-2": s(56, 60),
+  "cash-3": s(56, 60),
+  "cash-4": s(56, 60),
+
+  // Storm: thunderclouds, rain, rising flood water
+  "storm-clouds": s(64, 64),
+  "storm-rain": s(64, 72),
+  "flood-water": s(96, 96),
 
   // Gutter and bell
-  gutter: { file: null, w: 160, h: 24 },
-  "bell-hanging": { file: null, w: 28, h: 40 },
-  "bell-ringing": { file: null, w: 36, h: 40 },
+  gutter: s(160, 24),
+  "bell-hanging": s(28, 40),
+  "bell-ringing": s(36, 40),
 
   // Scenery
-  hut: { file: null, w: 150, h: 130 },
-  vault: { file: null, w: 70, h: 60 },
-  watchtower: { file: null, w: 80, h: 170 },
+  hut: s(150, 130),
+  vault: s(70, 60),
+  watchtower: s(80, 170),
 } as const satisfies Record<string, { file: string | null; w: number; h: number }>;
 
 export type SpriteKey = keyof typeof SPRITES;

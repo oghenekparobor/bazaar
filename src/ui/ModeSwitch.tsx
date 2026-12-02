@@ -1,13 +1,13 @@
 "use client";
 
 // Top left (SPEC.md "HUD"): Paper/Live switch. Paper is sky blue, Live is red; Live is never ambiguous.
-// Blocked while the trader is out at the market.
+// Blocked while the crew is out at a farm.
 
 import { gameStore, useGameStore } from "@/store/gameStore";
 
 export function ModeSwitch() {
   const mode = useGameStore((s) => s.mode);
-  const out = useGameStore((s) => s.trader.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
+  const out = useGameStore((s) => s.crew.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
   const { setMode } = gameStore.getState();
   const item = (m: "paper" | "live", label: string, on: string) => (
     <button
@@ -24,7 +24,7 @@ export function ModeSwitch() {
     <div
       role="radiogroup"
       aria-label="Mode"
-      title={out ? "Bring the trader home before switching" : undefined}
+      title={out ? "Bring the crew home before switching" : undefined}
       className="flex overflow-hidden rounded-full bg-white/90 shadow"
     >
       {item("paper", "Paper", "bg-sky-700")}

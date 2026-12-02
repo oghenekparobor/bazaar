@@ -151,7 +151,7 @@ describe("open: rejections", () => {
     await openWorkedExample();
     await engine.loadCoins(100);
     await expect(engine.open({ good: "SOL", side: "short", collateralUsdc: 50, leverage: 1 })).rejects.toThrow(
-      "already at the market",
+      "already working a farm",
     );
   });
 });

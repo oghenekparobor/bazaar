@@ -1,12 +1,13 @@
 "use client";
 
 // HUD (SPEC.md "HUD"): mode at top left, coins at home and at market top centre,
-// and, while a position is open, a bottom bar with the plain numbers and Pack up.
+// and, while a position is open, a bottom bar with farm, side, crew size, entry, mark, profit, flood distance and Pack up.
 // Live adds a red frame, the wallet button at top right, and a busy line while the wallet or chain is working.
 
 import dynamic from "next/dynamic";
 import { distanceToFloodPct } from "@/engine/math";
-import { GOOD_NAME } from "@/game/layout";
+import { FARM_NAME, PRODUCE } from "@/game/layout";
+import { crewForLeverage, crewLabel } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { money, price, signedMoney } from "./common";
 import { Guards } from "./Guards";
@@ -17,7 +18,7 @@ const WalletMultiButton = dynamic(() => import("@solana/wallet-adapter-react-ui"
 
 export function Hud() {
   const engine = useGameStore((s) => s.engine);
-  const phase = useGameStore((s) => s.trader.phase);
+  const phase = useGameStore((s) => s.crew.phase);
   const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
   const mode = useGameStore((s) => s.mode);
   const hasWallet = useGameStore((s) => !!s.walletAddress);
@@ -90,9 +91,9 @@ export function Hud() {
 
       {engine && p && (
         <footer className="absolute inset-x-2 bottom-2 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-stone-900/90 px-3 py-2 text-sm text-stone-100 shadow-lg sm:inset-x-auto sm:bottom-4 sm:left-1/2 sm:flex-nowrap sm:justify-start sm:gap-5 sm:whitespace-nowrap sm:px-5 sm:py-3 sm:-translate-x-1/2">
-          <Stat label="Good" value={`${GOOD_NAME[p.good]} · ${p.good}`} />
-          <Stat label="Crates" value={p.side === "long" ? "Full (long)" : "IOU (short)"} wide />
-          <Stat label="Load" value={`${money(p.collateralUsdc)} × ${p.leverage}`} wide />
+          <Stat label="Farm" value={`${FARM_NAME[p.good]} · ${p.good}`} />
+          <Stat label="Selling" value={p.side === "long" ? `${PRODUCE[p.good]} (long)` : "IOU pre-orders (short)"} wide />
+          <Stat label="Crew" value={`${crewLabel(crewForLeverage(p.leverage))} · ${money(p.collateralUsdc)} × ${p.leverage}`} wide />
           <Stat label="Entry" value={price(p.entryPrice)} wide />
           <Stat label="Now" value={price(p.markPrice)} />
           <div className="sm:min-w-36">
@@ -103,10 +104,10 @@ export function Hud() {
           </div>
           <Stat label="Flood in" value={floodDistance(p.side, p.markPrice, p.liqPrice)} />
           <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-          <Guards position={p} disabled={phase !== "at-stall" || !!engine.busy} />
+          <Guards position={p} disabled={phase !== "at-farm" || !!engine.busy} />
           <button
             className="rounded bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
-            disabled={phase !== "at-stall" || !!engine.busy}
+            disabled={phase !== "at-farm" || !!engine.busy}
             onClick={() => void packUp()}
           >
             Pack up

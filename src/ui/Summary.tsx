@@ -1,9 +1,9 @@
 "use client";
 
 // Summary panel (SPEC.md "Panels" and "Endings a trade can have"):
-// shown on every ending once the trader is home. Reason, coins in, coins out, profit or loss.
+// shown on every ending once the crew is home. Reason, coins in, coins out, profit or loss.
 
-import { GOOD_NAME } from "@/game/layout";
+import { FARM_NAME, PRODUCE } from "@/game/layout";
 import { gameStore, useGameStore, type Ending } from "@/store/gameStore";
 import { money, signedMoney } from "./common";
 
@@ -15,16 +15,16 @@ const TITLE: Record<Ending["reason"], string> = {
 };
 
 const LINE: Record<Ending["reason"], string> = {
-  manual: "You closed the stall and the trader carried the chest home.",
-  bell: "The price reached your bell (take profit). The trader came home with a full chest.",
-  gutter: "The price reached your gutter (stop loss). The water drained away at the gutter and the trader left with what was left.",
+  manual: "You packed up. The workers walked home and the cash stack went into the vault.",
+  bell: "The price reached your bell (take profit). The workers walked home with a full cash stack.",
+  gutter: "The price reached your gutter (stop loss). The water drained away at the gutter and the workers left with what was left.",
   liquidated:
-    "The price moved far enough against you to reach the flood (liquidation). The stall was washed away and the coins loaded on the trader are gone.",
+    "The price moved far enough against you to reach the flood (liquidation). The farm and the sales desk were washed away, and the coins you loaded are gone.",
 };
 
 export function Summary() {
   const ending = useGameStore((s) => s.ending);
-  const home = useGameStore((s) => s.trader.phase === "home");
+  const home = useGameStore((s) => s.crew.phase === "home");
   if (!ending || !home) return null;
 
   const washed = ending.reason === "liquidated";
@@ -33,7 +33,7 @@ export function Summary() {
       <section className="w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
         <h2 className={`text-2xl font-bold ${washed ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
         <p className="mb-4 mt-1 text-sm text-stone-600">
-          {GOOD_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? "full crates (long)" : "IOU crates (short)"}.{" "}
+          {FARM_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? `selling ${PRODUCE[ending.good]} (long)` : "selling IOU pre-orders (short)"}.{" "}
           {LINE[ending.reason]}
         </p>
         <dl className="grid grid-cols-2 gap-y-1 rounded bg-white/80 p-3 text-sm">
@@ -52,7 +52,7 @@ export function Summary() {
           className="mt-4 w-full rounded bg-stone-800 py-2 font-bold text-white hover:bg-stone-700"
           onClick={gameStore.getState().dismissEnding}
         >
-          Back to the market
+          Back to the farms
         </button>
       </section>
     </div>

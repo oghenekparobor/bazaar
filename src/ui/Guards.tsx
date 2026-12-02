@@ -65,8 +65,8 @@ function GuardButton({
         <div className="fixed inset-x-3 bottom-36 z-20 whitespace-normal rounded-lg bg-amber-50 p-3 text-stone-900 shadow-xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-1/2 sm:mb-2 sm:w-72 sm:-translate-x-1/2">
           <p className="mb-2 text-xs text-stone-600">
             {kind === "gutter"
-              ? "Dig a gutter to drain the water away. If the price reaches it, the trader packs up and leaves with what is left (stop loss)."
-              : "Hang a bell. If the price reaches it, it rings and the trader goes home with the profit (take profit)."}
+              ? "Dig a gutter to drain the water away. If the price reaches it, the crew packs up and leaves with what is left (stop loss)."
+              : "Hang a bell. If the price reaches it, it rings and the crew goes home with the profit (take profit)."}
           </p>
           {presets.map((share) => {
             const at =

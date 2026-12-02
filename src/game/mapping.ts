@@ -1,5 +1,5 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
-// Three rules: crowd means price, chest means money, flood means danger.
+// Three rules: buyer queue means price, cash stack means money, flood means danger.
 
 import { clamp01, flood } from "@/engine/math";
 import type { Good, Position, Side } from "@/engine/types";
@@ -14,7 +14,7 @@ export const crowdSize = (change60s: number) =>
 
 export type CrowdMood = "happy" | "angry" | "calm";
 
-/** Happy when the price move helps the stall, angry (waving IOUs) when it hurts. */
+/** Happy when the price move helps the farm, angry (waving IOUs) when it hurts. */
 export const crowdMood = (side: Side, change60s: number): CrowdMood => {
   if (change60s === 0) return "calm";
   const favourable = side === "long" ? change60s > 0 : change60s < 0;
@@ -30,46 +30,55 @@ export const RAIN_AT = 0.75;
 export const floodStage = (flood: number): FloodStage =>
   flood >= 1 ? "washed" : flood >= RAIN_AT ? "rain" : flood >= CLOUDS_AT ? "clouds" : "none";
 
-export const CHEST_STEPS = 5;
+export const CASH_STEPS = 5;
 
 /**
- * Coin chest fill, 0..4 (five steps). Coins in the chest = collateral + pnl.
+ * Cash stack height, 0..4 (five steps). Coins on the desk = collateral + pnl.
  * Empty at a total loss, middle at break-even, full at double the loaded coins or more.
  */
-export const chestStep = (collateralUsdc: number, unrealizedPnl: number) => {
+export const cashStep = (collateralUsdc: number, unrealizedPnl: number) => {
   if (!(collateralUsdc > 0)) return 0;
   const ratio = (collateralUsdc + unrealizedPnl) / (2 * collateralUsdc);
-  return Math.round(clamp01(ratio) * (CHEST_STEPS - 1));
+  return Math.round(clamp01(ratio) * (CASH_STEPS - 1));
 };
 
-export type ChestTone = "profit" | "loss" | "even";
+export type CashTone = "profit" | "loss" | "even";
 
-export const chestTone = (unrealizedPnl: number): ChestTone =>
+export const cashTone = (unrealizedPnl: number): CashTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
 
-// --- everything the scene needs for an open stall, in one object ---
+// --- crew size: 1 worker at 1x, 2 at up to 5x, 3 above (SPEC.md "Game mapping") ---
 
-export interface StallView {
+export type CrewSize = 1 | 2 | 3;
+
+export const crewForLeverage = (leverage: number): CrewSize => (leverage <= 1 ? 1 : leverage <= 5 ? 2 : 3);
+
+// --- everything the scene needs for an open farm, in one object ---
+
+export interface FarmView {
   good: Good;
   side: Side;
+  /** Workers in the harvest crew: 1, 2 or 3 (from leverage). Also the size of the produce pile. */
+  crew: CrewSize;
   crowd: { count: number; mood: CrowdMood };
-  chest: { step: number; tone: ChestTone; pnl: number };
+  cash: { step: number; tone: CashTone; pnl: number };
   flood: { value: number; stage: FloodStage };
-  /** Gutter: where the dug channel sits on the flood's path (0 = flood edge, 1 = stall), or null if none. Bell: hung or not. */
+  /** Gutter: where the dug channel sits on the flood's path (0 = flood edge, 1 = farm), or null if none. Bell: hung or not. */
   guards: { gutter: number | null; bell: boolean };
 }
 
-/** Derive the scene's view of the open position. null when the trader has no position. */
-export function deriveStallView(position: Position | null, change60s: number): StallView | null {
+/** Derive the scene's view of the open position. null when the crew has no position. */
+export function deriveFarmView(position: Position | null, change60s: number): FarmView | null {
   if (!position) return null;
   const f = flood(position.side, position.entryPrice, position.markPrice, position.liqPrice);
   return {
     good: position.good,
     side: position.side,
+    crew: crewForLeverage(position.leverage),
     crowd: { count: crowdSize(change60s), mood: crowdMood(position.side, change60s) },
-    chest: {
-      step: chestStep(position.collateralUsdc, position.unrealizedPnl),
-      tone: chestTone(position.unrealizedPnl),
+    cash: {
+      step: cashStep(position.collateralUsdc, position.unrealizedPnl),
+      tone: cashTone(position.unrealizedPnl),
       pnl: position.unrealizedPnl,
     },
     flood: { value: f, stage: floodStage(f) },
@@ -82,3 +91,6 @@ export function deriveStallView(position: Position | null, change60s: number): S
     },
   };
 }
+
+/** "1 worker", "2 workers", "3 workers". */
+export const crewLabel = (n: CrewSize) => `${n} worker${n === 1 ? "" : "s"}`;

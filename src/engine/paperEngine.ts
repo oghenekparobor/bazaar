@@ -120,7 +120,7 @@ export class PaperEngine implements TradingEngine {
 
   async open(params: OpenParams): Promise<void> {
     const { good, side, collateralUsdc } = params;
-    this.check(!this.state.position, "Your trader is already at the market. Pack up first.");
+    this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
     this.check(collateralUsdc > 0, "Load some coins on the trader first.");
     this.check(
       collateralUsdc <= this.state.marketUsdc + 1e-9,
@@ -139,7 +139,7 @@ export class PaperEngine implements TradingEngine {
       params.leverage <= maxLeverage,
       `The ${good} market allows at most ${maxLeverage}x. Choose a smaller load.`,
     );
-    this.check(!this.state.position, "Your trader is already at the market. Pack up first.");
+    this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
 
     const leverage = effectiveLeverage(params.leverage, maxLeverage);
     const entry = this.marks.get(good)!;

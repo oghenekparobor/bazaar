@@ -149,6 +149,36 @@ Answer each question from the Spike B results:
 
 ---
 
+## Day 3 — 3 Dec: farm rework (scene only; engines, maths and Phoenix code untouched)
+
+### Step 17 — Rename to spec names · CC
+- [x] Code already used `flood`, `setGutter`, `"gutter"`; remaining spike labels and comments renamed
+- **Done when:** tests pass and the app runs as before.
+
+### Step 18 — Farm scene design · Design
+- [ ] Scene mock and sprite files (farms, sales desk, workers, produce piles, cash stack, storm)
+- Until then: placeholder shapes under the spec's sprite names in `src/game/sprites/manifest.ts`; set `file` to swap a PNG in.
+- **Done when:** mock and sprite files delivered.
+
+### Step 19 — Scene swap · CC
+- [x] Three farms with price tags (maize field SOL, cattle pen BTC, tree lot ETH), one sales desk, cash stack replaces the chest, buyers queue left of the desk, flood and gutter target the active farm, liquidation washes away farm and desk
+- **Done when:** a paper trade shows buyer queue, cash stack and flood on the new scene.
+
+### Step 20 — Harvest crew and produce pile · CC
+- [x] Crew size from leverage (1x → 1, ≤5x → 2, above → 3), a work action per farm, pile on fill (three sizes), IOU crates for shorts
+- **Done when:** opening at 1x, 5x and 20x shows 1, 2 and 3 workers and a pile.
+
+### Step 21 — Carriers · CC
+- [x] Two carriers loop pile ↔ desk while a position is open; everyone walks home on close
+- **Done when:** carriers start on open and stop on every ending.
+
+### Step 22 — Respawn, wording, redeploy · CC, O
+- [x] Crops harvested and regrowing on the active farm; panel and HUD say farm, crew size, Start harvest
+- [ ] **O** Redeploy and check the public URL in Paper and Live
+- **Done when:** public URL shows the farm scene in Paper and Live.
+
+---
+
 ## Buffer — 5–8 Dec
 
 - [ ] Finish anything cut at the Day 2 cut lines (Live first, then the Watchtower)
@@ -175,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 17–22 | Farm rework from spec doc rev 90. Code: three farm plots (maize SOL / cattle BTC / tree lot ETH) with price tags, one sales desk with cash stack, bell and buyer queue; crew of 1/2/3 workers by leverage walks out, works the plot (tool swing, crops harvested and regrowing), pile appears on fill (IOU crates for shorts), two carriers loop pile ↔ desk, everyone walks home on close; liquidation floods farm then desk. Store renamed trader→crew, stall→farm, chest→cash; UI says farm / crew size / Start harvest. Verified in Paper: 20x maize long restored after reload (3 workers, pile, carriers, queue) and washed away −100; 5x cattle short (2 workers, IOU pile, angry buyers) packed up +0.01. Fixed: Phaser chain-level `delay` never started the chain (2nd/3rd workers stuck at the door). Art (step 18) still placeholders. 78 tests pass. Redeploy is O's |
 | 3 Dec | Mobile | Responsive: canvas fills the screen (Phaser RESIZE) and the camera frames the market per shape (whole world on wide screens; home, watchtower and stalls on phones, price tags scaled up). Trip panel is a bottom sheet with a pinned Send button on phones; HUD wraps to two rows; trade bar keeps good, now, PnL, flood and buttons; gutter/bell popovers, dialogs, Summary and watchtower fit 390 px; Chart button on phones. /debug and /spike 404 in production. Checked at 390×844, 844×390 and desktop |
 | 3 Dec | 14 | Done. Watchtower (click the tower): lightweight-charts v5, 60 min of Phoenix 1m closes + live ticks, tabs per good, entry/gutter/bell/flood price lines; lines within 15% stretch the scale, farther ones are listed as off the chart. Verified: 20x paper trade shows all four lines; 1x live short shows entry with gutter/flood off-chart. Also fixed: a live position closed elsewhere (another tab) was reported as washed away −3.00; endings now come from Phoenix fills (reason + PnL net of fees), fallback only calls a flood if the mark reached it. 76 tests pass |
 | 3 Dec | 13 | Done. Paper/Live switch (blue/red, red frame in Live, locked while the trader is out), one-time Live warning, wallet button, Load coins dialog (setup sentence on first load), busy line + error toast, trader waits at the stall until a live fill confirms. Player ran connect → load (incl. first-time Phoenix account setup) → open in-game on mainnet with a brand-new wallet (6zKt…dyKE), no errors. Paper flow re-checked. 72 tests pass |

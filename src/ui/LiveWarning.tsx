@@ -23,8 +23,8 @@ export function LiveWarning() {
         </h2>
         <ul className="mb-4 list-disc space-y-1 pl-5 text-sm">
           <li>Every trade is a real order on Phoenix, paid with real USDC from your own wallet.</li>
-          <li>Loads are real leverage: a caravan is 20x, so a 5% move against you loses everything you loaded.</li>
-          <li>The stall can be washed away. Coins lost that way do not come back.</li>
+          <li>Crew sizes are real leverage: a crew of 3 works at 20x, so a 5% move against you loses everything you loaded.</li>
+          <li>The farm and the sales desk can be washed away. Coins lost that way do not come back.</li>
         </ul>
         <div className="flex gap-2">
           <button className="flex-1 rounded border border-stone-300 py-2 hover:bg-stone-100" onClick={dismissLiveWarning}>

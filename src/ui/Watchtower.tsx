@@ -1,12 +1,12 @@
 "use client";
 
 // Watchtower (SPEC.md "Panels"): a plain line chart of the last 60 minutes of price,
-// with lines for entry, gutter, bell and flood when the trader is at that good's stall.
+// with lines for entry, gutter, bell and flood when the crew is at that good's farm.
 // History: 1-minute Phoenix closes. Then each live tick extends the line.
 
 import { ColorType, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { GOOD_NAME } from "@/game/layout";
+import { FARM_NAME } from "@/game/layout";
 import { GOODS, type Good } from "@/engine/types";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { price } from "./common";
@@ -23,7 +23,7 @@ const NEAR = 0.15;
 
 export function Watchtower() {
   const open = useGameStore((s) => s.watchtower);
-  const traded = useGameStore((s) => s.trader.good ?? s.selectedGood);
+  const traded = useGameStore((s) => s.crew.good ?? s.selectedGood);
   const [picked, setPicked] = useState<Good | null>(null);
   const good: Good = picked ?? traded ?? "SOL";
 
@@ -60,7 +60,7 @@ export function Watchtower() {
                 className={`rounded px-2 py-1 text-xs capitalize sm:text-sm ${g === good ? "bg-stone-800 text-white" : "hover:bg-stone-200"}`}
                 onClick={() => setPicked(g)}
               >
-                {GOOD_NAME[g]} · {g}
+                {FARM_NAME[g]} · {g}
               </button>
             ))}
             <button className="ml-2 text-sm text-stone-500 hover:underline" onClick={close}>
@@ -206,7 +206,7 @@ function Chart({ good }: { good: Good }) {
             </span>
           ))
         ) : (
-          <span>Send a trader to the {GOOD_NAME[good]} stall to see entry, gutter, bell and flood lines here.</span>
+          <span>Start a harvest at the {FARM_NAME[good]} to see entry, gutter, bell and flood lines here.</span>
         )}
       </div>
     </div>

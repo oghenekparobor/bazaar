@@ -22,7 +22,7 @@ import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type Mode, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
-import { chestStep, chestTone, crowdMood, crowdSize, floodStage } from "@/game/mapping";
+import { cashStep, cashTone, crowdMood, crowdSize, floodStage } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { RPC_URL, WalletProviders } from "@/ui/WalletProviders";
 
@@ -238,7 +238,7 @@ function Debug() {
               engine.open({ good, side, collateralUsdc: Number(coins), leverage: Math.min(LOAD_SIZES[load], maxLev[good] ?? LOAD_SIZES[load]) }),
             )}
           >
-            Send trader (open)
+            Start harvest (open)
           </button>
           {(() => {
             const lev = Math.min(LOAD_SIZES[load], maxLev[good] ?? LOAD_SIZES[load]);
@@ -278,7 +278,7 @@ function Debug() {
                     ["flood", `${floodValue.toFixed(4)} → ${floodStage(floodValue)}`],
                     ["distance to flood", `${n(distanceToFloodPct(p.side, p.markPrice, p.liqPrice), 3)}%`],
                     ["crowd", `${crowdSize(tick?.change60s ?? 0)} buyers, ${crowdMood(p.side, tick?.change60s ?? 0)}`],
-                    ["chest", `step ${chestStep(p.collateralUsdc, p.unrealizedPnl)}/4, ${chestTone(p.unrealizedPnl)}`],
+                    ["cash", `step ${cashStep(p.collateralUsdc, p.unrealizedPnl)}/4, ${cashTone(p.unrealizedPnl)}`],
                   ] as const
                 ).map(([k, v]) => (
                   <tr key={k}>

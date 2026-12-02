@@ -2,11 +2,11 @@
 
 ## Summary
 
-Bazaar is a web game where a market stall is a real perpetual futures position: Clash of Clans, but your stall is a perp.
+Bazaar is a web game where a working farm is a real perpetual futures position: Clash of Clans, but your farm is a perp.
 
-- **What the player does:** connects any Solana wallet, picks a good (SOL is meat, BTC is fish, ETH is grain), loads USDC coins on a trader, and sends the trader to market.
+- **What the player does:** connects any Solana wallet, picks a farm (SOL is a maize field, BTC is a cattle pen for meat, ETH is a tree lot), loads USDC coins, and sends a work crew to harvest and sell.
 - **What is real:** every trade is a real order on Phoenix perps, signed by the player's own wallet with the player's own USDC. The game holds no funds and has no backend.
-- **What is game:** price, profit, and liquidation risk are shown as a crowd, a coin chest, and a flood. Nothing on screen happens unless a number from the position or the price feed causes it.
+- **What is game:** price, profit, and liquidation risk are shown as a buyer queue, a cash stack on the sales desk, and a flood. Workers harvesting and carrying produce show that a trade is running. Nothing that carries meaning happens unless a number from the position or the price feed causes it.
 - **Two modes, one switch:** Paper (fake balance, live Phoenix prices) and Live (real orders). Paper is the default so anyone can try it.
 - **Event:** Solana Perps and Prediction Markets hackathon. Submissions close 8 December 2026, 21:00 UTC ([reported deadline](https://cryptobriefing.com/solana-hackathon-perps-prediction-markets/)).
 - **Target:** feature complete by end of 4 December. The remaining days are buffer.
@@ -23,15 +23,15 @@ Bazaar is a web game where a market stall is a real perpetual futures position: 
 
 ## Scope
 
-v1 is one market screen where one trader carries one position at a time, in paper or live mode.
+v1 is one screen with three farms and one sales desk, where one farm works one position at a time, in paper or live mode.
 
 **In v1**
 
 - Wallet connect for any Solana wallet (Phantom, Solflare, Jupiter, Backpack) through the standard wallet connector.
-- Three goods: SOL (meat), BTC (fish), ETH (grain).
-- Long (full crates) and short (empty crates with IOU tags).
-- Three load sizes: backpack 1x, donkey cart 5x, caravan 20x, each capped at the market's own maximum leverage.
-- Crowd, coin chest, flood with three stages (clouds, rain, rising water), stall washed away.
+- Three farms: SOL (maize field), BTC (cattle pen, sells meat), ETH (tree lot, sells logs).
+- Long (produce pile in front of the farm) and short (empty crates with IOU tags, sold as pre-orders).
+- Three crew sizes: 1 worker 1x, 2 workers 5x, 3 workers 20x, each capped at the market's own maximum leverage.
+- Harvest crew, produce pile, carriers walking between pile and desk, buyer queue, cash stack, flood with three stages (thunderclouds, rain, rising water), farm washed away. Produce respawns, so the farm never runs out.
 - Gutter (stop loss) and bell (take profit).
 - Close position, load coins (deposit), take coins home (withdraw).
 - Watchtower: a plain line chart with entry, gutter, bell, and flood lines.
@@ -40,7 +40,7 @@ v1 is one market screen where one trader carries one position at a time, in pape
 
 **Hard limits in v1**
 
-- One open position at a time. This keeps the flood unambiguous, because Phoenix registers new traders on a cross-margin account where all positions share one liquidation risk.
+- One open position at a time, so one farm works while the other two stand idle. This keeps the flood unambiguous, because Phoenix registers new traders on a cross-margin account where all positions share one liquidation risk.
 - Market orders only.
 - Desktop Chrome first. Mobile layout is not a goal.
 
@@ -48,9 +48,9 @@ v1 is one market screen where one trader carries one position at a time, in pape
 
 1. Rent collector (funding payments).
 2. Gate toll and bandits (fees and slippage shown after each fill).
-3. Water carriers (add margin).
+3. Sandbags (add margin).
 4. Wind (volatility).
-5. Traps (limit orders), stampede, crowded row, second cart, partial close.
+5. Traps (limit orders), stampede, crowded row, extra crew mid-trade (increase position), partial close.
 6. Town building, leaderboards, visiting other players.
 7. Privy or other embedded wallets for one-tap trades.
 8. A second exchange engine (Jupiter Perps).
@@ -59,16 +59,16 @@ v1 is one market screen where one trader carries one position at a time, in pape
 
 A new player goes from landing to a live trade in six steps, with at most three wallet approvals.
 
-1. **Arrive.** The market scene loads in Paper mode with 1,000 paper coins. No wallet needed. Prices are live.
-2. **Pick a good.** Click the meat, fish, or grain stall. A panel opens with the live price and the last 60 seconds of movement.
-3. **Set up the trip.** Choose full crates (long) or IOU crates (short), choose coins to load, choose backpack, cart, or caravan. The panel shows in plain numbers: position size, where the flood takes the stall (liquidation price), and the coins at risk.
-4. **Send the trader.** The avatar walks from home to the stall. In Live mode the wallet asks for approval here. The stall opens when the fill is confirmed.
-5. **Watch and defend.** Crowd, chest, and flood update every second. The player can dig a gutter, hang a bell, or climb the watchtower.
-6. **Go home.** Click Pack up. The position closes, the trader walks home, and the chest empties into the vault with the final profit or loss.
+1. **Arrive.** The farm scene loads in Paper mode with 1,000 paper coins. No wallet needed. Prices are live.
+2. **Pick a farm.** Click the maize field, cattle pen, or tree lot. A panel opens with the live price and the last 60 seconds of movement.
+3. **Set up the harvest.** Choose produce (long) or IOU pre-orders (short), choose coins to load, choose a crew of 1, 2, or 3 workers. The panel shows in plain numbers: position size, where the flood takes the farm (liquidation price), and the coins at risk.
+4. **Start the harvest.** The crew walks from home to the farm. In Live mode the wallet asks for approval here. Work starts when the fill is confirmed: the crew harvests maize, slaughters cattle, or cuts trees, and the produce piles up in front of the farm. Carriers then walk produce from the pile to the sales desk and back, and buyers queue at the desk.
+5. **Watch and defend.** Buyer queue, cash stack, and flood update every second. The player can dig a gutter, hang a bell, or climb the watchtower.
+6. **Go home.** Click Pack up. The position closes, all workers walk home, and the cash stack goes into the vault with the final profit or loss.
 
 **Switching to Live**
 
-1. Player flips the Paper/Live switch. A dialog states that Live uses real USDC and real leverage, and that the stall can be washed away.
+1. Player flips the Paper/Live switch. A dialog states that Live uses real USDC and real leverage, and that the farm can be washed away.
 2. Player connects a wallet.
 3. Player clicks Load coins and enters a USDC amount. On the first load only, the game adds account creation to the same flow. Approval one.
 4. Player opens a trade. Approval two.
@@ -78,32 +78,35 @@ A new player goes from landing to a live trade in six steps, with at most three 
 
 | Ending | Cause | What the player sees |
 | --- | --- | --- |
-| Packed up | Player closed | Trader walks home, chest into vault |
-| Bell rang | Take profit hit | Bell rings, trader walks home with a full chest |
-| Gutter held | Stop loss hit | Water drains away at the gutter, trader leaves with what is left |
-| Washed away | Liquidated | Stall is washed away, chest is empty, a plain summary of what was lost |
+| Packed up | Player closed | Workers walk home, cash stack goes into the vault |
+| Bell rang | Take profit hit | Bell rings, workers walk home with a full cash stack |
+| Gutter held | Stop loss hit | Water drains away at the gutter, workers leave with what is left |
+| Washed away | Liquidated | Farm and desk are washed away, the cash stack is gone, a plain summary of what was lost |
 
 ## Game mapping
 
-Every event has one job and one data trigger. Three rules hold everywhere: crowd means price, chest means money, flood means danger.
+Every event has one job and one data trigger. Three rules hold everywhere: the buyer queue means price, the cash stack means money, flood means danger. Two things are decoration and say only that a trade is running: carriers walking between pile and desk, and produce respawning on the farm.
 
 | On screen | Job | Trigger and formula |
 | --- | --- | --- |
-| Goods (meat, fish, grain) | Market | `good` = SOL, BTC, or ETH |
-| Coins on the trader | Collateral | `collateralUsdc` |
-| Backpack, cart, caravan | Leverage | `leverage` = 1, 5, or 20, capped at market maximum |
-| Full crates | Long | `side = long` |
-| Empty crates with IOU tags | Short | `side = short` |
-| Crowd size | Price direction | `change60s` = (mark now / mark 60 s ago) - 1. Map -0.5% to +0.5% onto 0 to 12 buyers, clamped. Same for both sides |
-| Crowd mood | Whether that direction helps you | Happy buyers when the move is in your favour. On a short stall with price rising, buyers wave IOUs |
-| Coin chest | Live profit or loss | `unrealizedPnl` in USDC, number always visible, green above zero, red below |
+| Maize field, cattle pen, tree lot | Market | `good` = SOL, BTC, or ETH |
+| Coins loaded for the harvest | Collateral | `collateralUsdc` |
+| Harvest crew of 1, 2, or 3 workers | Leverage | `leverage` = 1, 5, or 20, capped at market maximum |
+| Produce pile in front of the farm | Long | `side = long` |
+| Empty crates with IOU tags | Short | `side = short`. The desk sells pre-orders for produce not yet harvested |
+| Crew harvesting maize, slaughtering cattle, or cutting trees | Position is open | `position != null` |
+| Carriers walking from pile to desk and back | Decoration: a trade is running | Loop runs while `position != null`, at a fixed pace |
+| Produce respawning on the farm | Decoration | None. A perp has no stock limit, so the farm never runs out |
+| Buyer queue size | Price direction | `change60s` = (mark now / mark 60 s ago) - 1. Map -0.5% to +0.5% onto 0 to 12 buyers, clamped. Same for both sides |
+| Buyer mood | Whether that direction helps you | Happy buyers when the move is in your favour. On a short with price rising, buyers wave IOUs |
+| Cash stack on the desk | Live profit or loss | `unrealizedPnl` in USDC, number always visible, green above zero, red below |
 | Flood | Liquidation risk | `flood` = adverse move so far / adverse move to liquidation, clamped 0 to 1 |
-| Clouds gathering | Early warning | `flood >= 0.5` |
+| Thunderclouds over the active farm | Early warning | `flood >= 0.5` |
 | Rain and rising water | Serious danger | `flood >= 0.75` |
-| Stall washed away | Liquidated | `flood >= 1` in Paper, liquidation seen in trader state in Live |
-| Gutter | Stop loss | Mark crosses `stopPrice` |
-| Bell | Take profit | Mark crosses `takeProfitPrice` |
-| Trader walks home | Close | Position closed for any reason |
+| Farm and desk washed away | Liquidated | `flood >= 1` in Paper, liquidation seen in trader state in Live |
+| Gutter around the active farm | Stop loss | Mark crosses `stopPrice` |
+| Bell by the desk | Take profit | Mark crosses `takeProfitPrice` |
+| Workers walk home | Close | Position closed for any reason |
 | Watchtower | Chart | Player opens it |
 
 **Formulas**
@@ -157,7 +160,7 @@ Scene (Phaser) + HUD (React)
 | Perps | `@ellipsis-labs/rise` | Official Phoenix TypeScript SDK |
 | Chart | `lightweight-charts` | Small, good enough for the watchtower |
 | RPC | Helius | Free plan for hackathon participants |
-| Art | One free CC0 isometric town pack | No custom art in v1 |
+| Art | One free CC0 isometric farm pack | No custom art in v1 |
 | Hosting | Vercel | One-command deploy |
 
 **Folders**
@@ -166,10 +169,10 @@ Scene (Phaser) + HUD (React)
 src/
   app/            page.tsx (game), spike/page.tsx, debug/page.tsx
   engine/         types.ts, paperEngine.ts, phoenixEngine.ts, priceFeed.ts, math.ts
-  game/           MarketScene.ts, sprites/, mapping.ts (state -> crowd, chest, flood)
+  game/           MarketScene.ts, sprites/, mapping.ts (state -> crew, pile, carriers, queue, cash stack, flood)
   ui/             TripPanel, Hud, ModeSwitch, Watchtower, LoadCoinsDialog, Summary
   store/          gameStore.ts
-public/assets/    tiles, characters, storm frames
+public/assets/    tiles, workers, farms, produce, storm frames
 SPEC.md           this document, exported as Markdown
 ```
 
@@ -330,57 +333,62 @@ Method names below are taken from those docs. Exact signatures must come from th
 
 ## Scene and UI
 
-One isometric market fills the screen, with a thin HUD on top and one side panel for decisions.
+One isometric farm scene fills the screen, with a thin HUD on top and one side panel for decisions.
 
 **Scene layout**
 
-- **Home** (bottom left): the player's hut and vault. The trader starts and ends here.
-- **Road:** a path from home to the market square.
-- **Market square** (centre): three stalls in a row for meat, fish, and grain. Each shows a live price tag.
-- **Flood edge** (top right): where clouds gather, rain starts, and water rises toward the active stall.
+- **Home** (bottom left): the player's hut and vault. Workers start and end here.
+- **Farms** (top and centre): three plots side by side, a maize field (SOL), a cattle pen (BTC), and a tree lot (ETH). Each shows a live price tag and has a marked pile spot in front of it.
+- **Sales desk** (centre front): one desk shared by all three farms, with the cash stack on it and the bell beside it. Buyers queue on its left.
+- **Carry path**: a short path from each pile spot to the desk. Carriers walk it in a loop.
+- **Flood edge** (top right): where thunderclouds gather, rain starts, and water rises toward the active farm.
 - **Watchtower** (top left): clickable, opens the chart.
 
 **Sprites needed**
 
 | Sprite | States |
 | --- | --- |
-| Trader | Idle, walking with backpack, with cart, with caravan |
-| Stall x3 | Closed, open with full crates, open with IOU crates, flooding, washed away |
+| Worker | Idle, walking, harvesting maize, slaughtering, cutting a tree, carrying produce |
+| Maize field | Idle, being harvested, regrowing, flooding, washed away |
+| Cattle pen | Idle, in use, restocking, flooding, washed away |
+| Tree lot | Idle, being cut, regrowing, flooding, washed away |
+| Produce pile | Maize cobs, meat cuts, and logs, each in three sizes, plus empty crates with IOU tags |
+| Sales desk | Empty, with produce, washed away |
 | Buyer NPC | Walking in, queuing happy, queuing angry with IOU, walking out |
-| Coin chest | Empty to full in five steps, plus a number label |
-| Storm | Clouds, rain, rising flood water |
-| Gutter | A dug channel on the ground between flood edge and stall, with water draining through it when triggered |
-| Bell | Hanging, ringing |
+| Cash stack | Empty to tall in five steps, plus a number label |
+| Storm | Thunderclouds, rain, rising flood water |
+| Gutter | A dug channel around the active farm, with water draining through it when triggered |
+| Bell | Hanging by the desk, ringing |
 
 **HUD (always visible)**
 
 - Top left: Paper/Live switch with a clear colour difference. Live is never ambiguous.
 - Top centre: coins at home, coins at market.
 - Top right: wallet button.
-- Bottom centre while a position is open: good, side, load, entry, mark, profit or loss in USDC, distance to flood in percent. Buttons: Gutter, Bell, Pack up.
+- Bottom centre while a position is open: farm, side, crew size, entry, mark, profit or loss in USDC, distance to flood in percent. Buttons: Gutter, Bell, Pack up.
 
 **Panels**
 
 | Panel | Contents |
 | --- | --- |
-| Trip panel | Good, full or IOU crates, coins slider, load size, then a summary: position size, flood takes the stall at price X, coins at risk. One button: Send trader |
+| Trip panel | Farm, produce or IOU pre-orders, coins slider, crew size, then a summary: position size, flood takes the farm at price X, coins at risk. One button: Start harvest |
 | Load coins dialog | Amount, Load, Take home. Explains first-time setup in one sentence in Live |
 | Gutter and Bell | Three presets each, shown as coins and as price |
 | Watchtower | Line chart, last 60 minutes, lines for entry, gutter, bell, flood |
 | Summary | Shown on every ending: reason, coins in, coins out, profit or loss |
-| Live warning | Shown once when switching to Live: real USDC, real leverage, the stall can be washed away |
+| Live warning | Shown once when switching to Live: real USDC, real leverage, the farm can be washed away |
 
 **What Claude Design delivers**
 
-1. The market scene composition at 1440 x 900, with the sprite list above placed.
+1. The farm scene composition at 1440 x 900, with the sprite list above placed.
 2. HUD and all six panels, in one visual style.
 3. A sprite sheet or individual PNGs with transparent backgrounds, named to match the table.
 
-**Tone.** Warm, readable, slightly cartoon. The real USDC number is always the largest text near the chest, so a loss is never only a picture.
+**Tone.** Warm, readable, slightly cartoon. The real USDC number is always the largest text near the cash stack, so a loss is never only a picture. The art is original: the reference recording guides the work loop only, not the characters or the style.
 
 ## Build steps
 
-Sixteen steps in order, one at a time. Each step gets its own prompt from Claude in chat, and nothing moves on until its check passes.
+Sixteen steps built the first version with a market-stall scene, and six more (17 to 22) rework the scene into farms. One step at a time. Each step gets its own prompt from Claude in chat, and nothing moves on until its check passes.
 
 **Day 1, 3 December: paper trade plays out on screen**
 
@@ -407,6 +415,22 @@ Sixteen steps in order, one at a time. Each step gets its own prompt from Claude
 | 14 | Watchtower chart | Claude Code | Chart shows price with entry, gutter, bell, and flood lines |
 | 15 | Deploy to Vercel, restrict the Helius key, run one full live trade on the public link | Oghenekparobor, Claude Code | Public URL works in a clean browser profile |
 | 16 | README, demo video, submission | Oghenekparobor, Claude in chat | Submitted on the hackathon site |
+
+**Day 3, 3 December: farm rework**
+
+Oghenekparobor reports steps 1 to 16 as built on 3 December, with the original stall scene. Steps 17 to 22 change the scene only. The engines, the maths, and the Phoenix code are not touched.
+
+| # | Step | Owner | Done when |
+| --- | --- | --- | --- |
+| 17 | Rename in code to match this spec: `fire` to `flood`, `setFirebreak` to `setGutter`, close reason `"firebreak"` to `"gutter"`. Skip if the code already uses the new names | Claude Code | Tests pass and the app runs as before |
+| 18 | Farm scene design: three farms, sales desk, workers, produce piles, cash stack, storm | Claude Design | Scene mock and sprite files delivered |
+| 19 | Scene swap: three farms with price tags, one sales desk, cash stack replaces the coin chest, flood and gutter target the active farm | Claude Code | A paper trade shows buyer queue, cash stack, and flood on the new scene |
+| 20 | Harvest crew and produce pile: crew size from leverage, a work action per farm, pile appears on fill, IOU crates for shorts | Claude Code | Opening at 1x, 5x, and 20x shows 1, 2, and 3 workers and a pile |
+| 21 | Carriers loop between pile and desk while a position is open. All workers walk home on close | Claude Code | Carriers start on open and stop on every ending |
+| 22 | Produce respawn, panel and HUD wording (farm, crew size, Start harvest), redeploy | Claude Code, Oghenekparobor | Public URL shows the farm scene in Paper and Live |
+
+- Movement is a simple slide with a small bob, not a full walk cycle. This saves most of the art time.
+- Cut from the bottom if time runs short: respawn first (step 22), then carriers (step 21). Step 19 alone is a complete demo.
 
 **Rules while building**
 
@@ -444,7 +468,7 @@ The live Phoenix path is the main risk, which is why it is tested in step 3 befo
 - **End of step 4:** if the live path is not proven, change exchange or go paper-first. Do not carry the doubt into day 2.
 - **Day 2, midday:** if step 12 is not passing, drop the watchtower (step 14) and give the time to live.
 - **Day 2, 16:00:** if a live trade still does not run inside the game, deploy Paper mode with Live marked as coming, and finish Live on the buffer days.
-- **Any time:** conditional orders are the first thing to downgrade to the fallback. The flood, chest, and crowd are never cut.
+- **Any time:** conditional orders are the first thing to downgrade to the fallback. The flood, cash stack, and buyer queue are never cut.
 
 ## Submission checklist
 
@@ -453,7 +477,7 @@ Submit by 15:00 UTC on 8 December, six hours before the reported close.
 - [ ] Public GitHub repo, with commit history showing the work was done during the hackathon.
 - [ ] Public URL on Vercel, opening in Paper mode with no wallet needed.
 - [ ] One full live trade recorded on the public URL: connect, load coins, open, gutter or bell, close.
-- [ ] Demo video. Suggested order: the one-line pitch, a paper trade washed away at 20x, a live trade with a real wallet, the watchtower. Check the submission form for the length limit.
+- [ ] Demo video. Suggested order: the one-line pitch, the harvest loop on a paper trade, a 20x paper trade washed away, a live trade with a real wallet, the watchtower. Check the submission form for the length limit.
 - [ ] README: what it is, how to play, the mapping table, how Phoenix is used, what is next.
 - [ ] Helius key restricted to the Vercel domain.
 - [ ] Final name and a one-sentence description.

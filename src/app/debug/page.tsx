@@ -1,9 +1,13 @@
 "use client";
 
-// /debug: buttons and raw numbers for the paper engine (step 6).
-// Prices are live from Phoenix; the nudge buttons shift them so endings can be tested on demand.
+// /debug: buttons and raw numbers for either engine (steps 6 and 12).
+// Paper: prices are live from Phoenix and the nudge buttons shift them so endings can be tested on demand.
+// Live: the same buttons send real transactions from the connected wallet. No nudges in Live.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import type { VersionedTransaction } from "@solana/web3.js";
 import {
   BELL_PRESETS,
   GUTTER_PRESETS,
@@ -15,16 +19,35 @@ import {
   type LoadSize,
 } from "@/engine/math";
 import { PaperEngine } from "@/engine/paperEngine";
+import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type PriceTick, type Side } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type Mode, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
 import { chestStep, chestTone, crowdMood, crowdSize, floodStage } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
+import { RPC_URL, WalletProviders } from "@/ui/WalletProviders";
 
 const API_URL = process.env.NEXT_PUBLIC_PHOENIX_API_URL;
 const NUDGES = [-0.05, -0.01, -0.0025, 0.0025, 0.01, 0.05];
 
 export default function DebugPage() {
-  const [rig, setRig] = useState<{ feed: NudgeFeed; engine: PaperEngine } | null>(null);
+  return (
+    <WalletProviders>
+      <Debug />
+    </WalletProviders>
+  );
+}
+
+function Debug() {
+  const wallet = useWallet();
+  const address = wallet.publicKey?.toBase58() ?? null;
+  // Latest signer, read at signing time, so a wallet-adapter re-render does not rebuild the engine.
+  const signRef = useRef(wallet.signTransaction);
+  useEffect(() => {
+    signRef.current = wallet.signTransaction;
+  }, [wallet.signTransaction]);
+
+  const [mode, setMode] = useState<Mode>("paper");
+  const [rig, setRig] = useState<{ feed: NudgeFeed; engine: TradingEngine } | null>(null);
   const [state, setState] = useState<EngineState | null>(null);
   const [ticks, setTicks] = useState<Partial<Record<Good, PriceTick>>>({});
   const [maxLev, setMaxLev] = useState<Partial<Record<Good, number>>>({});
@@ -32,12 +55,31 @@ export default function DebugPage() {
   const [good, setGood] = useState<Good>("SOL");
   const [side, setSide] = useState<Side>("long");
   const [coins, setCoins] = useState("100");
-  const [load, setLoad] = useState<LoadSize>("caravan");
+  const [load, setLoad] = useState<LoadSize>("backpack");
   const [moveCoins, setMoveCoins] = useState("100");
 
   useEffect(() => {
+    if (mode === "live" && !address) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRig(null);
+      return;
+    }
     const feed = new NudgeFeed(new PhoenixPriceFeed({ apiUrl: API_URL }));
-    const engine = new PaperEngine(feed);
+    const engine: TradingEngine =
+      mode === "paper"
+        ? new PaperEngine(feed)
+        : new PhoenixEngine(
+            feed,
+            {
+              address: address!,
+              signTransaction: (tx: VersionedTransaction) => {
+                const sign = signRef.current;
+                if (!sign) throw new Error("This wallet cannot sign transactions");
+                return sign(tx);
+              },
+            },
+            { apiUrl: API_URL, rpcUrl: RPC_URL },
+          );
     const offs = [
       engine.subscribe(setState),
       ...GOODS.map((g) => feed.subscribe(g, (t) => setTicks((prev) => ({ ...prev, [g]: t })))),
@@ -49,16 +91,48 @@ export default function DebugPage() {
       ),
     );
     // The engine needs localStorage and a socket, so it is built here (client only), not during render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRig({ feed, engine });
     return () => {
       offs.forEach((off) => off());
       engine.dispose();
       feed.dispose();
+      setState(null);
     };
-  }, []);
+  }, [mode, address]);
 
-  if (!rig || !state) return <main className="p-8 font-mono text-sm">Loading…</main>;
+  const header = (
+    <div className="flex flex-wrap items-center gap-3">
+      <h1 className="text-lg font-bold">/debug: {mode} engine</h1>
+      {(["paper", "live"] as const).map((m) => (
+        <button
+          key={m}
+          className={`rounded border px-3 py-1 ${mode === m ? (m === "live" ? "bg-red-700 text-white" : "bg-sky-700 text-white") : ""}`}
+          disabled={!!state?.position}
+          title={state?.position ? "Pack up before switching" : undefined}
+          onClick={() => setMode(m)}
+        >
+          {m}
+        </button>
+      ))}
+      {mode === "live" && <WalletMultiButton />}
+      {mode === "live" && <span className="font-bold text-red-700">Real USDC. Every button here sends a real transaction.</span>}
+    </div>
+  );
+
+  if (mode === "live" && !address)
+    return (
+      <main className="space-y-4 p-8 font-mono text-sm">
+        {header}
+        <p>Connect a wallet to use the live engine.</p>
+      </main>
+    );
+  if (!rig || !state)
+    return (
+      <main className="space-y-4 p-8 font-mono text-sm">
+        {header}
+        <p>Loading…</p>
+      </main>
+    );
   const { feed, engine } = rig;
   const p = state.position;
 
@@ -79,7 +153,7 @@ export default function DebugPage() {
 
   return (
     <main className="space-y-8 p-8 font-mono text-sm">
-      <h1 className="text-lg font-bold">/debug: paper engine</h1>
+      {header}
 
       <section>
         <h2 className="mb-2 font-bold">Prices (live Phoenix mark × nudge)</h2>
@@ -95,7 +169,7 @@ export default function DebugPage() {
                   <td className={`pr-4 ${off ? "text-amber-600" : "text-zinc-500"}`}>nudge {(off * 100).toFixed(2)}%</td>
                   <td className="pr-4 text-zinc-500">60 s {((ticks[g]?.change60s ?? 0) * 100).toFixed(3)}%</td>
                   <td className="pr-4 text-zinc-500">max {maxLev[g] ?? "…"}x</td>
-                  <td className="space-x-1">
+                  <td className={`space-x-1 ${mode === "live" ? "hidden" : ""}`}>
                     {NUDGES.map((d) => (
                       <button key={d} className={btn} onClick={() => feed.setOffset(g, off + d)}>
                         {d > 0 ? "+" : ""}
@@ -127,9 +201,11 @@ export default function DebugPage() {
           <button className={btn} onClick={act(() => engine.takeCoinsHome(Number(moveCoins)))}>
             Take coins home
           </button>
-          <button className={btn} onClick={() => engine.reset()}>
-            Reset paper coins
-          </button>
+          {engine instanceof PaperEngine && (
+            <button className={btn} onClick={() => engine.reset()}>
+              Reset paper coins
+            </button>
+          )}
         </div>
       </section>
 
@@ -155,13 +231,23 @@ export default function DebugPage() {
           </select>
           <button
             className={btn}
-            disabled={!!p}
+            disabled={!!p || !!state.busy}
             onClick={act(() =>
               engine.open({ good, side, collateralUsdc: Number(coins), leverage: Math.min(LOAD_SIZES[load], maxLev[good] ?? LOAD_SIZES[load]) }),
             )}
           >
             Send trader (open)
           </button>
+          {(() => {
+            const lev = Math.min(LOAD_SIZES[load], maxLev[good] ?? LOAD_SIZES[load]);
+            const mark = ticks[good]?.mark;
+            const notional = Number(coins) * lev;
+            return (
+              <span className={lev > 1 && mode === "live" ? "font-bold text-red-700" : "text-zinc-500"}>
+                = {n(notional, 2)} USDC position at {lev}x{mark ? ` (${n(notional / mark, 4)} ${good})` : ""}
+              </span>
+            );
+          })()}
         </div>
       </section>
 
@@ -246,10 +332,35 @@ export default function DebugPage() {
         )}
       </section>
 
+      {mode === "live" && address && <LiveHistory address={address} />}
+
       <details>
         <summary className="cursor-pointer text-zinc-500">Raw engine state</summary>
         <pre className="mt-2 text-xs">{JSON.stringify(state, null, 2)}</pre>
       </details>
     </main>
+  );
+}
+
+/** Live only: the wallet address and Phoenix's own record of recent fills, to check realized numbers. */
+function LiveHistory({ address }: { address: string }) {
+  const [rows, setRows] = useState<string>("");
+  const load = async () => {
+    const base = API_URL ?? "https://perp-api.phoenix.trade";
+    const [a, b] = await Promise.all([
+      fetch(`${base}/v1/trader/${address}/trades-history?pdaIndex=0&limit=10`).then((r) => r.text()),
+      fetch(`${base}/v1/traders/${address}/trades_v2?limit=10`).then((r) => r.text()),
+    ]);
+    setRows(`trades-history:\n${a}\n\ntrades_v2:\n${b}`);
+  };
+  return (
+    <section>
+      <h2 className="mb-2 font-bold">Phoenix history</h2>
+      <p className="mb-2 break-all text-zinc-500">wallet {address}</p>
+      <button className="rounded border px-2 py-1" onClick={() => void load()}>
+        Load recent fills
+      </button>
+      {rows && <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">{rows}</pre>}
+    </section>
   );
 }

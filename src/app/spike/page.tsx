@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LiveSpike } from "./LiveSpike";
-import { WalletProviders } from "./WalletProviders";
+import { WalletProviders } from "@/ui/WalletProviders";
 
 const API = process.env.NEXT_PUBLIC_PHOENIX_API_URL ?? "https://perp-api.phoenix.trade";
 const WS_URL = API.replace(/^http/, "ws") + "/v1/ws";

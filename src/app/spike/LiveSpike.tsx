@@ -35,7 +35,7 @@ import {
   type MarketAddress,
   type RegisterIxInstruction,
 } from "@ellipsis-labs/rise";
-import { RPC_URL } from "./WalletProviders";
+import { RPC_URL } from "@/ui/WalletProviders";
 
 const API_URL = process.env.NEXT_PUBLIC_PHOENIX_API_URL ?? "https://perp-api.phoenix.trade";
 const SOL = symbol("SOL");

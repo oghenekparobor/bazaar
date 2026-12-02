@@ -4,6 +4,8 @@
 // Throwaway page. The real feed is built in step 5 (src/engine/priceFeed.ts).
 
 import { useEffect, useRef, useState } from "react";
+import { LiveSpike } from "./LiveSpike";
+import { WalletProviders } from "./WalletProviders";
 
 const API = process.env.NEXT_PUBLIC_PHOENIX_API_URL ?? "https://perp-api.phoenix.trade";
 const WS_URL = API.replace(/^http/, "ws") + "/v1/ws";
@@ -115,6 +117,9 @@ export default function SpikePage() {
           })}
         </tbody>
       </table>
+      <WalletProviders>
+        <LiveSpike />
+      </WalletProviders>
     </main>
   );
 }

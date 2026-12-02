@@ -41,28 +41,28 @@ These steps unblock Day 1. Spike B (step 3) stalls if any of them are missing.
 - **Done when:** three prices tick on screen for one minute.
 
 ### Step 3 — Spike B: live path · CC, O
-- [ ] CC reads the Rise, Trader Onboarding, Collateral, Orders, and Margin docs, plus the `Ellipsis-Labs/rise-public` TS examples
-- [ ] CC takes signatures from the installed `@ellipsis-labs/rise` package, not from memory
-- [ ] `/spike` buttons, each printing its tx signature:
-  - [ ] Connect
-  - [ ] Register (builder-driven, player wallet as fee payer)
-  - [ ] Deposit 5 USDC
-  - [ ] Open the smallest SOL long
-  - [ ] Close
-  - [ ] Withdraw
-- [ ] While running it, O logs: number of wallet approvals per action, any errors word for word, and min order size / max leverage per market
+- [x] CC reads the Rise, Trader Onboarding, Collateral, Orders, and Margin docs, plus the `Ellipsis-Labs/rise-public` TS examples
+- [x] CC takes signatures from the installed `@ellipsis-labs/rise` package, not from memory
+- [x] `/spike` buttons, each printing its tx signature:
+  - [x] Connect
+  - [x] Register (builder-driven, player wallet as fee payer)
+  - [x] Deposit 5 USDC
+  - [x] Open the smallest SOL long
+  - [x] Close
+  - [x] Withdraw
+- [x] While running it, O logs: number of wallet approvals per action, any errors word for word, and min order size / max leverage per market
 - **Done when:** six confirmed transactions, or a precise error to act on.
 
 ### Step 4 — Decision gate · Chat
 Answer each question from the Spike B results:
-- [ ] Can the player's wallet pay the registration fee? (If not: one Vercel serverless fee-payer function.)
-- [ ] Does registration or deposit need a Phoenix login session? (If yes: sign-a-message login once per session.)
-- [ ] How many approvals do deposit and withdraw take? (If more than one: bundle them, or explain in the dialog.)
-- [ ] Can conditional (trigger) orders be placed from the SDK? (If not: the in-browser fallback, labelled in the HUD.)
-- [ ] Is a liquidation price reported per position, or only account margin?
-- [ ] What are the min order size and max leverage for SOL, BTC, and ETH?
-- [ ] Is Phoenix available from O's region and the judges' regions?
-- **Done when:** a written go, or a switch of plan.
+- [x] Can the player's wallet pay the registration fee? **Yes.** Wallet is fee payer + rent payer; Phoenix's API co-signs (`sendRegisterIxs`). No server of ours.
+- [x] Does registration or deposit need a Phoenix login session? **No.** No JWT for register, deposit, orders, withdraw or snapshot.
+- [x] How many approvals do deposit and withdraw take? **One each.** Register is a separate approval: first load = 2 unless bundled (try in step 12).
+- [x] Can conditional (trigger) orders be placed from the SDK? **In the SDK, untested:** `ixs.buildPlacePositionConditionalOrder` (+ `buildCreateConditionalOrdersAccount`). First thing to prove in step 12; fallback if it fails.
+- [x] Is a liquidation price reported per position? **Yes:** `subaccounts[0].margin.positions[SYM].liquidationPrice` (`ui` = `-1` when none, e.g. under 1x).
+- [x] Min order size and max leverage? SOL lot = 0.01 SOL; 0.05 SOL (~$3.60) filled fine. Max leverage SOL 25x, BTC 40x, ETH 25x.
+- [x] Is Phoenix available from O's region? **Yes** (all six txs landed). Judges' regions unknown; the Paper mode covers them.
+- **Done when:** a written go, or a switch of plan. ✅ **GO on Phoenix (2 Dec).**
 - ⛔ **Cut line:** if the live path isn't proven, switch to Pacifica (testnet) or go paper-first now. Don't carry the doubt into Day 2.
 
 ### Step 5 — Core types and maths · CC
@@ -175,5 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 4 | **GO on Phoenix.** All seven questions answered above. Carry into step 12: read size from `basePositionLots` (`basePositionUnits` is optional), withdraw ≤ `margin.withdrawableQuoteCollateral`, register with `maxPositions: 32`, try bundling register + first deposit, prove TP/SL first |
+| 2 Dec | 3 | Done on mainnet, one approval each: [register](https://solscan.io/tx/2KJmCjRmpoe52seWECg4Bmny2BcixYmiwTLNd3LhwHF7DS5wXPVr6voLyRZP3hrCWcQEQ3Ka8m7zzhhyZqp5y8fL), [deposit 5](https://solscan.io/tx/4er28eGdTRVYt5cJqyX7c1WgQNRCndSwfzmnkgipVZv1VW3qHBF89ep1zaxsiQwJZkwoonJEE7JWmK2FRmhfNBTT), [open 0.05 SOL](https://solscan.io/tx/cxWLPywSXsspugPg8jYFjTX5YUqp5jDujDg3SX2bU6FfMiXSiosMhPjxYZaH4qMWgHmxuiBSTcSpQ9PRgZynMyy), [close](https://solscan.io/tx/5WViVQvPcuH2MM6oWsKT3C3TrZoAf98S7wtbPCBD3WvVH8ZfoY7aeggfEudiFdkHJtzVCE2cbHMzJNk1hP1EDzSp), [withdraw](https://solscan.io/tx/4QLPuhVGvVdn2TSPpWuCeEaVfPsGFgucyo5GjtR37foJzdmeqtocTpcsMSHYd7yDFwMHjEGTgXoMnuBmbKoiy64L). Registration needs ~0.04–0.065 SOL rent (failed at 0.018 SOL). Round-trip fee ≈ 0.0025 USDC on 0.05 SOL |
 | 2 Dec | 2 | Done. Symbols `SOL`/`BTC`/`ETH`. WS `wss://perp-api.phoenix.trade/v1/ws`, channel `marketStatsV2`, ~1 msg/s. CORS `*`, no key. Max leverage SOL 25x, BTC 40x, ETH 25x (first `leverageTiers` entry). Min order size not in docs yet |
 | 2 Dec | 1 | Done. Next 16.4.6 + React 19.3 + Tailwind 4.3. Repo: github.com/oghenekparobor/bazaar (public) |

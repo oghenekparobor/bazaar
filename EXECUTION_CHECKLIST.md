@@ -125,11 +125,11 @@ Answer each question from the Spike B results:
 - ⛔ **Cut line (midday):** if step 12 isn't passing, drop step 14 and give the time to Live.
 
 ### Step 13 — Live UX · CC
-- [ ] Paper/Live switch (clear colour difference; blocked while a position is open)
-- [ ] Live warning shown once
-- [ ] Wallet button (any Wallet Standard wallet)
-- [ ] Load coins dialog with silent first-time setup (one sentence of explanation)
-- [ ] Errors shown in the HUD
+- [x] Paper/Live switch (clear colour difference; blocked while a position is open)
+- [x] Live warning shown once
+- [x] Wallet button (any Wallet Standard wallet)
+- [x] Load coins dialog with silent first-time setup (one sentence of explanation)
+- [x] Errors shown in the HUD
 - **Done when:** a fresh wallet goes from connect to an open trade inside the game.
 - ⛔ **Cut line (16:00):** if a live trade doesn't run in-game, deploy Paper with Live marked "coming", and finish Live on the buffer days.
 
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 13 | Done. Paper/Live switch (blue/red, red frame in Live, locked while the trader is out), one-time Live warning, wallet button, Load coins dialog (setup sentence on first load), busy line + error toast, trader waits at the stall until a live fill confirms. Player ran connect → load → open → pack up in-game on mainnet with no errors. Paper flow re-checked. 72 tests pass |
 | 3 Dec | 12 | Done. `/debug` has a Paper/Live switch + wallet; the same buttons ran live on mainnet (1x, ~4 USDC): open, gutter, bell, clear, pack up (`manual`), and a bell that fired on its own — Phoenix fill `ExecuteConditionalOrders` 4Db4Wo9x…, ending `bell`. Realized figures match Phoenix's fill history (fees included, 6 decimals). Coded + unit-tested but not run live: first-time registration (account already existed) and liquidation detection. 72 tests pass |
 | 2 Dec | Theme | Fire → storm, per the updated spec doc: flood (clouds ≥0.5, rain and rising water ≥0.75, stall washed away), gutter replaces firebreak (`setGutter`, reason `gutter`). Code, tests, placeholder art and SPEC.md renamed; both endings re-checked in Paper (washed away −100, gutter held −75) |
 | 2 Dec | 11 | Done. Firebreak/Bell buttons in the HUD bar, presets shown as coins and price; dug line across the fire's path (fire front stops short of it), bell hung on the stall. Verified in Paper: firebreak held at $70.24 = −50.00 USDC, bell rang at $72.91 = +25.00 USDC. Also fixed: paper save was clobbered by a second tab (/debug) — ticks no longer save, and tabs adopt each other's saved changes |

@@ -57,6 +57,8 @@ function Debug() {
   const [coins, setCoins] = useState("100");
   const [load, setLoad] = useState<LoadSize>("backpack");
   const [moveCoins, setMoveCoins] = useState("100");
+  const [customGutter, setCustomGutter] = useState("");
+  const [customBell, setCustomBell] = useState("");
 
   useEffect(() => {
     if (mode === "live" && !address) {
@@ -299,6 +301,10 @@ function Debug() {
               <button className={btn} onClick={act(() => engine.setGutter(null))}>
                 clear
               </button>
+              <input className={`${field} w-24`} placeholder="price" value={customGutter} onChange={(e) => setCustomGutter(e.target.value)} />
+              <button className={btn} disabled={!(Number(customGutter) > 0)} onClick={act(() => engine.setGutter(Number(customGutter)))}>
+                set at price
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-24">Bell:</span>
@@ -312,6 +318,10 @@ function Debug() {
               })}
               <button className={btn} onClick={act(() => engine.setBell(null))}>
                 clear
+              </button>
+              <input className={`${field} w-24`} placeholder="price" value={customBell} onChange={(e) => setCustomBell(e.target.value)} />
+              <button className={btn} disabled={!(Number(customBell) > 0)} onClick={act(() => engine.setBell(Number(customBell)))}>
+                set at price
               </button>
             </div>
             <button className={btn} onClick={act(() => engine.close())}>

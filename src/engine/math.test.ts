@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import {
+  bellHit,
+  distanceToFirePct,
+  effectiveLeverage,
+  fire,
+  firebreakHit,
+  liqPrice,
+  liquidationHit,
+  notional,
+  pnl,
+  positionSize,
+  stopPrice,
+  takeProfitPrice,
+} from "./math";
+
+// SPEC.md, "Worked example for the unit tests":
+// Open long SOL, 100 USDC, 20x, entry 200.00.
+describe("worked example: long SOL, 100 USDC, 20x, entry 200", () => {
+  const entry = 200;
+  const lev = 20;
+  const size = positionSize(100, lev, entry);
+  const liq = liqPrice("long", entry, lev);
+
+  it("notional 2,000 and size 10 SOL", () => {
+    expect(notional(100, lev)).toBe(2000);
+    expect(size).toBe(10);
+  });
+
+  it("liquidation price 192.00", () => {
+    expect(liq).toBeCloseTo(192, 10);
+  });
+
+  it("mark 196: pnl -40, fire 0.50 (smoke starts)", () => {
+    expect(pnl("long", size, entry, 196)).toBeCloseTo(-40, 10);
+    expect(fire("long", entry, 196, liq)).toBeCloseTo(0.5, 10);
+  });
+
+  it("mark 194: pnl -60, fire 0.75 (flames)", () => {
+    expect(pnl("long", size, entry, 194)).toBeCloseTo(-60, 10);
+    expect(fire("long", entry, 194, liq)).toBeCloseTo(0.75, 10);
+  });
+
+  it("mark 192: liquidated, fire 1", () => {
+    expect(liquidationHit("long", 192, liq)).toBe(true);
+    expect(liquidationHit("long", 192.01, liq)).toBe(false);
+    expect(fire("long", entry, 192, liq)).toBe(1);
+    expect(fire("long", entry, 150, liq)).toBe(1); // clamped
+  });
+
+  it("firebreak at f = 0.50: stop 195.00", () => {
+    expect(stopPrice("long", entry, lev, 0.5)).toBeCloseTo(195, 10);
+  });
+
+  it("bell at g = 0.50: take profit 205.00", () => {
+    expect(takeProfitPrice("long", entry, lev, 0.5)).toBeCloseTo(205, 10);
+  });
+
+  it("price moving in favour gives no fire", () => {
+    expect(fire("long", entry, 210, liq)).toBe(0);
+  });
+});
+
+describe("1x long: the fire never appears in practice", () => {
+  it("liquidation price is 1% of entry, so a 20% drop barely registers", () => {
+    const liq = liqPrice("long", 200, 1);
+    expect(liq).toBeCloseTo(2, 10);
+    expect(fire("long", 200, 160, liq)).toBeLessThan(0.25);
+  });
+});
+
+describe("short mirrors long", () => {
+  const entry = 200;
+  const lev = 20;
+  const size = positionSize(100, lev, entry);
+  const liq = liqPrice("short", entry, lev);
+
+  it("liquidation at 208, fire 0.5 at 204, 0.75 at 206", () => {
+    expect(liq).toBeCloseTo(208, 10);
+    expect(fire("short", entry, 204, liq)).toBeCloseTo(0.5, 10);
+    expect(fire("short", entry, 206, liq)).toBeCloseTo(0.75, 10);
+    expect(liquidationHit("short", 208, liq)).toBe(true);
+  });
+
+  it("pnl is positive when price falls", () => {
+    expect(pnl("short", size, entry, 190)).toBeCloseTo(100, 10);
+    expect(pnl("short", size, entry, 205)).toBeCloseTo(-50, 10);
+  });
+
+  it("firebreak above entry, bell below", () => {
+    expect(stopPrice("short", entry, lev, 0.5)).toBeCloseTo(205, 10);
+    expect(takeProfitPrice("short", entry, lev, 0.5)).toBeCloseTo(195, 10);
+  });
+
+  it("1x short liquidates at about double the entry", () => {
+    expect(liqPrice("short", 200, 1)).toBeCloseTo(398, 10);
+  });
+});
+
+describe("trigger checks", () => {
+  it("bell", () => {
+    expect(bellHit("long", 205, 205)).toBe(true);
+    expect(bellHit("long", 204.99, 205)).toBe(false);
+    expect(bellHit("short", 195, 195)).toBe(true);
+    expect(bellHit("short", 195.01, 195)).toBe(false);
+    expect(bellHit("long", 1e9, null)).toBe(false);
+  });
+
+  it("firebreak", () => {
+    expect(firebreakHit("long", 195, 195)).toBe(true);
+    expect(firebreakHit("long", 195.01, 195)).toBe(false);
+    expect(firebreakHit("short", 205, 205)).toBe(true);
+    expect(firebreakHit("short", 204.99, 205)).toBe(false);
+    expect(firebreakHit("long", 0, null)).toBe(false);
+  });
+});
+
+describe("Phoenix 'no liquidation price' (-1)", () => {
+  it("fire is 0 and there is no distance to fire", () => {
+    expect(fire("long", 72, 60, -1)).toBe(0);
+    expect(liquidationHit("long", 60, -1)).toBe(false);
+    expect(distanceToFirePct("long", 72, -1)).toBeNull();
+  });
+});
+
+describe("helpers", () => {
+  it("leverage is capped at the market maximum", () => {
+    expect(effectiveLeverage(20, 25)).toBe(20);
+    expect(effectiveLeverage(20, 10)).toBe(10);
+  });
+
+  it("distance to fire in percent", () => {
+    expect(distanceToFirePct("long", 200, 192)).toBeCloseTo(4, 10);
+    expect(distanceToFirePct("short", 200, 208)).toBeCloseTo(4, 10);
+    expect(distanceToFirePct("long", 190, 192)).toBe(0);
+  });
+});

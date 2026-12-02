@@ -1,0 +1,48 @@
+// Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
+// Three rules: crowd means price, chest means money, fire means danger.
+
+import { clamp01 } from "@/engine/math";
+import type { Side } from "@/engine/types";
+
+export const MAX_BUYERS = 12;
+/** change60s range mapped onto the crowd: -0.5% .. +0.5%. */
+export const CROWD_RANGE = 0.005;
+
+/** Crowd size: change60s from -0.5% to +0.5% maps onto 0..12 buyers, clamped. Same for both sides. */
+export const crowdSize = (change60s: number) =>
+  Math.round(clamp01((change60s + CROWD_RANGE) / (2 * CROWD_RANGE)) * MAX_BUYERS);
+
+export type CrowdMood = "happy" | "angry" | "calm";
+
+/** Happy when the price move helps the stall, angry (waving IOUs) when it hurts. */
+export const crowdMood = (side: Side, change60s: number): CrowdMood => {
+  if (change60s === 0) return "calm";
+  const favourable = side === "long" ? change60s > 0 : change60s < 0;
+  return favourable ? "happy" : "angry";
+};
+
+export type FireStage = "none" | "smoke" | "flames" | "burning";
+
+export const SMOKE_AT = 0.5;
+export const FLAMES_AT = 0.75;
+
+/** Fire stage from the fire value (0..1). "burning" = at liquidation. */
+export const fireStage = (fire: number): FireStage =>
+  fire >= 1 ? "burning" : fire >= FLAMES_AT ? "flames" : fire >= SMOKE_AT ? "smoke" : "none";
+
+export const CHEST_STEPS = 5;
+
+/**
+ * Coin chest fill, 0..4 (five steps). Coins in the chest = collateral + pnl.
+ * Empty at a total loss, middle at break-even, full at double the loaded coins or more.
+ */
+export const chestStep = (collateralUsdc: number, unrealizedPnl: number) => {
+  if (!(collateralUsdc > 0)) return 0;
+  const ratio = (collateralUsdc + unrealizedPnl) / (2 * collateralUsdc);
+  return Math.round(clamp01(ratio) * (CHEST_STEPS - 1));
+};
+
+export type ChestTone = "profit" | "loss" | "even";
+
+export const chestTone = (unrealizedPnl: number): ChestTone =>
+  unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";

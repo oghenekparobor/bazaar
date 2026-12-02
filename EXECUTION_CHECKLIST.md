@@ -66,11 +66,11 @@ Answer each question from the Spike B results:
 - ⛔ **Cut line:** if the live path isn't proven, switch to Pacifica (testnet) or go paper-first now. Don't carry the doubt into Day 2.
 
 ### Step 5 — Core types and maths · CC
-- [ ] `types.ts`: the interface exactly as in the spec
-- [ ] `math.ts`: notional, size, pnl, liqPrice, fire, stop/TP presets. Pure functions.
-- [ ] `mapping.ts`: crowd (−0.5%…+0.5% → 0–12 buyers), mood, chest, fire stages (0.5 smoke, 0.75 flames, 1 burn)
-- [ ] `priceFeed.ts`: subscribe, change60s, candles, max leverage
-- [ ] Unit tests cover the worked example: 100 USDC, 20x long at 200 → liq 192, fire 0.50 at 196, 0.75 at 194, liquidated at 192, stop 195, TP 205; at 1x, no fire
+- [x] `types.ts`: the interface exactly as in the spec
+- [x] `math.ts`: notional, size, pnl, liqPrice, fire, stop/TP presets. Pure functions.
+- [x] `mapping.ts`: crowd (−0.5%…+0.5% → 0–12 buyers), mood, chest, fire stages (0.5 smoke, 0.75 flames, 1 burn)
+- [x] `priceFeed.ts`: subscribe, change60s, candles, max leverage
+- [x] Unit tests cover the worked example: 100 USDC, 20x long at 200 → liq 192, fire 0.50 at 196, 0.75 at 194, liquidated at 192, stop 195, TP 205; at 1x, no fire
 - **Done when:** tests pass.
 
 ### Step 6 — Paper engine + /debug · CC
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 5 | Done. 38 unit tests pass (`npm test`), incl. the worked example, short side, Phoenix `-1` liq price, crowd/chest/fire mapping, feed reconnect + candles. Live feed checked against Phoenix. Watchtower uses candle `markClose` |
 | 2 Dec | 4 | **GO on Phoenix.** All seven questions answered above. Carry into step 12: read size from `basePositionLots` (`basePositionUnits` is optional), withdraw ≤ `margin.withdrawableQuoteCollateral`, register with `maxPositions: 32`, try bundling register + first deposit, prove TP/SL first |
 | 2 Dec | 3 | Done on mainnet, one approval each: [register](https://solscan.io/tx/2KJmCjRmpoe52seWECg4Bmny2BcixYmiwTLNd3LhwHF7DS5wXPVr6voLyRZP3hrCWcQEQ3Ka8m7zzhhyZqp5y8fL), [deposit 5](https://solscan.io/tx/4er28eGdTRVYt5cJqyX7c1WgQNRCndSwfzmnkgipVZv1VW3qHBF89ep1zaxsiQwJZkwoonJEE7JWmK2FRmhfNBTT), [open 0.05 SOL](https://solscan.io/tx/cxWLPywSXsspugPg8jYFjTX5YUqp5jDujDg3SX2bU6FfMiXSiosMhPjxYZaH4qMWgHmxuiBSTcSpQ9PRgZynMyy), [close](https://solscan.io/tx/5WViVQvPcuH2MM6oWsKT3C3TrZoAf98S7wtbPCBD3WvVH8ZfoY7aeggfEudiFdkHJtzVCE2cbHMzJNk1hP1EDzSp), [withdraw](https://solscan.io/tx/4QLPuhVGvVdn2TSPpWuCeEaVfPsGFgucyo5GjtR37foJzdmeqtocTpcsMSHYd7yDFwMHjEGTgXoMnuBmbKoiy64L). Registration needs ~0.04–0.065 SOL rent (failed at 0.018 SOL). Round-trip fee ≈ 0.0025 USDC on 0.05 SOL |
 | 2 Dec | 2 | Done. Symbols `SOL`/`BTC`/`ETH`. WS `wss://perp-api.phoenix.trade/v1/ws`, channel `marketStatsV2`, ~1 msg/s. CORS `*`, no key. Max leverage SOL 25x, BTC 40x, ETH 25x (first `leverageTiers` entry). Min order size not in docs yet |

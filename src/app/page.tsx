@@ -11,6 +11,7 @@ import { Summary } from "@/ui/Summary";
 import { TripPanel } from "@/ui/TripPanel";
 import { WalletBridge } from "@/ui/WalletBridge";
 import { WalletProviders } from "@/ui/WalletProviders";
+import { Watchtower } from "@/ui/Watchtower";
 
 export default function Home() {
   useEffect(() => startGame(), []);
@@ -25,6 +26,7 @@ export default function Home() {
         <DebugNudge />
         <Summary />
         <LoadCoinsDialog />
+        <Watchtower />
         <LiveWarning />
       </main>
     </WalletProviders>

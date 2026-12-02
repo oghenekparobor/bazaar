@@ -8,7 +8,7 @@ import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type Mode, type PriceFeed, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
+import { GOODS, type Candle, type EngineState, type Good, type Mode, type PriceFeed, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
 import { RPC_URL } from "@/ui/rpc";
 import { deriveStallView, type StallView } from "@/game/mapping";
 
@@ -34,6 +34,8 @@ export interface GameStore {
   liveWarning: boolean;
   /** The Load coins dialog is open. */
   loadDialog: boolean;
+  /** The watchtower chart is open. */
+  watchtower: boolean;
   /** Live, first load: the wallet has no Phoenix account yet, so loading also sets it up. */
   needsSetup: boolean;
   /** Live marks per good. */
@@ -61,6 +63,9 @@ export interface GameStore {
   /** From the React wallet bridge: the connected wallet, or null. */
   setWallet(wallet: WalletPort | null): void;
   setLoadDialog(open: boolean): void;
+  setWatchtower(open: boolean): void;
+  /** One-minute closes for the watchtower chart (always the real Phoenix mark, never nudged). */
+  getCandles(good: Good, minutes: number): Promise<Candle[]>;
   loadCoins(usdc: number): Promise<boolean>;
   takeCoinsHome(usdc: number): Promise<boolean>;
   selectGood(good: Good | null): void;
@@ -107,6 +112,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   walletAddress: null,
   liveWarning: false,
   loadDialog: false,
+  watchtower: false,
   needsSetup: false,
   prices: {},
   history: {},
@@ -145,6 +151,10 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   },
 
   setLoadDialog: (open) => set({ loadDialog: open }),
+
+  setWatchtower: (open) => set({ watchtower: open }),
+
+  getCandles: async (good, minutes) => (liveFeed ? liveFeed.getCandles(good, minutes) : []),
 
   loadCoins: async (usdc) => {
     if (!engine) return false;

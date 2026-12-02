@@ -72,7 +72,12 @@ export class MarketScene extends Phaser.Scene {
     makePlaceholders(this);
     this.drawGround();
 
-    this.add.image(WATCHTOWER.x, WATCHTOWER.y, "watchtower").setOrigin(0.5, 1).setDepth(WATCHTOWER.y);
+    this.add
+      .image(WATCHTOWER.x, WATCHTOWER.y, "watchtower")
+      .setOrigin(0.5, 1)
+      .setDepth(WATCHTOWER.y)
+      .setInteractive({ useHandCursor: true })
+      .on("pointerdown", () => gameStore.getState().setWatchtower(true)); // climb it: the price chart
     this.add
       .text(WATCHTOWER.x, WATCHTOWER.y + 8, "watchtower", { fontSize: "12px", color: "#3b2a14" })
       .setOrigin(0.5, 0)

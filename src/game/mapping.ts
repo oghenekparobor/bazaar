@@ -55,6 +55,8 @@ export interface StallView {
   crowd: { count: number; mood: CrowdMood };
   chest: { step: number; tone: ChestTone; pnl: number };
   fire: { value: number; stage: FireStage };
+  /** Firebreak: where the dug line sits on the fire's path (0 = fire edge, 1 = stall), or null if none. Bell: hung or not. */
+  guards: { firebreak: number | null; bell: boolean };
 }
 
 /** Derive the scene's view of the open position. null when the trader has no position. */
@@ -71,5 +73,12 @@ export function deriveStallView(position: Position | null, change60s: number): S
       pnl: position.unrealizedPnl,
     },
     fire: { value: f, stage: fireStage(f) },
+    guards: {
+      firebreak:
+        position.stopPrice == null
+          ? null
+          : fire(position.side, position.entryPrice, position.stopPrice, position.liqPrice) || 0.5, // no liq price: draw it midway
+      bell: position.takeProfitPrice != null,
+    },
   };
 }

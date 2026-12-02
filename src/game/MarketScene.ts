@@ -48,6 +48,10 @@ export class MarketScene extends Phaser.Scene {
   private smoke: Phaser.GameObjects.Image[] = [];
   private flames: Phaser.GameObjects.Image[] = [];
   private fireTween: Phaser.Tweens.Tween | null = null;
+  private firebreak!: Phaser.GameObjects.Image;
+  private firebreakAt: number | null = null; // 0..1 along the fire's path
+  private bell!: Phaser.GameObjects.Image;
+  private bellSwing: Phaser.Tweens.Tween | null = null;
   private unsubscribe: (() => void) | null = null;
 
   constructor() {
@@ -91,6 +95,8 @@ export class MarketScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setVisible(false);
 
+    this.firebreak = this.add.image(0, 0, "firebreak").setDepth(8_999).setAlpha(0);
+    this.bell = this.add.image(0, 0, "bell-hanging").setOrigin(0.5, 0).setAlpha(0);
     this.makeFire();
 
     this.trader = this.add.image(HOME.door.x, HOME.door.y, "trader-idle").setOrigin(0.5, 1);
@@ -109,7 +115,11 @@ export class MarketScene extends Phaser.Scene {
     if (!prev || s.selectedGood !== prev.selectedGood) this.updateSelection(s.selectedGood);
     if (!prev || s.trader.phase !== prev.trader.phase) this.onTraderPhase(s, prev);
     if (!prev || s.stall !== prev.stall || s.trader.phase !== prev.trader.phase) this.updateStall(s);
-    if (prev && s.ending !== prev.ending && s.ending?.reason === "liquidated") this.burnDown(s.ending.good);
+    if (prev && s.ending !== prev.ending && s.ending) {
+      if (s.ending.reason === "liquidated") this.burnDown(s.ending.good);
+      else if (s.ending.reason === "firebreak") this.firebreakHeld(s.ending.good);
+      else if (s.ending.reason === "bell") this.bellRang();
+    }
   }
 
   /** Crowd and chest are shown only while the trader is at an open stall. */
@@ -117,7 +127,111 @@ export class MarketScene extends Phaser.Scene {
     const view = s.trader.phase === "at-stall" ? s.stall : null;
     this.updateCrowd(view);
     this.updateChest(view);
+    this.updateGuards(view);
     this.updateFire(view);
+  }
+
+  // --- firebreak (a dug line across the fire's path) and bell (hung on the stall) ---
+
+  private updateGuards(view: StallScene | null) {
+    const at = view?.guards.firebreak ?? null;
+    if (view && at != null) {
+      const p = fireFront(view.good, at);
+      const a = fireFront(view.good, 0);
+      const b = fireFront(view.good, 1);
+      // Lie across the path along whichever isometric axis is most nearly perpendicular to it.
+      const path = Math.atan2(b.y - a.y, b.x - a.x);
+      const iso = Math.atan2(1, 2);
+      const angle = [iso, -iso].reduce((best, c) => (Math.abs(Math.sin(c - path)) > Math.abs(Math.sin(best - path)) ? c : best));
+      if (this.firebreakAt == null) this.firebreak.setScale(0.2, 1);
+      this.firebreak.setPosition(p.x, p.y).setRotation(angle);
+      this.tweens.add({ targets: this.firebreak, alpha: 1, scaleX: FIREBREAK_SCALE, duration: 500, ease: "Back.easeOut" });
+    } else if (this.firebreakAt != null && !this.endingGuard) {
+      this.tweens.add({ targets: this.firebreak, alpha: 0, duration: 400 });
+    }
+    this.firebreakAt = at;
+    if (at != null) this.lastFirebreakAt = at;
+
+    const bell = !!view?.guards.bell;
+    if (view && bell) {
+      const st = this.stalls[view.good].sprite;
+      this.bell.setTexture("bell-hanging").setPosition(st.x + st.displayWidth / 2 - 6, st.y - st.displayHeight + 6).setDepth(st.depth + 2);
+      if (!this.bellSwing) {
+        this.bell.setAlpha(1).setAngle(-6);
+        this.bellSwing = this.tweens.add({ targets: this.bell, angle: 6, duration: 900, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+      }
+    } else if (!this.endingGuard) {
+      this.bellSwing?.stop();
+      this.bellSwing = null;
+      this.bell.setAlpha(0);
+    }
+  }
+
+  /** Set while an ending animation owns the firebreak or bell, so the stall closing does not hide them early. */
+  private endingGuard = false;
+  private lastFirebreakAt: number | null = null;
+
+  /** Firebreak held: the fire runs up to the line and dies there; the line stays a moment, then fades. */
+  private firebreakHeld(good: Good) {
+    const at = this.lastFirebreakAt ?? 0.5;
+    const stop = fireFront(good, Math.max(0, at - 0.06));
+    this.endingGuard = true;
+    this.tweens.killTweensOf(this.fire);
+    this.tweens.killTweensOf(this.firebreak);
+    this.firebreak.setAlpha(1).setScale(FIREBREAK_SCALE, 1);
+    for (const f of this.flames) f.setVisible(true);
+    this.fireTween = null;
+    this.tweens.add({
+      targets: this.fire,
+      x: stop.x,
+      y: stop.y,
+      alpha: 1,
+      duration: 500,
+      onComplete: () => {
+        for (const f of this.flames) f.setVisible(false); // flames die at the line, smoke lingers
+        this.tweens.add({
+          targets: [this.fire, this.firebreak],
+          alpha: 0,
+          delay: 1800,
+          duration: 1000,
+          onComplete: () => (this.endingGuard = false),
+        });
+      },
+    });
+  }
+
+  /** Bell rang: the bell swings hard and rings, then fades as the trader heads home. */
+  private bellRang() {
+    this.endingGuard = true;
+    this.bellSwing?.stop();
+    this.bellSwing = null;
+    this.tweens.killTweensOf(this.bell);
+    this.bell.setTexture("bell-ringing").setAlpha(1).setAngle(-20);
+    this.tweens.add({
+      targets: this.bell,
+      angle: 20,
+      duration: 140,
+      yoyo: true,
+      repeat: 9,
+      onComplete: () => {
+        this.bell.setTexture("bell-hanging").setAngle(0);
+        this.tweens.add({ targets: this.bell, alpha: 0, delay: 600, duration: 800, onComplete: () => (this.endingGuard = false) });
+      },
+    });
+    // A ring of coins bursts from the bell.
+    for (let i = 0; i < 8; i++) {
+      const c = this.add.circle(this.bell.x, this.bell.y + 20, 5, 0xf2c94c).setDepth(this.bell.depth + 1);
+      const a = (i / 8) * Math.PI * 2;
+      this.tweens.add({
+        targets: c,
+        x: c.x + Math.cos(a) * 50,
+        y: c.y + Math.sin(a) * 30 - 20,
+        alpha: 0,
+        duration: 900,
+        ease: "Quad.easeOut",
+        onComplete: () => c.destroy(),
+      });
+    }
   }
 
   // --- fire: smoke from 0.5, flames from 0.75, advancing from the fire edge to the stall ---
@@ -151,10 +265,11 @@ export class MarketScene extends Phaser.Scene {
   private updateFire(view: StallScene | null) {
     const stage = view?.fire.stage ?? "none";
     if (!view || stage === "none") {
-      this.tweens.add({ targets: this.fire, alpha: 0, duration: 600 });
+      if (!this.endingGuard) this.tweens.add({ targets: this.fire, alpha: 0, duration: 600 });
       return;
     }
-    const to = fireFront(view.good, view.fire.value);
+    const limit = view.guards.firebreak != null ? Math.max(0, view.guards.firebreak - 0.06) : 1;
+    const to = fireFront(view.good, Math.min(view.fire.value, limit));
     for (const f of this.flames) f.setVisible(stage === "flames" || stage === "burning");
     this.fireTween?.stop();
     this.fireTween = this.tweens.add({ targets: this.fire, x: to.x, y: to.y, alpha: 1, duration: 800, ease: "Sine.easeOut" });
@@ -360,6 +475,9 @@ export class MarketScene extends Phaser.Scene {
     g.fillPoints(this.diamondPoints(cx, cy, w, h), true);
   }
 }
+
+/** The dug line is drawn a little shorter than the sprite so it does not reach across neighbouring stalls. */
+const FIREBREAK_SCALE = 0.7;
 
 const formatUsdc = (x: number) => {
   const sign = x > 0.005 ? "+" : x < -0.005 ? "−" : "";

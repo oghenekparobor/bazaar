@@ -111,8 +111,8 @@ Answer each question from the Spike B results:
 ## Day 2 — 4 Dec: a live trade, deployed
 
 ### Step 11 — Firebreak and bell · CC
-- [ ] Presets f = 0.25/0.50/0.75 and g = 0.25/0.50/1.00, each shown as coins and as a price
-- [ ] Dug-line and bell sprites; "Firebreak held" and "Bell rang" endings
+- [x] Presets f = 0.25/0.50/0.75 and g = 0.25/0.50/1.00, each shown as coins and as a price
+- [x] Dug-line and bell sprites; "Firebreak held" and "Bell rang" endings
 - **Done when:** both endings play correctly in Paper.
 
 ### Step 12 — Phoenix engine · CC
@@ -175,6 +175,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 11 | Done. Firebreak/Bell buttons in the HUD bar, presets shown as coins and price; dug line across the fire's path (fire front stops short of it), bell hung on the stall. Verified in Paper: firebreak held at $70.24 = −50.00 USDC, bell rang at $72.91 = +25.00 USDC. Also fixed: paper save was clobbered by a second tab (/debug) — ticks no longer save, and tabs adopt each other's saved changes |
 | 2 Dec | 10 | Done. Fire front advances from the fire edge (smoke ≥0.5, flames ≥0.75); liquidation burns the stall down (burning → burnt, stays until next trip); Summary panel for all four endings. `?debug=1` adds price nudges with a SIMULATED PRICE badge (60 s change recomputed on nudged marks). Verified: 20x ETH short burned at +4%, −100 USDC |
 | 2 Dec | 9 | Done. Paper engine behind the store; trip panel with 60 s sparkline + plain-numbers summary; crowd (count + mood) and chest (5 steps + eased USDC label) bound to engine state; HUD bar with Pack up; open stall restored after reload. Paper Send trader auto-loads the shortfall from home until the Load coins dialog (step 13) |
 | 2 Dec | 8 | Done with placeholder shapes (art not delivered yet). Sprite keys follow the spec table in `src/game/sprites/manifest.ts`: drop a PNG in `public/assets/` and set its `file` to swap it in. Phaser 3.90 needs `import * as Phaser` |

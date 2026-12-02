@@ -2,12 +2,13 @@
 
 // HUD (SPEC.md "HUD"): mode at top left, coins at home and at market top centre,
 // and, while a position is open, a bottom bar with the plain numbers and Pack up.
-// Paper/Live switch and wallet button arrive in step 13; Firebreak and Bell in step 11.
+// Paper/Live switch and wallet button arrive in step 13.
 
 import { distanceToFirePct } from "@/engine/math";
 import { GOOD_NAME } from "@/game/layout";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { money, price, signedMoney } from "./common";
+import { Guards } from "./Guards";
 
 export function Hud() {
   const engine = useGameStore((s) => s.engine);
@@ -56,7 +57,7 @@ export function Hud() {
       )}
 
       {p && (
-        <footer className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-6 rounded-lg bg-stone-900/90 px-5 py-3 text-sm text-stone-100 shadow-lg">
+        <footer className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-5 whitespace-nowrap rounded-lg bg-stone-900/90 px-5 py-3 text-sm text-stone-100 shadow-lg">
           <Stat label="Good" value={`${GOOD_NAME[p.good]} · ${p.good}`} />
           <Stat label="Crates" value={p.side === "long" ? "Full (long)" : "IOU (short)"} />
           <Stat label="Load" value={`${money(p.collateralUsdc)} × ${p.leverage}`} />
@@ -69,6 +70,7 @@ export function Hud() {
             </p>
           </div>
           <Stat label="Fire in" value={fireDistance(p.side, p.markPrice, p.liqPrice)} />
+          <Guards position={p} disabled={phase !== "at-stall" || !!engine.busy} />
           <button
             className="rounded bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-500 disabled:opacity-40"
             disabled={phase !== "at-stall" || !!engine.busy}

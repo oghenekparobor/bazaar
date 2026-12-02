@@ -73,6 +73,27 @@ export class PaperEngine implements TradingEngine {
     this.restore();
     for (const good of GOODS) this.unsubs.push(feed.subscribe(good, (t) => this.onTick(t)));
     this.syncHeartbeat();
+
+    // Another tab of the game (or /debug) saved a change: adopt it, so tabs never overwrite each other.
+    if (typeof window !== "undefined" && this.storage && this.storage === defaultStorage()) {
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === PAPER_STORAGE_KEY) this.reloadFromStorage();
+      };
+      window.addEventListener("storage", onStorage);
+      this.unsubs.push(() => window.removeEventListener("storage", onStorage));
+    }
+  }
+
+  /** Re-read the save (written by another tab) and keep the live mark. */
+  reloadFromStorage() {
+    this.restore();
+    const p = this.state.position;
+    const mark = p ? this.marks.get(p.good) : undefined;
+    if (p && mark != null) {
+      this.state = { ...this.state, position: { ...p, markPrice: mark, unrealizedPnl: pnl(p.side, p.size, p.entryPrice, mark) } };
+    }
+    this.syncHeartbeat();
+    this.emit();
   }
 
   getState(): EngineState {
@@ -186,7 +207,7 @@ export class PaperEngine implements TradingEngine {
     this.marks.set(t.good, t.mark);
     const p = this.state.position;
     if (!p || p.good !== t.good) {
-      if (!this.state.ready) this.set({ ready: true });
+      if (!this.state.ready) this.set({ ready: true }, false);
       return;
     }
     const mark = t.mark;
@@ -194,7 +215,7 @@ export class PaperEngine implements TradingEngine {
     if (bellHit(p.side, mark, p.takeProfitPrice)) return this.settle(updated, p.takeProfitPrice!, "bell");
     if (firebreakHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "firebreak");
     if (liquidationHit(p.side, mark, p.liqPrice)) return this.settle(updated, p.liqPrice, "liquidated");
-    this.set({ position: updated, ready: true });
+    this.set({ position: updated, ready: true }, false); // ticks are not saved: the mark is live data
   }
 
   private settle(p: Position, exitPrice: number, reason: CloseReason) {
@@ -221,7 +242,7 @@ export class PaperEngine implements TradingEngine {
   }
 
   private fail(message: string): never {
-    this.set({ error: message });
+    this.set({ error: message }, false);
     throw new Error(message);
   }
 
@@ -235,9 +256,9 @@ export class PaperEngine implements TradingEngine {
     }
   }
 
-  private set(patch: Partial<EngineState>) {
+  private set(patch: Partial<EngineState>, save = true) {
     this.state = { ...this.state, ...patch };
-    this.persist();
+    if (save) this.persist();
     this.emit();
   }
 

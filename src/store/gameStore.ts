@@ -3,7 +3,7 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { LOAD_SIZES, effectiveLeverage, type LoadSize } from "@/engine/math";
+import { LOAD_SIZES, effectiveLeverage, stopPrice, takeProfitPrice, type LoadSize } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
@@ -45,6 +45,10 @@ export interface GameStore {
   setTrip(patch: Partial<GameStore["trip"]>): void;
   sendTrader(): Promise<void>;
   packUp(): Promise<void>;
+  /** Firebreak preset: share f of the loaded coins the player accepts losing (null removes it). */
+  setFirebreak(f: number | null): Promise<void>;
+  /** Bell preset: share g of the loaded coins the player wants to gain (null removes it). */
+  setBell(g: number | null): Promise<void>;
   /** Called by the scene when a walk tween finishes. */
   traderArrived(): void;
   dismissEnding(): void;
@@ -100,6 +104,26 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     if (!engine || get().trader.phase !== "at-stall") return;
     try {
       await engine.close(); // the engine subscription walks the trader home
+    } catch {
+      /* message is in state.error */
+    }
+  },
+
+  setFirebreak: async (f) => {
+    const p = engine?.getState().position;
+    if (!engine || !p) return;
+    try {
+      await engine.setFirebreak(f == null ? null : stopPrice(p.side, p.entryPrice, p.leverage, f));
+    } catch {
+      /* message is in state.error */
+    }
+  },
+
+  setBell: async (g) => {
+    const p = engine?.getState().position;
+    if (!engine || !p) return;
+    try {
+      await engine.setBell(g == null ? null : takeProfitPrice(p.side, p.entryPrice, p.leverage, g));
     } catch {
       /* message is in state.error */
     }

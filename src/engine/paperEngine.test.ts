@@ -255,13 +255,31 @@ describe("persistence and reset", () => {
     engine.dispose();
     engine = makeEngine(storage);
     await openWorkedExample();
+    await engine.setFirebreak(195);
     feed.tick("SOL", 198);
-    expect(JSON.parse(storage.getItem(PAPER_STORAGE_KEY)!).position.markPrice).toBe(198);
+    const saved = JSON.parse(storage.getItem(PAPER_STORAGE_KEY)!);
+    expect(saved.position.stopPrice).toBe(195);
+    expect(saved.position.markPrice).toBe(200); // ticks are not saved
 
     const reloaded = makeEngine(storage);
     expect(reloaded.getState()).toMatchObject({ walletUsdc: 900, marketUsdc: 0 });
-    expect(reloaded.getState().position).toMatchObject({ entryPrice: 200, size: 10 });
+    expect(reloaded.getState().position).toMatchObject({ entryPrice: 200, size: 10, stopPrice: 195 });
     reloaded.dispose();
+  });
+
+  it("adopts a change another tab saved, keeping the live mark", async () => {
+    const storage = new MemoryStorage();
+    engine.dispose();
+    engine = makeEngine(storage);
+    const other = makeEngine(storage); // a second tab on the same save
+    await openWorkedExample();
+    other.reloadFromStorage();
+    feed.tick("SOL", 198);
+    await engine.setBell(210);
+    other.reloadFromStorage();
+    expect(other.getState().position).toMatchObject({ takeProfitPrice: 210, markPrice: 198, unrealizedPnl: -20 });
+    expect(other.getState().marketUsdc).toBe(engine.getState().marketUsdc);
+    other.dispose();
   });
 
   it("survives corrupt or blocked storage", () => {

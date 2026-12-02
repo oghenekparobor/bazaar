@@ -92,6 +92,13 @@ describe("deriveStallView", () => {
       crowd: { count: 3, mood: "angry" },
       chest: { step: 1, tone: "loss", pnl: -40 },
       fire: { value: 0.5, stage: "smoke" },
+      guards: { firebreak: null, bell: false },
     });
+  });
+
+  it("places a firebreak at 195 five eighths of the way to the stall (liq 192), and shows a hung bell", () => {
+    const v = deriveStallView({ ...position, stopPrice: 195, takeProfitPrice: 205 }, 0);
+    expect(v?.guards.firebreak).toBeCloseTo(0.625);
+    expect(v?.guards.bell).toBe(true);
   });
 });

@@ -32,7 +32,7 @@ These steps unblock Day 1. Spike B (step 3) stalls if any of them are missing.
 - [x] Add `SPEC.md` (spec exported as Markdown) and this checklist
 - [x] `.gitignore` includes `.env.local`; `.env.example` lists `NEXT_PUBLIC_RPC_URL`, `NEXT_PUBLIC_PHOENIX_API_URL`, `NEXT_PUBLIC_DEFAULT_MODE`
 - [x] Create the folder layout from the spec (`app/ engine/ game/ ui/ store/`, `public/assets/`)
-- [ ] Push to a public GitHub repo
+- [x] Push to a public GitHub repo
 - **Done when:** localhost:3000 shows a blank page, and the repo is on GitHub.
 
 ### Step 2 — Spike A: price feed · CC
@@ -175,4 +175,4 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
-| | | |
+| 2 Dec | 1 | Done. Next 16.4.6 + React 19.3 + Tailwind 4.3. Repo: github.com/oghenekparobor/bazaar (public) |

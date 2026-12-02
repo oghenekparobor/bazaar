@@ -36,8 +36,8 @@ These steps unblock Day 1. Spike B (step 3) stalls if any of them are missing.
 - **Done when:** localhost:3000 shows a blank page, and the repo is on GitHub.
 
 ### Step 2 — Spike A: price feed · CC
-- [ ] CC reads `docs.phoenix.trade/llms.txt` and the market data pages first
-- [ ] `/spike` prints live SOL, BTC, ETH mark prices from the Phoenix public API
+- [x] CC reads `docs.phoenix.trade/llms.txt` and the market data pages first
+- [x] `/spike` prints live SOL, BTC, ETH mark prices from the Phoenix public API
 - **Done when:** three prices tick on screen for one minute.
 
 ### Step 3 — Spike B: live path · CC, O
@@ -175,4 +175,5 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 2 Dec | 2 | Done. Symbols `SOL`/`BTC`/`ETH`. WS `wss://perp-api.phoenix.trade/v1/ws`, channel `marketStatsV2`, ~1 msg/s. CORS `*`, no key. Max leverage SOL 25x, BTC 40x, ETH 25x (first `leverageTiers` entry). Min order size not in docs yet |
 | 2 Dec | 1 | Done. Next 16.4.6 + React 19.3 + Tailwind 4.3. Repo: github.com/oghenekparobor/bazaar (public) |

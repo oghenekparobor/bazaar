@@ -14,7 +14,7 @@ import { price } from "./common";
 const LINES = [
   { key: "entry", title: "entry", color: "#57534e", style: LineStyle.Solid },
   { key: "gutter", title: "gutter", color: "#1d4ed8", style: LineStyle.Dashed },
-  { key: "bell", title: "bell", color: "#15803d", style: LineStyle.Dashed },
+  { key: "bell", title: "shield", color: "#15803d", style: LineStyle.Dashed },
   { key: "flood", title: "flood", color: "#b91c1c", style: LineStyle.Dotted },
 ] as const;
 type LineKey = (typeof LINES)[number]["key"];
@@ -206,7 +206,7 @@ function Chart({ good }: { good: Good }) {
             </span>
           ))
         ) : (
-          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, gutter, bell and flood lines here.</span>
+          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, gutter, shield and flood lines here.</span>
         )}
       </div>
     </div>

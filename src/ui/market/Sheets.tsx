@@ -3,13 +3,13 @@
 // Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { GUARD_STEPS, STACKS, bellAt, effectiveLeverage, gutterAt, gutterPastFlood, liqPrice } from "@/engine/math";
+import { GUARD_STEPS, SANDBAG_STEPS, STACKS, bellAt, crewOf, effectiveLeverage, feeOf, gutterAt, gutterPastFlood, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
 import { short, useDisconnect, useNarrow } from "./Chrome";
-import { dark, fp, fu, pc, sg } from "./format";
+import { dark, fa, fp, fu, pc, sg } from "./format";
 import { islandRef } from "./islandRef";
 
 const seg = (on: boolean) => ({ "aria-pressed": on });
@@ -79,6 +79,7 @@ function TradeSheet() {
   const tick = useGameStore((s) => (good ? s.prices[good] : undefined));
   const history = useGameStore((s) => (good ? s.history[good] : undefined));
   const maxLev = useGameStore((s) => (good ? s.maxLeverage[good] : undefined));
+  const rate = useGameStore((s) => (good ? s.rates[good] : undefined));
   const engine = useGameStore((s) => s.engine);
   const phase = useGameStore((s) => s.crew.phase);
   if (!good) return null;
@@ -98,6 +99,9 @@ function TradeSheet() {
   const can = !!engine && !!mark && !blocked && coins > 0 && !engine.busy;
   const needCoins = !!engine && !paper && avail < 0.01;
   const guards = (trip.stop != null ? 1 : 0) + (trip.tp != null ? 1 : 0);
+  const notional = coins * lev;
+  const toll = rate ? feeOf(notional, rate.fee) : null;
+  const rph = rate ? rentPerHour(trip.side, notional, rate.funding, rate.intervalSec) : null;
 
   return (
     <>
@@ -156,31 +160,39 @@ function TradeSheet() {
           )}
         </Field>
         <Field name="Stack" term="leverage">
-          <div className="grid grid-cols-4 gap-1.5">
-            {STACKS.map((v) => (
-              <button key={v} {...seg(trip.lev === v)} disabled={maxLev != null && v > maxLev} onClick={() => setTrip({ lev: v })} className="md-seg min-h-11 text-[17px] font-bold">
-                ×{v}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1.5">
+            {STACKS.map((v) => {
+              const n = crewOf(v);
+              return (
+                <button key={v} {...seg(trip.lev === v)} disabled={maxLev != null && v > maxLev} onClick={() => setTrip({ lev: v })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
+                  <span className="text-[17px] font-bold">×{v}</span>
+                  <span className="text-[11px] opacity-80">
+                    {n} farmhand{n > 1 ? "s" : ""}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <span className="text-xs text-[#5f5140]">Bigger stacks move faster and flood sooner.{lev >= 5 ? " Two farmhands carry the goods." : ""}</span>
+          <span className="text-xs text-[#5f5140]">Bigger stacks send a bigger crew. They move faster, flood sooner and attract more bees on the road.</span>
         </Field>
         <Field name="Gutter" term="stop-loss">
           <Steps value={trip.stop} sign="−" onPick={(stop) => setTrip({ stop })} />
         </Field>
-        <Field name="Bell" term="take-profit">
+        <Field name="Shield" term="take-profit">
           <Steps value={trip.tp} sign="+" onPick={(tp) => setTrip({ tp })} />
         </Field>
         <div className="flex flex-col gap-1 border-[3px] border-dashed border-[#161c2e] px-2.5 py-2 text-sm">
           <Row a="Shop size" b="position size" c={`${fu(coins * lev)} USDC`} />
           <Row a="Flood line" b="liquidation" c={liq != null ? fp(liq) : "none at ×1 long"} />
           <Row a="Gutter at" b="stop" c={stopAt != null ? fp(stopAt) : "off"} />
-          <Row a="Bell at" b="target" c={tpAt != null ? fp(tpAt) : "off"} />
+          <Row a="Shield at" b="target" c={tpAt != null ? fp(tpAt) : "off"} />
+          <Row a="Toll to enter" b="trading fee" c={toll != null ? `about ${fa(toll)}` : "…"} />
+          <Row a={rph != null && rph < 0 ? "Rebate" : "Rent"} b="funding" c={rph != null ? `about ${fa(rph)} per hour` : "…"} />
         </div>
         {pastFlood && <div className="border-[3px] border-[#161c2e] bg-[#4aa8cc] px-2.5 py-2 text-[13px]">This gutter sits past the flood line, so the flood would reach you first. Pick a tighter gutter or a smaller stack.</div>}
         {!paper && engine && (
           <p className="text-xs text-[#a8322a]">
-            Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "gutter and bell" : trip.stop != null ? "gutter" : "bell") : ""}.
+            Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "gutter and shield" : trip.stop != null ? "gutter" : "shield") : ""}.
           </p>
         )}
         <button
@@ -338,9 +350,61 @@ function GuardSheet() {
   const kind = useUi((s) => s.guard);
   const p = useGameStore((s) => s.engine?.position);
   const busy = useGameStore((s) => !!s.engine?.busy);
-  if (!p) return null;
+  const engine = useGameStore((s) => s.engine);
+  if (!p || !engine) return null;
   const f = FARMS[p.good];
   const stop = kind === "stop";
+  const tabs = (
+    <div className="grid grid-cols-3 gap-1.5">
+      {(
+        [
+          ["stop", "Gutter", "stop-loss"],
+          ["tp", "Shield", "take-profit"],
+          ["bags", "Sandbags", "add margin"],
+        ] as const
+      ).map(([k, l, s]) => (
+        <button key={k} {...seg(kind === k)} onClick={() => uiStore.setState({ guard: k })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
+          <span className="text-[16px] font-bold">{l}</span>
+          <span className="text-[11px] opacity-80">{s}</span>
+        </button>
+      ))}
+    </div>
+  );
+  if (kind === "bags") {
+    const live = engine.mode === "live";
+    const avail = live ? engine.walletUsdc : engine.marketUsdc + engine.walletUsdc;
+    const margin = marginOf(p.collateralUsdc, p.sandbagsUsdc, p.feesPaid, p.fundingPaid);
+    const l0 = liqFromMargin(p.side, p.entryPrice, p.size, margin);
+    return (
+      <>
+        <Head title="Guards" sub={`${f.produce} · ${p.good} · flood at ${l0 ? fp(l0) : "none"}`} />
+        <div className="flex flex-col gap-3 px-3.5 pb-4 pt-3">
+          {tabs}
+          <div className="text-sm leading-snug">
+            Workers carry sandbags from home and stack a ring around the farm. The flood line moves away and the water drops. Entry, size, gutter and shield stay the same. Presets are 25, 50 or 100% of the {fu(p.collateralUsdc)} USDC first loaded.
+          </div>
+          {SANDBAG_STEPS.map((k) => {
+            const a = Math.round(p.collateralUsdc * k * 100) / 100, ok = a > 0 && a <= avail + 1e-9 && !busy;
+            const l1 = liqFromMargin(p.side, p.entryPrice, p.size, margin + a);
+            return (
+              <button key={k} {...seg(false)} disabled={!ok} onClick={() => void gameStore.getState().addSandbags(k)} className="md-seg flex min-h-[52px] items-center justify-between gap-2.5 px-3 py-1.5 text-left">
+                <span className="flex flex-col leading-tight">
+                  <span className="text-[17px] font-bold">Add {Math.round(k * 100)}%</span>
+                  <span className="text-xs opacity-85">{a > avail + 1e-9 ? "not enough coins" : l1 ? `flood moves to ${fp(l1)}` : "flood line gone"}</span>
+                </span>
+                <span className="text-sm font-semibold">−{fu(a)} coins</span>
+              </button>
+            );
+          })}
+          {live && <p className="text-xs text-[#a8322a]">Shared account: coins already at market protect this farm, so sandbags come from coins at home as a new deposit (1 approval).</p>}
+          {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
+          <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
+            Done
+          </button>
+        </div>
+      </>
+    );
+  }
   const cur = stop ? p.stopPrice : p.takeProfitPrice;
   const opts = [null, ...GUARD_STEPS].map((x) => {
     const price = x == null ? null : stop ? gutterAt(p.side, p.entryPrice, x) : bellAt(p.side, p.entryPrice, x);
@@ -355,23 +419,11 @@ function GuardSheet() {
     <>
       <Head title="Guards" sub={`${f.produce} · ${p.good} · entry ${fp(p.entryPrice)}`} />
       <div className="flex flex-col gap-3 px-3.5 pb-4 pt-3">
-        <div className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              ["stop", "Gutter", "stop-loss"],
-              ["tp", "Bell", "take-profit"],
-            ] as const
-          ).map(([k, l, s]) => (
-            <button key={k} {...seg(kind === k)} onClick={() => uiStore.setState({ guard: k })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
-              <span className="text-[17px] font-bold">{l}</span>
-              <span className="text-[11px] opacity-80">{s}</span>
-            </button>
-          ))}
-        </div>
+        {tabs}
         <div className="text-sm leading-snug">
           {stop
             ? "The gutter catches your crates if the price moves against you. This farm packs up automatically at that price (stop-loss)."
-            : "The bell rings when the price hits your target. This farm packs up automatically and keeps the profit (take-profit)."}
+            : "The shield fills as the price nears your target. When it is full the farm packs up automatically and keeps the profit (take-profit)."}
         </div>
         {opts.map((o) => (
           <button
@@ -389,7 +441,7 @@ function GuardSheet() {
           </button>
         ))}
         {warn && <div className="border-[3px] border-[#161c2e] bg-[#4aa8cc] px-2.5 py-2 text-[13px]">This gutter sits past the flood line, so the flood would reach you first. Pick a tighter gutter.</div>}
-        {busy && <p className="text-sm font-semibold text-[#a8322a]">Waiting for your wallet…</p>}
+        {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
         <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
           Done
         </button>
@@ -500,9 +552,13 @@ const GLOSS: [string, string, string][] = [
   ["Empty crates", "Short", "You profit when the price goes down."],
   ["Load", "Margin", "Coins you put into one trade."],
   ["Stack", "Leverage", "Multiplies your load. ×5 means five times the gains and the losses."],
-  ["Takings", "Profit / loss", "What you would get back over your load if you packed up now."],
+  ["Takings", "Profit / loss", "What you would get back over your load if you packed up now, after tolls and rent."],
   ["Gutter", "Stop-loss", "Packs up automatically if the price moves against you to this level."],
-  ["Bell", "Take-profit", "Packs up automatically when the price reaches your target."],
+  ["Shield", "Take-profit", "Hovers over the storefront and fills as the price nears your target. When it is full the farm packs up and keeps the profit."],
+  ["Toll gate", "Trading fee", "Charged when a trade opens and again when it closes. Goblins run out of the forest camp to collect it at the gate."],
+  ["Bees", "Slippage", "The gap between the price you were shown and the price you got. Bees swarm out of the forest hive and steal coins. Bigger crews carry bigger orders and attract more bees. Already counted in your price result."],
+  ["Rent collector", "Funding", "Visits the storefront every few minutes while a farm is open. Takes rent when your side pays funding, or drops off a rebate when it is paid to you."],
+  ["Sandbags", "Add margin", "Put more coins into an open trade. The flood line moves away and the water drops. Entry, size, gutter and shield stay the same."],
   ["Flood", "Liquidation", "If the price reaches the flood line, the farm washes out and the load is lost."],
   ["Storefront", "Your position", "Farmhands carry goods from the open farm here. Customers buy faster while you are in profit."],
   ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest."],

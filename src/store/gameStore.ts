@@ -3,7 +3,7 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { bellAt, effectiveLeverage, gutterAt } from "@/engine/math";
+import { PAPER_TAKER_FEE, bellAt, effectiveLeverage, gutterAt } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
@@ -23,7 +23,16 @@ export interface Ending {
   side: Side;
   coinsIn: number;
   coinsOut: number;
+  /** Price result (entry to exit, bees included). */
   realizedPnl: number;
+  /** Gate tolls, open plus close. */
+  fees: number;
+  /** Rent: positive paid, negative a rebate. */
+  funding: number;
+  /** Stolen by bees: already inside realizedPnl. */
+  slippage: number;
+  /** realizedPnl - fees - funding. */
+  net: number;
   at: number;
 }
 
@@ -43,12 +52,16 @@ export interface GameStore {
   /** Last 60 s of marks per good, for the trip panel's sparkline. */
   history: Partial<Record<Good, { at: number; mark: number }[]>>;
   maxLeverage: Partial<Record<Good, number>>;
+  /** Per market: taker fee rate (the toll) and the funding rate per interval (the rent), for the trade sheet's estimates. */
+  rates: Partial<Record<Good, { fee: number; funding: number; intervalSec: number }>>;
   engine: EngineState | null;
 
   selectedGood: Good | null;
   /** The trade sheet's draft: side, coins, stack (leverage), and gutter / bell as a share of the entry price (null = off). */
   trip: { side: Side; coins: number; lev: number; stop: number | null; tp: number | null };
   crew: { phase: CrewPhase; good: Good | null; size: CrewSize; side: Side };
+  /** The order the crew is carrying to the toll gate (set when Start is pressed, cleared when the engine answers). */
+  opening: { good: Good; leverage: number; at: number } | null;
   /** What the scene draws at the open farm: buyer queue, cash stack, flood. null when no position. */
   farm: FarmView | null;
   /** The last finished trade, for the summary. */
@@ -72,11 +85,13 @@ export interface GameStore {
   setTrip(patch: Partial<GameStore["trip"]>): void;
   startHarvest(): Promise<void>;
   packUp(): Promise<void>;
+  /** Sandbags: add a share of the first load (25 / 50 / 100%) to the open farm's margin. */
+  addSandbags(pct: number): Promise<void>;
   /** Gutter preset: a move of share pct of the entry price against the position (null removes it). */
   setGutter(pct: number | null): Promise<void>;
   /** Bell preset: a move of share pct of the entry price in the position's favour (null removes it). */
   setBell(pct: number | null): Promise<void>;
-  /** Called by the scene when a walk tween finishes. */
+  /** The crew is back home after a close (the island's walk home through the gate). */
   crewArrived(): void;
   dismissEnding(): void;
   dismissError(): void;
@@ -91,8 +106,6 @@ let nudgeFeed: NudgeFeed | null = null;
 /** Raw Phoenix feed: the live engine never sees debug nudges. */
 let liveFeed: PriceFeed | null = null;
 let wallet: WalletPort | null = null;
-/** The scene finished the walk while a live order was still confirming: open the farm when it lands. */
-let arrivedWhileOpening = false;
 
 const MODE_KEY = "bazaar.mode";
 const WARNED_KEY = "bazaar.liveWarningSeen";
@@ -114,10 +127,12 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   prices: {},
   history: {},
   maxLeverage: {},
+  rates: {},
   engine: null,
   selectedGood: null,
-  trip: { side: "long", coins: 25, lev: 2, stop: 0.05, tp: null },
+  trip: { side: "long", coins: 25, lev: 5, stop: 0.05, tp: null },
   crew: { phase: "home", good: null, size: 1, side: "long" },
+  opening: null,
   farm: null,
   ending: null,
   debug: { enabled: false, offsets: {} },
@@ -178,41 +193,55 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   setTrip: (patch) => set((s) => ({ trip: { ...s.trip, ...patch } })),
 
   startHarvest: async () => {
-    const { selectedGood: good, crew, trip, maxLeverage } = get();
+    const { selectedGood: good, crew, trip, maxLeverage, prices } = get();
     const state = engine?.getState();
     if (!engine || !state || !good || crew.phase !== "home" || state.position) return;
 
     const leverage = effectiveLeverage(trip.lev, maxLeverage[good] ?? trip.lev);
-    set({ ending: null, crew: { phase: "walking-out", good, size: crewForLeverage(leverage), side: trip.side } });
-    arrivedWhileOpening = false;
+    // The crew walks to the toll gate and waits there until the order fills (the island plays it).
+    set({ ending: null, crew: { phase: "walking-out", good, size: crewForLeverage(leverage), side: trip.side }, opening: { good, leverage, at: Date.now() } });
     try {
       // Paper: coins come straight from home. (Live: the Load coins dialog moves them first.)
       const shortfall = trip.coins - state.marketUsdc;
       if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
-      await engine.open({ good, side: trip.side, collateralUsdc: trip.coins, leverage });
-      showToast("Harvest started", `${FARMS[good].name} · ${good} ${trip.side} ×${leverage}. Farmhands carry the goods to the storefront.`, "#fff6e3");
-      // Gutter and bell chosen on the trade sheet: placed together once the entry price is known.
+      await engine.open({ good, side: trip.side, collateralUsdc: trip.coins, leverage, expectedPrice: prices[good]?.mark });
+      showToast("Through the toll gate", `${FARMS[good].name} · ${good} ${trip.side} ×${leverage}. Farmhands carry the goods to the storefront.`, "#fff6e3");
+      // Gutter and shield chosen on the trade sheet: placed together once the entry price is known.
       const p = engine.getState().position;
       if (p && (trip.stop != null || trip.tp != null)) {
         engine
           .setGuards(trip.stop == null ? null : gutterAt(p.side, p.entryPrice, trip.stop), trip.tp == null ? null : bellAt(p.side, p.entryPrice, trip.tp))
           .catch(() => {}); // message is in state.error; the farm stays open without guards
       }
-      // Live: the fill confirmed after the crew reached the farm. Open it now.
-      if (arrivedWhileOpening && get().crew.phase === "walking-out") set({ crew: { ...get().crew, phase: "at-farm" } });
+      if (engine.getState().position && get().crew.phase === "walking-out") set({ crew: { ...get().crew, phase: "at-farm" } });
     } catch {
-      // The engine already put a plain-language message in state.error. Call the crew back.
-      const phase = get().crew.phase;
-      set({ crew: { ...get().crew, phase: arrivedWhileOpening && phase === "walking-out" ? "walking-home" : "home", good: arrivedWhileOpening ? get().crew.good : null } });
+      // The engine already put a plain-language message in state.error. The crew turns back at the gate.
+      if (!engine?.getState().position) set({ crew: { ...get().crew, phase: "home", good: null } });
     } finally {
-      arrivedWhileOpening = false;
+      set({ opening: null });
     }
   },
 
   packUp: async () => {
-    if (!engine || get().crew.phase !== "at-farm") return;
+    const p = engine?.getState().position;
+    if (!engine || !p || get().crew.phase !== "at-farm") return;
     try {
-      await engine.close(); // the engine subscription walks the crew home
+      await engine.close(get().prices[p.good]?.mark); // the engine subscription walks the crew home
+    } catch {
+      /* message is in state.error */
+    }
+  },
+
+  addSandbags: async (pct) => {
+    const state = engine?.getState(), p = state?.position;
+    if (!engine || !state || !p) return;
+    const amount = Math.round(p.collateralUsdc * pct * 100) / 100;
+    try {
+      // Paper: coins come from home through the chest. Live: a new deposit from the wallet (the account is shared).
+      const shortfall = amount - state.marketUsdc;
+      if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
+      await engine.addSandbags(amount);
+      showToast("Sandbags down", `${amount.toFixed(2)} USDC added to the ${FARMS[p.good].name.toLowerCase()}'s margin. The flood line moved away.`, "#d9b57a");
     } catch {
       /* message is in state.error */
     }
@@ -240,17 +269,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
   crewArrived: () => {
     const { crew } = get();
-    if (crew.phase === "walking-out") {
-      // The farm only opens once the fill is confirmed. Still waiting on the wallet or the chain: wait at the farm.
-      const open = engine?.getState().position != null;
-      if (!open && engine?.getState().busy) {
-        arrivedWhileOpening = true;
-        return;
-      }
-      set({ crew: { ...crew, phase: open ? "at-farm" : "walking-home" } });
-    } else if (crew.phase === "walking-home") {
-      set({ crew: { ...crew, phase: "home", good: null }, selectedGood: null });
-    }
+    if (crew.phase === "walking-home") set({ crew: { ...crew, phase: "home", good: null }, selectedGood: null });
   },
 
   dismissEnding: () => set({ ending: null }),
@@ -285,21 +304,27 @@ function onEngineState(next: EngineState) {
   const pos = next.position;
 
   // A farm already open when the engine starts (paper save, or a live position found on Phoenix): put the crew there.
-  if (!prev?.position && pos && s.crew.phase === "home") {
+  if (!prev?.position && pos && (s.crew.phase === "home" || s.crew.phase === "walking-home")) {
     patch.crew = { phase: "at-farm", good: pos.good, size: crewForLeverage(pos.leverage), side: pos.side };
   }
 
   // The position ended (pack up, bell, gutter or flood): record it and walk home.
   const was = prev?.position;
   if (was && !pos && next.lastClose) {
+    const lc = next.lastClose, stake = lc.stakeUsdc || was.collateralUsdc + was.sandbagsUsdc;
+    const net = lc.realizedPnl - lc.feesPaid - lc.fundingPaid;
     patch.ending = {
-      reason: next.lastClose.reason,
+      reason: lc.reason,
       good: was.good,
       side: was.side,
-      coinsIn: was.collateralUsdc,
-      coinsOut: Math.max(0, was.collateralUsdc + next.lastClose.realizedPnl),
-      realizedPnl: next.lastClose.realizedPnl,
-      at: next.lastClose.at,
+      coinsIn: stake,
+      coinsOut: lc.reason === "liquidated" ? 0 : Math.max(0, stake + net),
+      realizedPnl: lc.realizedPnl,
+      fees: lc.feesPaid,
+      funding: lc.fundingPaid,
+      slippage: lc.slippageUsdc,
+      net,
+      at: lc.at,
     };
     endingToast(patch.ending);
     const phase = s.crew.phase;
@@ -316,13 +341,13 @@ const sg = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;
 function endingToast(e: Ending) {
   const farm = FARMS[e.good].name;
   if (e.reason === "liquidated") showToast("Flooded!", `The ${farm.toLowerCase()} washed out. Lost ${e.coinsIn.toFixed(2)} USDC (liquidated).`, "#4aa8cc");
-  else if (e.reason === "gutter") showToast("Gutter caught it", `${farm} packed up · ${sg(e.realizedPnl)} USDC (stop-loss hit)`, "#f6ecd2");
-  else if (e.reason === "bell") showToast("Ding! The bell rang", `${farm} packed up · ${sg(e.realizedPnl)} USDC (take-profit hit)`, "#f2c14e");
+  else if (e.reason === "gutter") showToast("Gutter caught it", `${farm} packed up · ${sg(e.net)} USDC after costs (stop-loss hit)`, "#f6ecd2");
+  else if (e.reason === "bell") showToast("The shield held!", `${farm} packed up · ${sg(e.net)} USDC after costs (take-profit hit)`, "#f2c14e");
   else
     showToast(
-      e.realizedPnl >= 0 ? "Packed up with a profit" : "Packed up at a loss",
-      `${farm} · ${sg(e.realizedPnl)} USDC · ${e.coinsOut.toFixed(2)} back in the chest (position closed)`,
-      e.realizedPnl >= 0 ? "#7fd88f" : "#ff9a8a",
+      e.net >= 0 ? "Packed up with a profit" : "Packed up at a loss",
+      `${farm} · ${sg(e.net)} USDC after costs · ${e.coinsOut.toFixed(2)} back in the chest (position closed)`,
+      e.net >= 0 ? "#7fd88f" : "#ff9a8a",
     );
 }
 
@@ -339,7 +364,6 @@ function buildEngine() {
   engineOff = null;
   engine?.dispose();
   engine = null;
-  arrivedWhileOpening = false;
   const { mode } = gameStore.getState();
   gameStore.setState({
     engine: null,
@@ -347,6 +371,7 @@ function buildEngine() {
     ending: null,
     selectedGood: null,
     farm: null,
+    opening: null,
     crew: { phase: "home", good: null, size: 1, side: "long" },
   });
   if (!liveFeed) return;
@@ -401,12 +426,23 @@ export function startGame(): () => void {
         () => {},
       ),
     );
+    // Toll and rent rates for the trade sheet (refreshed every minute; Phoenix funding settles hourly).
+    const loadRates = () =>
+      GOODS.forEach((g) =>
+        Promise.all([live.getTakerFeeRate?.(g) ?? null, live.getFunding?.(g) ?? null]).then(
+          ([fee, f]) => gameStore.setState((s) => ({ rates: { ...s.rates, [g]: { fee: fee ?? PAPER_TAKER_FEE, funding: f?.rate ?? 0, intervalSec: f?.intervalSec ?? 3600 } } })),
+          () => {},
+        ),
+      );
+    loadRates();
+    const ratesTimer = setInterval(loadRates, 60_000);
     liveFeed = live;
     // Paper is the default; a player who already chose Live (and saw the warning) comes back to Live.
     const saved = local()?.getItem(MODE_KEY) === "live" && local()?.getItem(WARNED_KEY) === "1" ? "live" : "paper";
     gameStore.setState({ mode: saved });
     buildEngine();
     teardown = () => {
+      clearInterval(ratesTimer);
       offs.forEach((off) => off());
       engineOff?.();
       engineOff = null;

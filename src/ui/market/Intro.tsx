@@ -10,7 +10,7 @@ import { finishIntro, initIntro, showToast, useUi } from "@/store/uiStore";
 const STEPS = [
   ["#f2c14e", "#161c2e", "Bring coins to the market", "Load coins from home into the market chest. In Paper you start with 1,000 pretend USDC."],
   ["#d1453b", "#fff6e3", "Start a harvest at a farm", "Each farm is a real market: gold is SOL, lumber is BTC, meat is ETH. Fill crates if you think the price rises, empty crates if it falls."],
-  ["#4aa8cc", "#161c2e", "Watch the flood", "Bigger stacks earn faster and flood sooner. Dig a gutter or hang a bell to pack up on your terms, or pack up any time."],
+  ["#4aa8cc", "#161c2e", "Watch the flood", "Set a gutter (stop-loss) and a shield (take-profit). If the storm floods your farm, it washes out (liquidation). With no gutter set, the lookout catches fire. Every trade pays a toll at the gate, and rent while it runs."],
 ] as const;
 
 export function Intro() {

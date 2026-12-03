@@ -20,3 +20,11 @@ export const dark = (x: number) => (x >= 0 ? "#1f8a47" : "#c4372b");
 
 export const INK = "#161c2e";
 export const CREAM = "#f4ead0";
+
+/** Small amounts keep four decimals (SPEC-ADDONS.md "Small amounts"): 0.0042, 1.20. */
+export const fa = (n: number) => {
+  const a = Math.abs(n);
+  return a > 0 && a < 0.01 ? a.toFixed(4) : fu(a);
+};
+/** Signed small amounts: "−0.0042", "+1.20". */
+export const sgs = (n: number) => (n >= 0 ? "+" : "−") + fa(n);

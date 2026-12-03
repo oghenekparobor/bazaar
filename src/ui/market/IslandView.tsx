@@ -14,32 +14,50 @@ import { fp, fu, lite, pc, dark, sg } from "./format";
 import { openLoad, pickFarm } from "./actions";
 import { islandRef } from "./islandRef";
 
-const FARM_LIST = FARM_ORDER.map((g) => ({ id: FARMS[g].id, x: FARMS[g].x, y: FARMS[g].y }));
+const FARM_LIST = FARM_ORDER.map((g) => ({ id: FARMS[g].id, x: FARMS[g].x, y: FARMS[g].y, colour: FARMS[g].colour }));
 
 function viewOf(): View {
-  const s = gameStore.getState(), u = uiStore.getState(), p = s.engine?.position;
+  const s = gameStore.getState(), u = uiStore.getState(), e = s.engine, p = e?.position;
+  const shield = (pp: NonNullable<typeof p>) => {
+    if (pp.takeProfitPrice == null) return null;
+    const span = pp.takeProfitPrice - pp.entryPrice;
+    return span ? Math.max(0, Math.min(1, (pp.markPrice - pp.entryPrice) / span)) : 0;
+  };
+  const fill = e?.lastFill;
   return {
     farms: FARM_LIST,
-    position: p ? { farm: FARMS[p.good].id, leverage: p.leverage, pnl: p.unrealizedPnl, margin: p.collateralUsdc } : null,
-    risk: s.farm?.flood.risk ?? 0,
+    position: p
+      ? {
+          farm: FARMS[p.good].id,
+          leverage: p.leverage,
+          pnl: p.netPnl,
+          margin: p.collateralUsdc + p.sandbagsUsdc,
+          flood: s.farm?.flood.risk ?? 0,
+          hasStop: p.stopPrice != null,
+          shield: shield(p),
+          sandbags: p.sandbagsUsdc,
+          funding: p.fundingPaid,
+        }
+      : null,
     selected: u.sheet === "trade" && s.selectedGood ? FARMS[s.selectedGood].id : null,
+    opening: s.opening ? { farm: FARMS[s.opening.good].id, leverage: s.opening.leverage, at: s.opening.at } : null,
+    lastFill: fill ? { farm: FARMS[fill.good].id, kind: fill.kind, fee: fill.feeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
+    rentVisit: e?.rent?.lastVisit ? { amount: e.rent.lastVisit.amountUsdc, at: e.rent.lastVisit.at } : null,
+    lastClose:
+      e?.lastClose && s.ending
+        ? { farm: FARMS[s.ending.good].id, reason: e.lastClose.reason, win: s.ending.net >= 0, funding: e.lastClose.fundingPaid, at: e.lastClose.at }
+        : null,
   };
 }
 
-/** No walk to the farm on the island: the crew is there as soon as the order fills. Keep the store's phases moving. */
+/** After a close the crew walks home through the toll gate on the island; the summary waits for it. */
 function useCrewTimers() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const off = gameStore.subscribe((s, prev) => {
-      const phase = s.crew.phase;
-      if (phase !== prev.crew.phase && (phase === "walking-out" || phase === "walking-home")) {
+      if (s.crew.phase === "walking-home" && prev.crew.phase !== "walking-home") {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => gameStore.getState().crewArrived(), phase === "walking-out" ? 500 : 900);
-      }
-      // A trade ended: burst over its farm.
-      if (s.ending && s.ending !== prev.ending) {
-        const f = FARMS[s.ending.good];
-        islandRef.current?.burst(f, s.ending.reason === "liquidated" ? "flood" : s.ending.realizedPnl >= 0 ? "win" : "loss");
+        timer = setTimeout(() => gameStore.getState().crewArrived(), s.ending?.reason === "liquidated" ? 1800 : 4200);
       }
     });
     return () => {
@@ -80,7 +98,7 @@ export function IslandView() {
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
           <Hit {...SPOTS.chest} title="Market chest · trading balance" onClick={tap(() => openLoad("in"))} />
           <Hit {...SPOTS.shop} title="Storefront · all positions" onClick={tap(() => uiStore.getState().open("shop"))} />
-          <Hit {...SPOTS.tower} title="Lookout · see the whole market" onClick={tap(() => islandRef.current?.fitView(true))} />
+          <Hit {...SPOTS.tower} title="Lookout · see the whole market" onClick={tap(() => gameStore.getState().setWatchtower(true))} />
         </div>
       </div>
       <div ref={overlay} className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -100,49 +118,55 @@ const darkTag = { background: "#161c2e", color: "#fff6e3", padding: "3px 7px" } 
 function Labels() {
   const engine = useGameStore((s) => s.engine);
   const p = engine?.position ?? null;
-  const risk = useGameStore((s) => s.farm?.flood.risk ?? 0);
+  const fire = !!p && p.stopPrice == null;
+  const minor = (wx: number, wy: number, title: string, sub: string) => (
+    <div data-wx={wx} data-wy={wy} data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
+      <span className="md-label text-[10px]">{title}</span>
+      <span className="text-[10px] text-[#b8c4d6]">{sub}</span>
+    </div>
+  );
   return (
     <>
       {FARM_ORDER.map((g) => (
         <PriceTag key={g} good={g} />
       ))}
-      <div data-wx="82.5" data-wy="117.5" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
+      <div data-wx="-120" data-wy="155" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
         <span className="md-label text-[10px]">Home</span>
         <span className="text-[13px] font-semibold">{engine ? fu(engine.walletUsdc) : "—"}</span>
         <span className="text-[10px] text-[#b8c4d6]">wallet</span>
       </div>
-      <div data-wx="65" data-wy="160" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
+      <div data-wx="-140" data-wy="182.5" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
         <span className="md-label text-[10px]">Chest</span>
         <span className="text-[13px] font-semibold">{engine ? fu(engine.marketUsdc) : "—"}</span>
         <span className="text-[10px] text-[#b8c4d6]">trading balance</span>
       </div>
-      <div data-wx="45" data-wy="215" data-oy="8" data-minor="1" className={`${dot} md-label text-[10px]`} style={{ ...darkTag, padding: "2px 7px" }}>
-        Lookout
+      <div data-wx="-160" data-wy="215" data-oy="8" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, background: fire ? "#c4372b" : "#161c2e" }}>
+        <span className="md-label text-[10px]">Lookout</span>
+        <span className="whitespace-nowrap text-[10px]">{fire ? "on fire · no gutter set" : "tap for all markets"}</span>
       </div>
-      <div data-wx="456" data-wy="32" data-oy="14" data-minor="1" className={`${dot} flex flex-col items-center`} style={{ background: "#1f5f7a", color: "#e6f6fb", padding: "3px 7px" }}>
-        <span className="md-label text-[10px]">Flood edge</span>
-        <span className="text-[11px]">{p ? (p.liqPrice > 0 ? `${risk > 0 ? "rising" : "calm"} · liquidation ${fp(p.liqPrice)}` : "calm · no liquidation") : "calm · liquidation zone"}</span>
-      </div>
+      {minor(-22, 268, "Goblin camp", "toll collectors · fees")}
+      {minor(245, -40, "Beehive", "slippage")}
+      {minor(-15, 172.5, "Toll gate", "trading fee")}
       <div data-wx="240" data-wy="260" data-oy="-196" data-anchor="bottom" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, padding: "3px 8px", border: "2px solid #e8730c" }}>
         <span className="md-label text-[10px]">Storefront</span>
-        <span className="whitespace-nowrap text-sm font-bold" style={{ color: p ? lite(p.unrealizedPnl) : "#fff6e3" }}>
-          {p ? `${sg(p.unrealizedPnl)} USDC` : "No goods yet"}
+        <span className="whitespace-nowrap text-sm font-bold" style={{ color: p ? lite(p.netPnl) : "#fff6e3" }}>
+          {p ? `${sg(p.netPnl)} USDC` : "No goods yet"}
         </span>
-        <span className="whitespace-nowrap text-[10px] text-[#b8c4d6]">{p ? "1 farm supplying · profit / loss" : "start a harvest to stock it"}</span>
+        <span className="whitespace-nowrap text-[10px] text-[#b8c4d6]">{p ? "1 farm supplying · net after costs" : "start a harvest to stock it"}</span>
       </div>
       {p && (
         <div data-wx={FARMS[p.good].x} data-wy={FARMS[p.good].y} data-oy="-120" data-anchor="bottom" className={`${dot} flex flex-col items-center gap-0.5`}>
           <div
             className="whitespace-nowrap text-xl font-bold leading-none"
             style={{
-              color: lite(p.unrealizedPnl),
+              color: lite(p.netPnl),
               textShadow: "3px 0 #161c2e,-3px 0 #161c2e,0 3px #161c2e,0 -3px #161c2e,3px 3px #161c2e,-3px -3px #161c2e,3px -3px #161c2e,-3px 3px #161c2e",
             }}
           >
-            {sg(p.unrealizedPnl)} USDC
+            {sg(p.netPnl)} USDC
           </div>
           <div className="md-label whitespace-nowrap text-[9px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
-            {FARMS[p.good].produce} · profit / loss
+            {FARMS[p.good].produce} · net after costs
           </div>
         </div>
       )}

@@ -1,18 +1,37 @@
 "use client";
 
-// Bottom HUD (Market Day design, layout A "Ledger"): the open trade's numbers with Gutter, Bell and Pack up;
-// with no trade, the "Pick a farm" board.
+// Bottom HUD (Market Day v11, layout A "Ledger"): the open trade's numbers (net after costs, rent, flood)
+// with Gutter, Shield, Sandbags and Pack up; with no trade, the "Pick a farm" board.
 
+import { useEffect, useState } from "react";
 import { distanceToFloodPct } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { openGuard, pickFarm } from "./actions";
 import { useNarrow } from "./Chrome";
-import { dark, fp, fu, lite, pc, sg } from "./format";
+import { dark, fa, fp, fu, lite, pc, sg, sgs } from "./format";
+
+/** Clock for countdowns (the rent collector's next visit). */
+function useNow(ms = 1000) {
+  const [now, setNow] = useState(0); // set in the effect: Date.now() during render is not allowed in a prerender
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = setInterval(tick, ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+const mmss = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 function usePositionView() {
   const engine = useGameStore((s) => s.engine);
+  const now = useNow();
   const risk = useGameStore((s) => s.farm?.flood.risk ?? 0);
   const phase = useGameStore((s) => s.crew.phase);
   const p = engine?.position;
@@ -24,17 +43,25 @@ function usePositionView() {
     f,
     crates: p.side === "long" ? "Full" : "Empty",
     load: `${fu(p.collateralUsdc)} × ${p.leverage}`,
-    pnl: `${sg(p.unrealizedPnl)} USDC`,
-    pnlPct: pc(p.unrealizedPnl / p.collateralUsdc),
+    pnl: `${sg(p.netPnl)} USDC`,
+    pnlPct: pc(p.netPnl / (p.collateralUsdc + p.sandbagsUsdc)),
+    costs: `price ${sg(p.unrealizedPnl)} · costs ${sgs(-(p.feesPaid + p.fundingPaid))}`,
+    rent: rentLine(engine.rent?.perHourUsdc ?? 0, engine.rent?.isEstimate ?? false),
+    rentSub: engine.rent && now ? `next visit ${mmss(engine.rent.nextVisitAt - now)}` : "",
+    bags: p.sandbagsUsdc > 0 ? `${fu(p.sandbagsUsdc)} added` : "add margin",
     flood: d == null ? "No flood" : `${d.toFixed(1)}% away`,
     floodSub: d == null ? "· safe at ×1 long" : `at ${fp(p.liqPrice)}`,
     riskW: `${Math.round(Math.max(3, risk * 100))}%`,
     riskColor: risk > 0.66 ? "#ff6b5c" : risk > 0.33 ? "#f2c14e" : "#7fcde6",
     gutter: p.stopPrice != null ? fp(p.stopPrice) : "not set",
-    bell: p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "not set",
+    shield: p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "not set",
     locked: phase !== "at-farm" || !!engine.busy,
   };
 }
+
+/** "paying 0.0042/h", "earning 0.01/h" (a rebate), "~" when estimated. */
+const rentLine = (perHour: number, est: boolean) =>
+  Math.abs(perHour) < 0.00005 ? "no rent" : `${perHour >= 0 ? "paying" : "earning"} ${est ? "~" : ""}${fa(perHour)}/h`;
 
 const label = "md-label text-[10px] text-[#b8c4d6]";
 const sub = "text-[11px] text-[#a3afc4]";
@@ -58,7 +85,7 @@ function Tabs({ v }: { v: V }) {
           <span className="whitespace-nowrap text-sm font-bold">
             {v.f.produce} · {v.p.good}
           </span>
-          <span className="whitespace-nowrap text-xs font-semibold" style={{ color: dark(v.p.unrealizedPnl) }}>
+          <span className="whitespace-nowrap text-xs font-semibold" style={{ color: dark(v.p.netPnl) }}>
             {v.pnl}
           </span>
         </span>
@@ -68,7 +95,7 @@ function Tabs({ v }: { v: V }) {
         className="ml-auto flex min-h-11 flex-none flex-col items-end justify-center px-2.5 py-1 leading-tight text-[#fff6e3]"
       >
         <span className="md-label whitespace-nowrap text-[10px] text-[#b8c4d6]">Storefront total</span>
-        <span className="whitespace-nowrap text-[15px] font-bold" style={{ color: lite(v.p.unrealizedPnl) }}>
+        <span className="whitespace-nowrap text-[15px] font-bold" style={{ color: lite(v.p.netPnl) }}>
           {v.pnl}
         </span>
       </button>
@@ -85,9 +112,14 @@ function GuardButtons({ v, className }: { v: V; className: string }) {
         <span className="text-[10px] opacity-75">stop-loss</span>
       </button>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("tp")}>
-        <span className="text-base font-bold">Bell</span>
-        <span className="text-[11px]">{v.bell}</span>
+        <span className="text-base font-bold">Shield</span>
+        <span className="text-[11px]">{v.shield}</span>
         <span className="text-[10px] opacity-75">take-profit</span>
+      </button>
+      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("bags")}>
+        <span className="text-base font-bold">Sandbags</span>
+        <span className="text-[11px]">{v.bags}</span>
+        <span className="text-[10px] opacity-75">margin</span>
       </button>
     </>
   );
@@ -120,28 +152,30 @@ function LedgerWide({ v }: { v: V }) {
             <span className={sub}>market</span>
           </div>
           <div className={col}>
-            <span className={label}>Crates</span>
-            <span className="text-[17px] font-semibold">{v.crates}</span>
-            <span className={sub}>{v.p.side}</span>
-          </div>
-          <div className={col}>
-            <span className={label}>Load × stack</span>
-            <span className="text-[17px] font-semibold">{v.load}</span>
-            <span className={sub}>margin × leverage</span>
-          </div>
-          <div className={col}>
-            <span className={label}>Entry → now</span>
+            <span className={label}>Crates · stack</span>
             <span className="whitespace-nowrap text-[17px] font-semibold">
-              {fp(v.p.entryPrice)} → {fp(v.p.markPrice)}
+              {v.crates} ×{v.p.leverage}
             </span>
-            <span className={sub}>entry → mark price</span>
+            <span className={sub}>
+              {v.p.side} · {fu(v.p.collateralUsdc)} loaded
+            </span>
+          </div>
+          <div className={col}>
+            <span className={label}>Now · mark</span>
+            <span className="whitespace-nowrap text-[17px] font-semibold">{fp(v.p.markPrice)}</span>
+            <span className={sub}>entry {fp(v.p.entryPrice)}</span>
           </div>
           <div className={col}>
             <span className={label}>Takings</span>
-            <span className="text-[26px] font-bold leading-none" style={{ color: lite(v.p.unrealizedPnl) }}>
+            <span className="whitespace-nowrap text-[26px] font-bold leading-none" style={{ color: lite(v.p.netPnl) }}>
               {v.pnl}
             </span>
-            <span className={sub}>profit / loss · {v.pnlPct}</span>
+            <span className={`${sub} whitespace-nowrap`}>{v.costs}</span>
+          </div>
+          <div className={col}>
+            <span className={label}>Rent · funding</span>
+            <span className="whitespace-nowrap text-base font-semibold">{v.rent}</span>
+            <span className={sub}>{v.rentSub}</span>
           </div>
           <div className="flex min-w-[130px] flex-col gap-[3px]">
             <span className={label}>Flood in</span>
@@ -151,7 +185,7 @@ function LedgerWide({ v }: { v: V }) {
           </div>
         </div>
         <div className="flex items-stretch gap-2 p-2.5">
-          <GuardButtons v={v} className="flex min-h-14 min-w-[92px] flex-col items-center justify-center leading-tight" />
+          <GuardButtons v={v} className="flex min-h-14 min-w-[86px] flex-col items-center justify-center leading-tight" />
           <PackUp v={v} className="flex min-h-14 min-w-28 flex-col items-center justify-center leading-tight" />
         </div>
       </div>
@@ -184,14 +218,16 @@ function LedgerNarrow({ v }: { v: V }) {
             {v.f.produce} · {v.p.good} · {v.crates} ({v.p.side}) ×{v.p.leverage}
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-[28px] font-bold leading-tight" style={{ color: lite(v.p.unrealizedPnl) }}>
+            <span className="text-[28px] font-bold leading-tight" style={{ color: lite(v.p.netPnl) }}>
               {v.pnl}
             </span>
-            <span className="text-[13px]" style={{ color: lite(v.p.unrealizedPnl) }}>
+            <span className="text-[13px]" style={{ color: lite(v.p.netPnl) }}>
               {v.pnlPct}
             </span>
           </div>
-          <div className="text-[11px] text-[#a3afc4]">profit / loss · {expanded ? "tap to fold" : "tap for details"}</div>
+          <div className="text-[11px] text-[#a3afc4]">
+            {v.costs} · {expanded ? "tap to fold" : "tap for details"}
+          </div>
         </div>
         <PackUp v={v} className="flex min-h-[54px] min-w-24 flex-none flex-col items-center justify-center leading-tight" />
       </div>
@@ -200,8 +236,8 @@ function LedgerNarrow({ v }: { v: V }) {
           <div className="mt-3 grid grid-cols-3 gap-2.5 border-t-2 border-[#26304a] pt-3">
             {[
               ["Load × stack", v.load, "margin × lev."],
-              ["Entry", fp(v.p.entryPrice), "entry price"],
-              ["Now", fp(v.p.markPrice), "mark price"],
+              ["Now", fp(v.p.markPrice), `entry ${fp(v.p.entryPrice)}`],
+              ["Rent", v.rent, v.rentSub],
             ].map(([a, b, c]) => (
               <div key={a} className="flex flex-col">
                 <span className="md-label text-[9px] text-[#b8c4d6]">{a}</span>
@@ -219,7 +255,7 @@ function LedgerNarrow({ v }: { v: V }) {
             </div>
             <RiskBar v={v} />
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid grid-cols-3 gap-2">
             <GuardButtons v={v} className="flex min-h-[52px] flex-col items-center justify-center leading-tight" />
           </div>
         </>

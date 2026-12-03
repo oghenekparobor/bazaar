@@ -147,13 +147,23 @@ export function LiveFrame() {
 export function StatusLines() {
   const busy = useGameStore((s) => s.engine?.busy ?? null);
   const error = useGameStore((s) => s.engine?.error ?? null);
+  const atGate = useGameStore((s) => !!s.opening || s.engine?.busy === "Filling your order" || s.engine?.busy === "Packing up");
   const narrow = useNarrow();
   const top = narrow ? 132 : 80;
   return (
     <>
       {busy && (
         <div role="status" className="md-panel absolute left-1/2 z-[7] max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold" style={{ top }}>
-          {busy}…
+          {atGate ? (
+            <span className="flex items-center justify-center gap-2">
+              <span className="md-label bg-[#f2c14e] px-1.5 py-px text-[10px] text-[#161c2e]" style={{ border: "2px solid #161c2e" }}>
+                TOLL
+              </span>
+              Crew waiting at the toll gate · {busy}…
+            </span>
+          ) : (
+            <>{busy}…</>
+          )}
         </div>
       )}
       {error && (

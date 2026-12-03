@@ -66,12 +66,12 @@ describe("cash stack", () => {
 });
 
 describe("crew size", () => {
-  it("is 1 farmhand below 5x and 2 from 5x", () => {
+  it("is 1 farmhand below 5x, 2 from 5x and 3 at 20x", () => {
     expect([1, 2, 5, 10].map(crewForLeverage)).toEqual([1, 1, 2, 2]);
   });
   it("follows the leverage actually used when a market caps it", () => {
     expect(crewForLeverage(3)).toBe(1);
-    expect(crewForLeverage(20)).toBe(2);
+    expect(crewForLeverage(20)).toBe(3);
   });
 });
 
@@ -104,7 +104,7 @@ describe("deriveFarmView", () => {
     expect(deriveFarmView(position, -0.0025)).toEqual({
       good: "SOL",
       side: "long",
-      crew: 2,
+      crew: 3,
       leverage: 20,
       crowd: { count: 3, mood: "angry" },
       cash: { step: 1, tone: "loss", pnl: -40 },

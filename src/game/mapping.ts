@@ -1,7 +1,7 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
 // Three rules: buyer queue means price, cash stack means money, flood means danger.
 
-import { clamp01, flood, floodRisk } from "@/engine/math";
+import { clamp01, crewOf, flood, floodRisk } from "@/engine/math";
 import type { Good, Position, Side } from "@/engine/types";
 
 export const MAX_BUYERS = 12;
@@ -47,18 +47,18 @@ export type CashTone = "profit" | "loss" | "even";
 export const cashTone = (unrealizedPnl: number): CashTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
 
-// --- crew: a farmer at the farm, plus 1 farmhand carrying to the storefront below 5x, 2 from 5x (Market Day design) ---
+// --- crew: a farmer at the farm, plus farmhands carrying to the storefront: 1 below 5x, 2 from 5x, 3 at 20x (Market Day v11) ---
 
-export type CrewSize = 1 | 2;
+export type CrewSize = 1 | 2 | 3;
 
-export const crewForLeverage = (leverage: number): CrewSize => (leverage >= 5 ? 2 : 1);
+export const crewForLeverage = (leverage: number): CrewSize => crewOf(leverage);
 
 // --- everything the scene needs for an open farm, in one object ---
 
 export interface FarmView {
   good: Good;
   side: Side;
-  /** Farmhands carrying goods to the storefront: 1 or 2 (from leverage). */
+  /** Farmhands carrying goods to the storefront: 1 to 3 (from leverage). */
   crew: CrewSize;
   leverage: number;
   crowd: { count: number; mood: CrowdMood };

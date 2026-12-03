@@ -41,6 +41,7 @@ export interface LiveOpenRecord {
   /** Mark the player saw when they clicked Start harvest. */
   expectedPrice?: number;
   feesPaid?: number;
+  builderFeesPaid?: number;
   /** True when the opening fee was computed from the taker rate, not read from the fill. */
   feeEstimate?: boolean;
   slippageUsdc?: number;
@@ -101,6 +102,7 @@ export function toPosition(
     openedAt: record?.openedAt ?? opts.now,
     addedMarginUsdc: record?.addedMarginUsdc ?? 0,
     feesPaid,
+    builderFeesPaid: record?.builderFeesPaid ?? 0,
     fundingPaid,
     netPnl: netPnl(unrealizedPnl, feesPaid, fundingPaid),
     slippageUsdc: record?.slippageUsdc ?? 0,
@@ -185,9 +187,10 @@ export function friendlyError(e: unknown): string {
   return `Phoenix did not accept that: ${short}`;
 }
 
-/** The fill that took the position from one size to another (in whole lots, either side). */
-export function resizeFill(fills: readonly FillInput[], good: Good, lotsBefore: number, lotsAfter: number): FillInput | null {
-  return fills.find((f) => f.marketSymbol === good && Math.abs(Number(f.baseLotsBefore)) === lotsBefore && Math.abs(Number(f.baseLotsAfter)) === lotsAfter) ?? null;
+/** The fill that took the position from one size to another. Despite their names, Phoenix's lots fields here are in units of the good. */
+export function resizeFill(fills: readonly FillInput[], good: Good, before: number, after: number): FillInput | null {
+  const same = (x: string, y: number) => Math.abs(Math.abs(Number(x)) - y) < 1e-9;
+  return fills.find((f) => f.marketSymbol === good && same(f.baseLotsBefore, before) && same(f.baseLotsAfter, after)) ?? null;
 }
 
 /** The fill that opened the position on this good: the newest fill that started from zero. */

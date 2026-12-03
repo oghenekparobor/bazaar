@@ -205,6 +205,8 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | R53 | Builder route facts, read from mainnet without sending anything: ordinary accounts can be routed, one wallet approval, rate cap 10 bps, rate can be changed later. Market fills report the exchange fee alone; stop-loss and take-profit fills report both fees as one number |
+| 3 Dec | R55-R57 | Builder fee built: Paper charges it, Live routes orders once a registered builder address is set, closes and stops fall back to plain orders. Shown in the trade panel, at the gate, in the HUD and in the summary; "What the troll collects" added. Not yet traded in Live: needs R54 |
 | 3 Dec | 32–34 (part) | Extra crew and send part home, Paper and Live, with a Crew panel, gate trips and summary lines. Paper checked end to end; Live needs a small real test. Traps not built |
 | 3 Dec | 31 | Phoenix facts: limit orders work on the shared account (maker fee 0.005%, taker 0.035%); stop loss and take profit can be attached to them; our guards cover 100% of whatever is open, so resizing needs no change; part closes use the reduce-only flag |
 | 3 Dec | Charts | Lookout and farm panels show candles at 1m, 5m, 15m, 1h, 4h and 1d; any farm's chart can be enlarged. All Phoenix reads go through one paced queue (no more 429s on page load) |

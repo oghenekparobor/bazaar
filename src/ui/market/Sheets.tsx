@@ -4,6 +4,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import type { Good, Position } from "@/engine/types";
+import { BUILDER, MAX_BUILDER_BPS } from "@/engine/builder";
 import { ADD_STEPS, PART_STEPS, grown, shrunk } from "@/engine/resize";
 import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
@@ -46,6 +47,7 @@ export function SheetHost() {
         {sheet === "shop" && <ShopSheet />}
         {sheet === "help" && <HelpSheet />}
         {sheet === "wallet" && <WalletSheet />}
+        {sheet === "toll" && <TollSheet />}
       </div>
     </>
   );
@@ -110,7 +112,7 @@ function TradeSheet() {
   const needCoins = !!engine && !paper && avail < 0.01;
   const guards = (trip.stop != null ? 1 : 0) + (trip.tp != null ? 1 : 0);
   const notional = coins * lev;
-  const toll = rate ? feeOf(notional, rate.fee) : null;
+  const exchangeToll = rate ? feeOf(notional, rate.fee) : null, bazaarToll = notional * (engine?.builderRate ?? 0);
   const rph = rate ? rentPerHour(trip.side, notional, rate.funding, rate.intervalSec) : null;
 
   return (
@@ -199,7 +201,7 @@ function TradeSheet() {
           <Row a="Farm burns down at" b="liquidation" c={liq != null ? fp(liq) : "never at ×1 long"} />
           <Row a={`Station ${guardsAre.toLowerCase()}`} b="stop" c={stopAt != null ? fp(stopAt) : `no ${guardsAre.toLowerCase()} on guard`} />
           <Row a="Shield at" b="target" c={tpAt != null ? fp(tpAt) : "off"} />
-          <Row a="Toll to enter" b="trading fee" c={toll != null ? `about ${fa(toll)}` : "…"} />
+          <Row a="Toll to enter" b={exchangeToll != null ? `exchange ${fa(exchangeToll)}, Bazaar ${fa(bazaarToll)}` : "trading fees"} c={exchangeToll != null ? `about ${fa(exchangeToll + bazaarToll)}` : "…"} />
           <Row a={rph != null && rph < 0 ? "Rebate" : "Rent"} b="funding" c={rph != null ? `about ${fa(rph)} per hour` : "…"} />
           <span className="border-t-2 border-[#c9b48a] pt-1 text-[13px] leading-snug">{rain}</span>
           <span className="text-[13px] leading-snug">{wind}</span>
@@ -489,7 +491,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
   const fee = useGameStore((s) => s.rates[p.good]?.fee ?? PAPER_TAKER_FEE);
   const f = FARMS[p.good], who = herd(defenderOf(p.side)).toLowerCase();
   const row = "md-seg flex min-h-[56px] items-center justify-between gap-2.5 px-3 py-1.5 text-left";
-  const toll = (size: number) => feeOf(size * p.markPrice, fee);
+  const toll = (size: number) => feeOf(size * p.markPrice, fee + engine.builderRate);
   return (
     <>
       <Head title="Crew" sub={`${f.produce} · ${p.good} · ${+p.size.toPrecision(5)} ${p.good} at ×${p.leverage}`} />
@@ -674,10 +676,42 @@ function HelpSheet() {
         <button className="md-btn mt-2.5 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.setState({ onboard: true, sheet: null })}>
           Replay intro
         </button>
+        <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.getState().open("toll")}>
+          What the troll collects
+        </button>
         <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => (uiStore.getState().close(), islandRef.current?.fitView(true))}>
           Show the whole market
         </button>
       </div>
+    </>
+  );
+}
+
+// ---------- toll ----------
+
+/** What every trade costs, and who gets it (SPEC-REVENUE.md). */
+function TollSheet() {
+  const engine = useGameStore((s) => s.engine);
+  const pct = (x: number) => `${+(x * 100).toFixed(3)}%`;
+  const rate = engine?.builderRate ?? BUILDER.feeRate;
+  const lines = [
+    "The troll collects two fees on every trade: one for Phoenix, the exchange, and one for Bazaar, the game.",
+    "Phoenix charges 0.035% of your position size when your order takes a price, and 0.005% when your order waits and is filled.",
+    rate > 0 ? `Bazaar charges ${pct(rate)} of your position size on every fill. This is how the game pays for itself.` : "Bazaar charges nothing on your trades right now.",
+    "Fees are charged on position size. A bigger crew means a bigger position, so a bigger toll for the same coins.",
+    `Bazaar will never charge more than ${pct(MAX_BUILDER_BPS / 10_000)}, and will tell you here a week before any increase.`,
+    "Paper mode takes its tolls in paper coins, so practice costs what the real thing costs.",
+  ];
+  return (
+    <>
+      <Head title="What the troll collects" sub="trading fees" />
+      <ul className="flex flex-col gap-3 px-3.5 pb-4 pt-3 text-[15px] leading-snug">
+        {lines.map((l) => (
+          <li key={l} className="border-b-2 border-[#c9b48a] pb-3 last:border-0">
+            {l}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

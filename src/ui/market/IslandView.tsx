@@ -10,7 +10,7 @@ import { crowdOf } from "@/engine/volatility";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { RIVALS } from "@/game/mapping";
 import { Island, type IslandView as View } from "@/game/island/Island";
-import { SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
+import { GATE, SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
 import { burstOf, focusGood, gameStore, levelOf, useGameStore, windOf, type GameStore } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
 import { fp, fu, lite, pc, dark, sg } from "./format";
@@ -56,7 +56,7 @@ function viewOf(): View {
     ash: s.ending?.reason === "liquidated" ? FARMS[s.ending.good].id : null,
     selected: u.sheet === "trade" && s.selectedGood ? FARMS[s.selectedGood].id : null,
     opening: s.opening ? { farm: FARMS[s.opening.good].id, leverage: s.opening.leverage, at: s.opening.at } : null,
-    lastFill: fill ? { farm: FARMS[fill.good].id, kind: fill.kind, fee: fill.feeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
+    lastFill: fill ? { farm: FARMS[fill.good].id, kind: fill.kind, fee: fill.feeUsdc, builder: fill.builderFeeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
     rentVisit: e?.rent?.lastVisit ? { amount: e.rent.lastVisit.amountUsdc, at: e.rent.lastVisit.at } : null,
     lastClose:
       e?.lastClose && s.ending
@@ -123,6 +123,7 @@ export function IslandView() {
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
           <Hit {...SPOTS.chest} title="Market chest · trading balance" onClick={tap(() => openLoad("in"))} />
           <Hit {...SPOTS.shop} title="Storefront · all positions" onClick={tap(() => uiStore.getState().open("shop"))} />
+          <Hit x={GATE[0] + 40} y={GATE[1] + 10} w={190} h={170} title="Troll · what he collects" onClick={tap(() => uiStore.getState().open("toll"))} />
           <Hit {...SPOTS.tower} title="Lookout · price charts" onClick={tap(() => gameStore.getState().setWatchtower(true))} />
         </div>
       </div>

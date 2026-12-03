@@ -19,6 +19,7 @@ import {
   takeProfitPrice,
   type LoadSize,
 } from "@/engine/math";
+import { BUILDER } from "@/engine/builder";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
@@ -71,7 +72,7 @@ function Debug() {
     const feed = new NudgeFeed(new PhoenixPriceFeed({ apiUrl: API_URL }));
     const engine: TradingEngine =
       mode === "paper"
-        ? new PaperEngine(feed)
+        ? new PaperEngine(feed, { builder: BUILDER })
         : new PhoenixEngine(
             feed,
             {
@@ -82,7 +83,7 @@ function Debug() {
                 return sign(tx);
               },
             },
-            { apiUrl: API_URL, rpcUrl: RPC_URL },
+            { apiUrl: API_URL, rpcUrl: RPC_URL, builder: BUILDER },
           );
     const offs = [
       engine.subscribe(setState),
@@ -277,6 +278,8 @@ function Debug() {
                     ["mark", n(p.markPrice)],
                     ["liq price", n(p.liqPrice)],
                     ["unrealized pnl", `${n(p.unrealizedPnl, 6)} USDC`],
+                    ["exchange fees", `${n(p.feesPaid - (p.builderFeesPaid ?? 0), 6)} USDC`],
+                    ["builder fees", `${n(p.builderFeesPaid, 6)} USDC at ${(state.builderRate * 100).toFixed(3)}%`],
                     ["stop loss", n(p.stopPrice)],
                     ["bell (take profit)", n(p.takeProfitPrice)],
                     ["danger", `${dangerValue.toFixed(4)} → ${dangerStage(dangerValue)}, ${ATTACKERS[dangerStage(dangerValue)]} ${attackerOf(p.side)}s`],

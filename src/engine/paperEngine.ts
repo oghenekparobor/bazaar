@@ -37,6 +37,7 @@ import {
   type Side,
   type TradingEngine,
 } from "./types";
+import { NO_BUILDER, builderFee, type BuilderConfig } from "./builder";
 import { checkGuards } from "./guards";
 import { grown, shrunk, sumParts } from "./resize";
 
@@ -45,6 +46,7 @@ export const PAPER_STORAGE_KEY = "bazaar.paper.v1";
 const HEARTBEAT_MS = 1_000;
 const FUNDING_REFRESH_MS = 60_000;
 
+type Fees = Pick<FillReceipt, "feeUsdc" | "exchangeFeeUsdc" | "builderFeeUsdc">;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 interface Saved {
@@ -62,6 +64,8 @@ export interface PaperEngineOptions {
   now?: () => number;
   /** Seconds between rent visits (default RENT_VISIT_SEC). */
   rentVisitSec?: number;
+  /** Simulated builder fee (default none). */
+  builder?: BuilderConfig;
 }
 
 const initialState = (): EngineState => ({
@@ -74,6 +78,7 @@ const initialState = (): EngineState => ({
   lastClose: null,
   lastFill: null,
   rent: null,
+  builderRate: 0,
   error: null,
 });
 
@@ -105,6 +110,7 @@ export class PaperEngine implements TradingEngine {
   private readonly storage: Storage | null;
   private readonly now: () => number;
   private readonly visitMs: number;
+  private readonly builder: BuilderConfig;
   private rentLastAt = 0;
   private rentNextAt = 0;
 
@@ -115,6 +121,8 @@ export class PaperEngine implements TradingEngine {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.now = opts.now ?? Date.now;
     this.visitMs = (opts.rentVisitSec ?? RENT_VISIT_SEC) * 1000;
+    this.builder = opts.builder ?? NO_BUILDER;
+    this.state.builderRate = builderFee(1, this.builder);
     this.restore();
     for (const good of GOODS) this.unsubs.push(feed.subscribe(good, (t) => this.onTick(t)));
     this.syncHeartbeat();
@@ -199,7 +207,7 @@ export class PaperEngine implements TradingEngine {
     this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
 
     const size = notional / fill;
-    const fee = usdc(feeOf(notional, feeRate));
+    const cost = this.feesOn(notional, feeRate), fee = cost.feeUsdc;
     const buy = side === "long";
     const slip = usdc(slippageUsdc(buy, expected, fill, size));
     const at = this.now();
@@ -218,6 +226,7 @@ export class PaperEngine implements TradingEngine {
       openedAt: at,
       addedMarginUsdc: 0,
       feesPaid: fee,
+      builderFeesPaid: cost.builderFeeUsdc,
       fundingPaid: 0,
       netPnl: 0,
       slippageUsdc: slip,
@@ -230,7 +239,7 @@ export class PaperEngine implements TradingEngine {
       expectedPrice: expected,
       fillPrice: fill,
       size,
-      feeUsdc: fee,
+      ...cost,
       slippageUsdc: slip,
       slippageBps: slippageBps(buy, expected, fill),
       isEstimate: false,
@@ -289,11 +298,11 @@ export class PaperEngine implements TradingEngine {
     const { fill, rate, max } = await this.quote(p.good, p.side, size, expected);
     const now = this.settled(p);
     if (!now) return;
-    const fee = usdc(feeOf(size * fill, rate));
-    const next = grown(now, size, fill, fee);
+    const cost = this.feesOn(size * fill, rate);
+    const next = grown(now, size, fill, cost.feeUsdc, cost.builderFeeUsdc);
     this.check(next.leverage <= max + 1e-9, `That would be ${next.leverage}x. The ${p.good} market allows at most ${max}x.`);
     this.check(!liquidationHit(p.side, now.markPrice, next.liqPrice), "That much would be liquidated at once. Add less, or add margin first.");
-    this.applyResize({ ...next, slippageUsdc: usdc(now.slippageUsdc + slippageUsdc(p.side === "long", expected, fill, size)) }, 0, this.receipt("open", p, p.side === "long", expected, fill, size, fee));
+    this.applyResize({ ...next, slippageUsdc: usdc(now.slippageUsdc + slippageUsdc(p.side === "long", expected, fill, size)) }, 0, this.receipt("open", p, p.side === "long", expected, fill, size, cost));
   }
 
   async closePart(share: number, expectedPrice?: number): Promise<void> {
@@ -304,10 +313,16 @@ export class PaperEngine implements TradingEngine {
     const { fill, rate } = await this.quote(p.good, opposite(p.side), p.size * share, expected);
     const now = this.settled(p);
     if (!now) return;
-    const size = now.size * share, fee = usdc(feeOf(size * fill, rate));
-    const { position, part } = shrunk(now, share, fill, fee, this.now());
+    const size = now.size * share, cost = this.feesOn(size * fill, rate);
+    const { position, part } = shrunk(now, share, fill, cost.feeUsdc, this.now(), cost.builderFeeUsdc);
     const slip = slippageUsdc(p.side === "short", expected, fill, size);
-    this.applyResize({ ...position, slippageUsdc: usdc(now.slippageUsdc + slip) }, part.backUsdc, this.receipt("close", p, p.side === "short", expected, fill, size, fee));
+    this.applyResize({ ...position, slippageUsdc: usdc(now.slippageUsdc + slip) }, part.backUsdc, this.receipt("close", p, p.side === "short", expected, fill, size, cost));
+  }
+
+  /** Exchange and builder fee on a fill. */
+  private feesOn(notional: number, rate: number) {
+    const exchangeFeeUsdc = usdc(feeOf(notional, rate)), builderFeeUsdc = usdc(builderFee(notional, this.builder));
+    return { feeUsdc: usdc(exchangeFeeUsdc + builderFeeUsdc), exchangeFeeUsdc, builderFeeUsdc };
   }
 
   private async quote(good: Good, side: Side, size: number, expected: number) {
@@ -329,7 +344,7 @@ export class PaperEngine implements TradingEngine {
     return { ...p, fundingPaid: p.fundingPaid + this.accrued(p, this.now()) };
   }
 
-  private receipt(kind: FillReceipt["kind"], p: Position, buy: boolean, expected: number, fill: number, size: number, fee: number): FillReceipt {
+  private receipt(kind: FillReceipt["kind"], p: Position, buy: boolean, expected: number, fill: number, size: number, cost: Fees): FillReceipt {
     return {
       kind,
       good: p.good,
@@ -337,7 +352,7 @@ export class PaperEngine implements TradingEngine {
       expectedPrice: expected,
       fillPrice: fill,
       size,
-      feeUsdc: fee,
+      ...cost,
       slippageUsdc: usdc(slippageUsdc(buy, expected, fill, size)),
       slippageBps: slippageBps(buy, expected, fill),
       isEstimate: false,
@@ -353,7 +368,7 @@ export class PaperEngine implements TradingEngine {
 
   /** Paper only: restore 1,000 coins and clear everything. */
   reset() {
-    this.state = { ...initialState(), ready: this.state.ready };
+    this.state = { ...initialState(), ready: this.state.ready, builderRate: this.state.builderRate };
     this.syncHeartbeat();
     this.persist();
     this.emit();
@@ -471,7 +486,7 @@ export class PaperEngine implements TradingEngine {
     const funding = usdc(p.fundingPaid + this.accrued(p, at)); // the collector's last visit
     const stake = p.collateralUsdc + p.addedMarginUsdc;
     const buy = p.side === "short"; // closing a short buys
-    const closeFee = reason === "liquidated" ? 0 : usdc(feeOf(p.size * exitPrice, this.feeRates.get(p.good) ?? PAPER_TAKER_FEE));
+    const cost = this.feesOn(reason === "liquidated" ? 0 : p.size * exitPrice, this.feeRates.get(p.good) ?? PAPER_TAKER_FEE), closeFee = cost.feeUsdc;
     const closeSlip = reason === "manual" ? usdc(slippageUsdc(buy, expected, exitPrice, p.size)) : 0;
     const fees = usdc(p.feesPaid + closeFee);
     // Liquidation: everything put in is lost. The price result is what makes the net equal −stake.
@@ -487,7 +502,7 @@ export class PaperEngine implements TradingEngine {
             expectedPrice: expected,
             fillPrice: exitPrice,
             size: p.size,
-            feeUsdc: closeFee,
+            ...cost,
             slippageUsdc: closeSlip,
             slippageBps: reason === "manual" ? slippageBps(buy, expected, exitPrice) : 0,
             isEstimate: false,
@@ -504,6 +519,7 @@ export class PaperEngine implements TradingEngine {
         realizedPnl: usdc(realizedPnl + early.pnl),
         at,
         feesPaid: usdc(fees + early.fees),
+        builderFeesPaid: usdc((p.builderFeesPaid ?? 0) + cost.builderFeeUsdc + early.builder),
         fundingPaid: usdc(funding + early.funding),
         slippageUsdc: usdc(p.slippageUsdc + closeSlip),
         stakeUsdc: usdc(stake + early.stake),
@@ -584,7 +600,7 @@ export class PaperEngine implements TradingEngine {
         marketUsdc: saved.marketUsdc,
         position,
         rent: position ? this.rentOf(position, null) : null,
-        lastClose: lc ? { feesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: closeReason(lc.reason), realizedPnl: lc.realizedPnl, at: lc.at } : null,
+        lastClose: lc ? { feesPaid: 0, builderFeesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: closeReason(lc.reason), realizedPnl: lc.realizedPnl, at: lc.at } : null,
       };
     } catch {
       /* corrupt save: start fresh */

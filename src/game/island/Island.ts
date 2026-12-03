@@ -94,7 +94,7 @@ export interface IslandView {
   selected: FarmId | null;
   /** A crew on its way to the toll gate (order sent, not filled yet). */
   opening: { farm: FarmId; leverage: number; at: number } | null;
-  lastFill: { farm: FarmId; kind: "open" | "close"; fee: number; slip: number; bps: number; estimate: boolean; at: number } | null;
+  lastFill: { farm: FarmId; kind: "open" | "close"; fee: number; builder: number; slip: number; bps: number; estimate: boolean; at: number } | null;
   rentVisit: { amount: number; at: number } | null;
   lastClose: { farm: FarmId; reason: string; win: boolean; funding: number; at: number } | null;
 }
@@ -127,6 +127,7 @@ interface Flow {
 
 interface Receipt {
   fee: number;
+  builder: number;
   bps: number;
   slip: number;
   est: boolean;
@@ -160,7 +161,7 @@ interface Collector {
 
 type Fx =
   | { k: "boom" | "coin"; x: number; y: number; t0: number }
-  | { k: "lbl"; wx: number; wy: number; text: string; col: string; t0: number };
+  | { k: "lbl"; wx: number; wy: number; text: string; col: string; small?: boolean; t0: number };
 
 /** The guards driving the attackers back, or being overrun. */
 interface Fight {
@@ -533,8 +534,8 @@ export class Island {
     const q = this.onGround(x, y);
     this.fx.push({ k: "coin", x: q[0], y: q[1], t0: performance.now() });
   }
-  private label(wx: number, wy: number, text: string, col: string) {
-    this.fx.push({ k: "lbl", wx, wy, text, col, t0: performance.now() });
+  private label(wx: number, wy: number, text: string, col: string, small = false) {
+    this.fx.push({ k: "lbl", wx, wy, text, col, small, t0: performance.now() });
   }
 
   // ---------- store events → beats ----------
@@ -563,7 +564,7 @@ export class Island {
     const fill = view.lastFill;
     if (fill && fill.at !== S.fill) {
       S.fill = fill.at;
-      const receipt = { fee: fill.fee, bps: Math.max(0, fill.bps), slip: fill.slip, est: fill.estimate };
+      const receipt = { fee: fill.fee, builder: fill.builder, bps: Math.max(0, fill.bps), slip: fill.slip, est: fill.estimate };
       if (fill.kind === "open") {
         const tr = this.trips.find((x) => x.kind === "out" && x.id === fill.farm && !x.receipt);
         if (tr) {
@@ -703,10 +704,11 @@ export class Island {
   }
   /** At the gate: the troll takes the toll and lifts it, bandits grab the slippage, then the crew walks on. */
   private gateBeat(tr: Trip) {
-    const r = tr.receipt ?? { fee: 0, bps: 0, slip: 0, est: false }, home = tr.kind === "home";
+    const r = tr.receipt ?? { fee: 0, builder: 0, bps: 0, slip: 0, est: false }, home = tr.kind === "home";
     this.gateOpen = performance.now() + 3200;
     this.coinAt(GATE[0] - 24, GATE[1]);
     if (r.fee > 0) this.label(GATE[0], GATE[1] - 30, `${r.est ? "~" : ""}−${fa(r.fee)} toll`, "#ffb3a6");
+    if (r.builder > 0) this.label(GATE[0], GATE[1] - 30, `exchange ${r.est ? "~" : ""}${fa(r.fee - r.builder)}, Bazaar ${fa(r.builder)}`, "#fff6e3", true);
     this.trollT = performance.now();
     const nb = r.slip > 0 ? banditCount(r.bps) : 0;
     if (nb) {
@@ -1794,14 +1796,14 @@ export class Island {
       if (e.k === "lbl") {
         const el = now - e.t0;
         if (el > 2600) return false;
-        const q = this.onGround(e.wx, e.wy), y = q[1] - 130 - Math.min(1, el / 700) * 44;
+        const q = this.onGround(e.wx, e.wy), y = q[1] - 130 - Math.min(1, el / 700) * 44 + (e.small ? 36 : 0);
         c.save();
         c.globalAlpha = el > 2000 ? (2600 - el) / 600 : 1;
-        c.font = `700 40px ${this.fontUi}`;
+        c.font = `700 ${e.small ? 24 : 40}px ${this.fontUi}`;
         c.textAlign = "center";
         c.textBaseline = "alphabetic";
         c.lineJoin = "round";
-        c.lineWidth = 10;
+        c.lineWidth = e.small ? 7 : 10;
         c.strokeStyle = "#161c2e";
         c.strokeText(e.text, q[0], y);
         c.fillStyle = e.col;

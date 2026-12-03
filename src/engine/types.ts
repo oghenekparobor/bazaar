@@ -23,7 +23,8 @@ export interface Position {
   openedAt: number; // ms
   // --- SPEC-ADDONS.md: costs and added margin ---
   addedMarginUsdc: number; // total added since open
-  feesPaid: number; // USDC, fees charged so far on this position
+  feesPaid: number; // USDC, fees charged so far on this position, exchange and builder together
+  builderFeesPaid?: number; // the builder part of feesPaid
   fundingPaid: number; // USDC, positive = paid, negative = received
   netPnl: number; // unrealizedPnl - feesPaid - fundingPaid
   slippageUsdc: number; // slippage so far (open fill); already inside unrealizedPnl
@@ -38,6 +39,7 @@ export interface PartClose {
   stakeUsdc: number;
   realizedPnl: number; // price result
   feesPaid: number; // this close, plus its share of earlier fees
+  builderFeesPaid?: number;
   fundingPaid: number;
   backUsdc: number; // returned to the trading balance
   at: number;
@@ -51,7 +53,9 @@ export interface FillReceipt {
   expectedPrice: number;
   fillPrice: number;
   size: number;
-  feeUsdc: number;
+  feeUsdc: number; // exchangeFeeUsdc + builderFeeUsdc
+  exchangeFeeUsdc: number;
+  builderFeeUsdc: number;
   slippageUsdc: number;
   slippageBps: number;
   isEstimate: boolean; // true when the fee was computed, not reported
@@ -76,6 +80,7 @@ export interface LastClose {
   realizedPnl: number; // price result, from entry and exit prices
   at: number;
   feesPaid: number; // open plus close
+  builderFeesPaid: number; // the builder part of feesPaid
   fundingPaid: number;
   slippageUsdc: number; // open plus close
   /** Coins put in: load plus added margin. */
@@ -94,6 +99,8 @@ export interface EngineState {
   lastClose: LastClose | null;
   lastFill: FillReceipt | null;
   rent: RentState | null; // null when no position is open
+  /** Builder fee charged on each fill right now, as a share of notional. 0 when it is off. */
+  builderRate: number;
   error: string | null; // plain-language message for the HUD
 }
 

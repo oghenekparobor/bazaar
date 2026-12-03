@@ -52,7 +52,10 @@ function usePositionView() {
     load: `${fu(p.collateralUsdc)} × ${p.leverage}`,
     pnl: `${sg(p.netPnl)} USDC`,
     pnlPct: pc(p.netPnl / (p.collateralUsdc + p.addedMarginUsdc)),
-    costs: `price ${sg(p.unrealizedPnl)} · costs ${sgs(-(p.feesPaid + p.fundingPaid))}`,
+    price: `price ${sg(p.unrealizedPnl)}`,
+    tolls: `tolls ${sgs(-p.feesPaid)}`,
+    tollParts: `exchange ${fa(p.feesPaid - (p.builderFeesPaid ?? 0))}, Bazaar ${fa(p.builderFeesPaid ?? 0)}`,
+    rentSoFar: `rent ${sgs(-p.fundingPaid)}`,
     rent: rentLine(engine.rent?.perHourUsdc ?? 0, engine.rent?.isEstimate ?? false),
     rentSub: [rate && crowdReason(p.side, rate.funding, rate.intervalSec), engine.rent && now ? `next visit ${mmss(engine.rent.nextVisitAt - now)}` : ""].filter(Boolean).join(" · "),
     rain,
@@ -219,7 +222,7 @@ function LedgerWide({ v }: { v: V }) {
                 <span className="whitespace-nowrap text-[26px] font-bold leading-none" style={{ color: lite(v.p.netPnl) }}>
                   {v.pnl}
                 </span>
-                <span className={`${sub} whitespace-nowrap`}>{v.costs}</span>
+                <Costs v={v} />
               </div>
               </div>
               <div className="flex flex-wrap items-start gap-x-7 gap-y-3 border-t-2 border-[#26304a] pt-3.5">
@@ -249,6 +252,28 @@ function LedgerWide({ v }: { v: V }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Price result, tolls and rent. The tolls open into their two parts. */
+function Costs({ v }: { v: V }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className={sub}>
+      {v.price} ·{" "}
+      <button
+        className="cursor-pointer underline decoration-dotted underline-offset-2"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(!open);
+        }}
+      >
+        {v.tolls}
+        {open ? ` (${v.tollParts})` : ""}
+      </button>{" "}
+      · {v.rentSoFar}
+    </span>
   );
 }
 
@@ -289,7 +314,7 @@ function LedgerNarrow({ v }: { v: V }) {
             </span>
           </div>
           <div className="text-[12px] text-[#a3afc4]">
-            {v.costs} · {expanded ? "tap to fold" : "tap for details"}
+            <Costs v={v} /> · {expanded ? "tap to fold" : "tap for details"}
           </div>
         </div>
         <PackUp v={v} className="flex min-h-[54px] min-w-24 flex-none flex-col items-center justify-center leading-tight" />

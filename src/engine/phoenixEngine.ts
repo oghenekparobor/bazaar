@@ -17,11 +17,13 @@ import { legacyMargin } from "./legacy";
 import {
   AccountRole,
   address,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
   appendTransactionMessageInstructions,
   compileTransaction,
   createSolanaRpc,
   createTransactionMessage,
   getTransactionEncoder,
+  isSolanaError,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
@@ -31,9 +33,11 @@ import {
 } from "@solana/kit";
 import {
   buildCancelConditionalOrderIx,
+  buildSetComputeUnitLimitIx,
   buildTakeProfitStopLossTriggerOrders,
   createPhoenixClient,
   decodeConditionalOrderCollection,
+  flight,
   OrderFlags,
   priceUsdToTicksWithMarketParams,
   Side as PhoenixSide,
@@ -58,6 +62,7 @@ import {
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
+import { MAX_BUILDER_BPS, NO_BUILDER, builderPartOf, sendRouted, type BuilderConfig } from "./builder";
 import { checkGuards } from "./guards";
 import { grown, shrunk, sumParts } from "./resize";
 import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
@@ -74,6 +79,8 @@ export interface PhoenixEngineOptions {
   rpcUrl: string;
   storage?: Storage | null;
   now?: () => number;
+  /** The builder route for orders (default none: plain orders). */
+  builder?: BuilderConfig;
 }
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -81,6 +88,8 @@ const RECORD_KEY = "bazaar.live.v1";
 const POLL_OPEN_MS = 3_000;
 const POLL_IDLE_MS = 15_000;
 const CONFIRM_TIMEOUT_MS = 60_000;
+/** Solana's maximum. A routed order uses about 190,000 units, and a busy book can take more than 600,000; the default limit is 200,000. */
+const ORDER_COMPUTE_UNITS = 1_400_000;
 
 type Rpc = ReturnType<typeof createSolanaRpc>;
 
@@ -95,6 +104,7 @@ export class PhoenixEngine implements TradingEngine {
     lastClose: null,
     lastFill: null,
     rent: null,
+    builderRate: 0,
     error: null,
   };
   private readonly listeners = new Set<(s: EngineState) => void>();
@@ -115,6 +125,10 @@ export class PhoenixEngine implements TradingEngine {
   private closing: { collateralBefore: number; expected: number } | null = null;
   private readonly funding = new Map<Good, { rate: number; intervalSec: number; at: number }>();
   private lastVisit: RentState["lastVisit"] = null;
+  /** The registered builder, once Phoenix's records confirm it. Orders are routed only after its rate is in the state, so it is shown first. */
+  private route: { traderKey: TraderAddress; rate: number } | null = null;
+  /** Builder rate on the order being sent (0: sent plain). */
+  private charged = 0;
 
   constructor(
     private readonly feed: PriceFeed,
@@ -136,6 +150,7 @@ export class PhoenixEngine implements TradingEngine {
       );
     }
     void this.refresh();
+    void this.loadRoute(opts.builder ?? NO_BUILDER);
   }
 
   /** True once the first snapshot shows this wallet has no Phoenix trading account yet. */
@@ -218,7 +233,7 @@ export class PhoenixEngine implements TradingEngine {
       this.lastVisit = null;
       this.saveRecord({ good, side, collateralUsdc, leverage, openedAt: at, expectedPrice: expected, rentLastAt: at, rentNextAt: at + RENT_VISIT_SEC * 1000 });
       try {
-        await this.send([ix]);
+        await this.sendOrder([ix], false);
       } catch (e) {
         this.saveRecord(null);
         throw e;
@@ -262,7 +277,7 @@ export class PhoenixEngine implements TradingEngine {
       ];
       this.closing = { collateralBefore: this.accountCollateral, expected };
       try {
-        await this.send(ixs);
+        await this.sendOrder(ixs, true);
       } finally {
         this.closing = null;
       }
@@ -313,7 +328,7 @@ export class PhoenixEngine implements TradingEngine {
       baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
       ...(add ? {} : { orderFlags: OrderFlags.ReduceOnly }),
     });
-    await this.send([await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket })]);
+    await this.sendOrder([await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket })], !add);
     const cur = this.state.position;
     if (!cur) return; // a stop loss, take profit or liquidation closed it meanwhile
     const toLots = (x: number) => Math.round(x * 10 ** m.baseLotsDecimals);
@@ -325,25 +340,27 @@ export class PhoenixEngine implements TradingEngine {
     for (let attempt = 0; attempt < 3 && !row && !this.disposed; attempt++) {
       try {
         const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: p.good, limit: 10 });
-        row = resizeFill(res.data as unknown as FillInput[], p.good, before, after);
+        row = resizeFill(res.data as unknown as FillInput[], p.good, lotsToUnits(before, m), lotsToUnits(after, m));
       } catch {
         /* retry */
       }
       if (!row) await sleep(1_500);
     }
     const fill = row ? Number(row.price) : add ? (cur.size * cur.entryPrice - p.size * p.entryPrice) / size : expected;
-    const fee = usdc6(row ? Number(row.fees) : feeOf(size * fill, (await this.feed.getTakerFeeRate?.(p.good).catch(() => null)) ?? PAPER_TAKER_FEE));
+    const exchange = usdc6(row ? Number(row.fees) : feeOf(size * fill, (await this.feed.getTakerFeeRate?.(p.good).catch(() => null)) ?? PAPER_TAKER_FEE));
+    const builder = usdc6(size * fill * this.charged), fee = usdc6(exchange + builder);
     const slip = usdc6(slippageUsdc(buy, expected, fill, size)), at = this.now();
 
     const r = this.loadRecord();
-    const held = { ...p, feesPaid: r?.feesPaid ?? p.feesPaid, fundingPaid: usdc6((r?.fundingPaid ?? p.fundingPaid) + this.accrued(p, r, at)) };
-    const next = add ? grown(held, size, fill, fee) : shrunk(held, size / p.size, fill, fee, at).position;
+    const held = { ...p, feesPaid: r?.feesPaid ?? p.feesPaid, builderFeesPaid: r?.builderFeesPaid ?? p.builderFeesPaid, fundingPaid: usdc6((r?.fundingPaid ?? p.fundingPaid) + this.accrued(p, r, at)) };
+    const next = add ? grown(held, size, fill, fee, builder) : shrunk(held, size / p.size, fill, fee, at, builder).position;
     this.saveRecord({
       ...(r ?? { good: p.good, side: p.side, openedAt: p.openedAt }),
       collateralUsdc: next.collateralUsdc,
       leverage: next.leverage,
       addedMarginUsdc: next.addedMarginUsdc,
       feesPaid: next.feesPaid,
+      builderFeesPaid: next.builderFeesPaid,
       fundingPaid: next.fundingPaid,
       slippageUsdc: usdc6(p.slippageUsdc + slip),
       partsClosed: next.partsClosed,
@@ -351,7 +368,7 @@ export class PhoenixEngine implements TradingEngine {
       rentNextAt: r?.rentNextAt ?? at + RENT_VISIT_SEC * 1000,
     });
     this.set({
-      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at },
+      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, exchangeFeeUsdc: exchange, builderFeeUsdc: builder, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at },
     });
     await this.refresh();
   }
@@ -405,7 +422,7 @@ export class PhoenixEngine implements TradingEngine {
         const record = this.loadRecord();
         const ended = await this.howItEnded(before, collateral);
         const at = this.now();
-        const early = sumParts(before.partsClosed), inFills = ended.estimate ? early : sumParts(); // Phoenix's fills already include the parts closed earlier
+        const early = sumParts(before.partsClosed), inFills = ended.estimate ? early : sumParts(), builderFees = usdc6((before.builderFeesPaid ?? 0) + early.builder + ended.builderFee); // Phoenix's fills already include the parts closed earlier
         const funding = usdc6(early.funding + (record?.fundingPaid ?? before.fundingPaid) + this.accrued(before, record, at));
         const expected = this.closing?.expected ?? before.markPrice;
         const buy = before.side === "short";
@@ -415,7 +432,8 @@ export class PhoenixEngine implements TradingEngine {
           reason: ended.reason,
           realizedPnl: usdc6(ended.pricePnl + inFills.pnl),
           at,
-          feesPaid: usdc6(ended.fees + inFills.fees),
+          feesPaid: usdc6(ended.fees + inFills.fees - inFills.builder + builderFees),
+          builderFeesPaid: builderFees,
           fundingPaid: funding,
           slippageUsdc: usdc6(before.slippageUsdc + closeSlip),
           stakeUsdc: usdc6(before.collateralUsdc + before.addedMarginUsdc + early.stake),
@@ -429,7 +447,9 @@ export class PhoenixEngine implements TradingEngine {
             expectedPrice: manual ? expected : (ended.exitPrice ?? expected),
             fillPrice: ended.exitPrice ?? expected,
             size: before.size,
-            feeUsdc: ended.closeFee,
+            feeUsdc: usdc6(ended.closeFee + ended.builderFee),
+            exchangeFeeUsdc: ended.closeFee,
+            builderFeeUsdc: ended.builderFee,
             slippageUsdc: closeSlip,
             slippageBps: manual && ended.exitPrice ? slippageBps(buy, expected, ended.exitPrice) : 0,
             isEstimate: ended.estimate,
@@ -450,18 +470,29 @@ export class PhoenixEngine implements TradingEngine {
 
   /**
    * The position is gone. Ask Phoenix's fill history how (a pack-up here or elsewhere, a trigger, or a liquidation)
-   * and what it realized after fees. The history can lag a few seconds; until then, fall back to the last mark.
+   * and what it realized. fees and closeFee are the exchange's; builderFee is the builder fee on the closing fill. The history can lag a few seconds; until then, fall back to the last mark.
    */
   private async howItEnded(
     before: Position,
     collateral: number,
-  ): Promise<{ reason: CloseReason; pricePnl: number; fees: number; closeFee: number; exitPrice: number | null; estimate: boolean }> {
+  ): Promise<{ reason: CloseReason; pricePnl: number; fees: number; closeFee: number; builderFee: number; exitPrice: number | null; estimate: boolean }> {
     for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       try {
         const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: before.good, limit: 20 });
         const found = closeFromFills(res.data as unknown as FillInput[], before);
-        if (found)
-          return { reason: this.closing ? "manual" : found.reason, pricePnl: found.pricePnl, fees: found.fees, closeFee: found.closeFee, exitPrice: found.exitPrice, estimate: false };
+        if (found) {
+          const notional = before.size * found.exitPrice, triggered = found.reason === "bell" || found.reason === "stopLoss";
+          const inFee = triggered ? usdc6(builderPartOf(found.closeFee, notional, this.route?.rate ?? 0, PAPER_TAKER_FEE)) : 0;
+          return {
+            reason: this.closing ? "manual" : found.reason,
+            pricePnl: found.pricePnl,
+            fees: usdc6(found.fees - inFee),
+            closeFee: usdc6(found.closeFee - inFee),
+            builderFee: triggered ? inFee : this.closing ? usdc6(notional * this.charged) : 0,
+            exitPrice: found.exitPrice,
+            estimate: false,
+          };
+        }
       } catch {
         /* history unavailable: retry, then fall back */
       }
@@ -471,14 +502,15 @@ export class PhoenixEngine implements TradingEngine {
     const mark = this.marks.get(before.good) ?? before.markPrice;
     const rate = (await this.feed.getTakerFeeRate?.(before.good).catch(() => null)) ?? PAPER_TAKER_FEE;
     const closeFee = usdc6(feeOf(before.size * mark, rate));
-    const fees = usdc6(before.feesPaid + closeFee);
+    const paid = usdc6(before.feesPaid - (before.builderFeesPaid ?? 0)), fees = usdc6(paid + closeFee);
+    const builderFee = usdc6(before.size * mark * (this.closing ? this.charged : (this.route?.rate ?? 0)));
     if (this.closing) {
       // Collateral change = price result - close fee (the open fee was already taken).
-      return { reason: "manual", pricePnl: usdc6(collateral - this.closing.collateralBefore + closeFee), fees, closeFee, exitPrice: mark, estimate: true };
+      return { reason: "manual", pricePnl: usdc6(collateral - this.closing.collateralBefore + closeFee + builderFee), fees, closeFee, builderFee, exitPrice: mark, estimate: true };
     }
     const reason = inferCloseReason(before, mark);
-    if (reason === "liquidated") return { reason, pricePnl: usdc6(-before.collateralUsdc - before.addedMarginUsdc + before.feesPaid + before.fundingPaid), fees: before.feesPaid, closeFee: 0, exitPrice: null, estimate: true };
-    return { reason, pricePnl: usdc6(before.unrealizedPnl), fees, closeFee, exitPrice: mark, estimate: true };
+    if (reason === "liquidated") return { reason, pricePnl: usdc6(-before.collateralUsdc - before.addedMarginUsdc + before.feesPaid + before.fundingPaid), fees: paid, closeFee: 0, builderFee: 0, exitPrice: null, estimate: true };
+    return { reason, pricePnl: usdc6(before.unrealizedPnl), fees, closeFee, builderFee, exitPrice: mark, estimate: true };
   }
 
   private onMark(good: Good, mark: number) {
@@ -536,10 +568,12 @@ export class PhoenixEngine implements TradingEngine {
     let fee = fill ? Number(fill.fees) : NaN;
     const estimate = !Number.isFinite(fee);
     if (estimate) fee = feeOf(p.size * p.entryPrice, (await this.feed.getTakerFeeRate?.(p.good).catch(() => null)) ?? PAPER_TAKER_FEE);
+    const exchange = usdc6(fee), builder = usdc6(p.size * fillPrice * this.charged);
+    fee = exchange + builder;
     const buy = p.side === "long";
     const slip = usdc6(slippageUsdc(buy, expected, fillPrice, p.size));
     const r = this.loadRecord();
-    if (r) this.saveRecord({ ...r, feesPaid: usdc6(fee), feeEstimate: estimate, slippageUsdc: slip });
+    if (r) this.saveRecord({ ...r, feesPaid: usdc6(fee), builderFeesPaid: builder, feeEstimate: estimate, slippageUsdc: slip });
     const receipt: FillReceipt = {
       kind: "open",
       good: p.good,
@@ -548,13 +582,15 @@ export class PhoenixEngine implements TradingEngine {
       fillPrice,
       size: p.size,
       feeUsdc: usdc6(fee),
+      exchangeFeeUsdc: exchange,
+      builderFeeUsdc: builder,
       slippageUsdc: slip,
       slippageBps: slippageBps(buy, expected, fillPrice),
       isEstimate: estimate,
       at: this.now(),
     };
     const cur = this.state.position;
-    const position = cur ? { ...cur, feesPaid: usdc6(fee), slippageUsdc: slip, netPnl: netPnl(cur.unrealizedPnl, usdc6(fee), cur.fundingPaid) } : null;
+    const position = cur ? { ...cur, feesPaid: usdc6(fee), builderFeesPaid: builder, slippageUsdc: slip, netPnl: netPnl(cur.unrealizedPnl, usdc6(fee), cur.fundingPaid) } : null;
     this.set({ lastFill: receipt, position, rent: position ? this.rentOf(position) : null });
   }
 
@@ -670,13 +706,73 @@ export class PhoenixEngine implements TradingEngine {
         }),
       );
     }
-    if (ixs.length > 0) await this.send(ixs);
+    if (ixs.length > 0) await this.sendOrder(ixs, true);
   }
 
   // --- transactions ---
 
-  /** Build a v0 transaction with the wallet as fee payer and have the wallet sign it. Returns base64 wire bytes. */
-  private async sign(ixs: readonly Instruction[]): Promise<string> {
+  /** Check with Phoenix's records that the builder is registered, active and within the published ceiling. If not, orders go plain. */
+  private async loadRoute(cfg: BuilderConfig) {
+    if (!cfg.enabled || !cfg.authority || cfg.authority === this.wallet.address) return;
+    try {
+      const state = await flight.getFlightBuilderStateAddress(address(cfg.authority) as Authority);
+      const { value } = await this.rpc.getAccountInfo(state, { encoding: "base64" }).send();
+      const b = value && flight.decodeBuilderState(Uint8Array.from(atob(value.data[0]), (c) => c.charCodeAt(0)));
+      if (!b?.isActive || Number(b.feeBps) > MAX_BUILDER_BPS) throw new Error(b ? `inactive, or above ${MAX_BUILDER_BPS} bps` : "not registered");
+      this.builderAuthority = b.authorityKey;
+      this.route = { traderKey: b.traderKey, rate: Number(b.feeBps) / 10_000 };
+      this.set({ builderRate: this.route.rate });
+    } catch (e) {
+      console.warn("Builder route is off for this session", e);
+    }
+  }
+  private builderAuthority: Authority | null = null;
+
+  /** Every order goes through here. protects: it closes or guards a position, so it must get through even when the builder route is broken. */
+  private async sendOrder(ixs: readonly Instruction[], protects: boolean) {
+    this.charged = 0;
+    const limit = buildSetComputeUnitLimitIx(ORDER_COMPUTE_UNITS), plain = [limit, ...ixs];
+    const route = this.route, builderAuthority = this.builderAuthority;
+    if (!route || !builderAuthority) return this.send(plain);
+    let tries = 0;
+    await sendRouted<readonly Instruction[]>({
+      plain,
+      protects,
+      routed: async () => [
+        limit,
+        ...(await Promise.all(
+          ixs.map((ix) =>
+            flight.wrapInstructionWithFlight({
+              phoenixInstruction: ix as Parameters<typeof flight.wrapInstructionWithFlight>[0]["phoenixInstruction"],
+              signer: this.authority,
+              phoenixProgramAddress: this.client.pda.getProgramAddress(),
+              flight: { builderAuthority },
+              resolveFeeCollectorTraderAddress: async () => route.traderKey,
+            }),
+          ),
+        )),
+      ],
+      simulate: (tx) => this.simulate(tx),
+      send: (tx, charged) => {
+        this.charged = charged ? route.rate : 0;
+        if (tries++) this.set({ busy: "Approve once more: the first try did not go through" });
+        return this.send(tx);
+      },
+      failedForSure: (e) => e instanceof FailedOnChain || isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE),
+      routeDown: () => new PlainError("Phoenix's order route is not working right now. Nothing was traded; try again in a moment."),
+    });
+  }
+
+  private async simulate(ixs: readonly Instruction[]) {
+    const wire = bytesToBase64(new Uint8Array(await this.compile(ixs)));
+    const { value } = await this.rpc
+      .simulateTransaction(wire as Parameters<Rpc["simulateTransaction"]>[0], { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" })
+      .send();
+    if (value.err) throw Object.assign(new Error("the order would fail"), { logs: value.logs, context: JSON.stringify(value.err, bigintSafe) });
+  }
+
+  /** A v0 transaction with the wallet as fee payer, unsigned. */
+  private async compile(ixs: readonly Instruction[]) {
     const { value: bh } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const message = pipe(
       createTransactionMessage({ version: 0 }),
@@ -684,7 +780,12 @@ export class PhoenixEngine implements TradingEngine {
       (tx) => setTransactionMessageLifetimeUsingBlockhash(bh, tx),
       (tx) => appendTransactionMessageInstructions(ixs, tx),
     );
-    const unsigned = getTransactionEncoder().encode(compileTransaction(message));
+    return getTransactionEncoder().encode(compileTransaction(message));
+  }
+
+  /** Have the wallet sign. Returns base64 wire bytes. */
+  private async sign(ixs: readonly Instruction[]): Promise<string> {
+    const unsigned = await this.compile(ixs);
     if (!this.state.busy?.startsWith("Approve") && !this.state.busy?.startsWith("First-time")) this.set({ busy: "Waiting for your wallet…" });
     const signed = await this.wallet.signTransaction(VersionedTransaction.deserialize(new Uint8Array(unsigned)));
     return bytesToBase64(signed.serialize());
@@ -706,7 +807,7 @@ export class PhoenixEngine implements TradingEngine {
     while (this.now() < deadline) {
       const { value } = await this.rpc.getSignatureStatuses([sig as Signature]).send();
       const st = value[0];
-      if (st?.err) throw new Error(`Transaction failed on chain: ${JSON.stringify(st.err, bigintSafe)}`);
+      if (st?.err) throw new FailedOnChain(`Transaction failed on chain: ${JSON.stringify(st.err, bigintSafe)}`);
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") return;
       await sleep(1000);
     }
@@ -781,6 +882,8 @@ export class PhoenixEngine implements TradingEngine {
 
 /** A message already written for the player. */
 class PlainError extends Error {}
+/** The transaction landed and failed: nothing in it happened. */
+class FailedOnChain extends Error {}
 
 const GOOD_WORD: Record<Good, string> = { SOL: "meat", BTC: "fish", ETH: "grain" };
 

@@ -53,7 +53,8 @@ export function Summary() {
           <div className="flex flex-col gap-1.5 border-[3px] border-dashed border-[#161c2e] px-3 py-2 text-sm">
             {[
               ["Price profit or loss", "from entry and exit prices", sg(ending.realizedPnl), dark(ending.realizedPnl)],
-              ["Gate tolls", "trading fees · open + close", sgs(-ending.fees), dark(-ending.fees)],
+              ["Exchange fee", "gate toll · Phoenix", sgs(-(ending.fees - ending.builderFees)), dark(-ending.fees)],
+              ["Bazaar fee", "gate toll · this game", sgs(-ending.builderFees), dark(-ending.builderFees)],
               [ending.funding >= 0 ? "Rent paid" : "Rebate earned", "funding", sgs(-ending.funding), dark(-ending.funding)],
               ["Lost to bandits", "slippage · already included in the price result", fa(ending.slippage), "#5f5140"],
               ...ending.parts.map((x, i) => [`Part ${i + 1} sent home · ${Math.round(x.share * 100)}%`, "profit or loss banked early · already included above", sg(x.backUsdc - x.stakeUsdc), dark(x.backUsdc - x.stakeUsdc)]),

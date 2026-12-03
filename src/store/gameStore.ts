@@ -10,6 +10,7 @@ import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PartClose, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
 import { VolatilityTracker, baselineOf, type Volatility, type VolatilityLevel } from "@/engine/volatility";
+import { BUILDER } from "@/engine/builder";
 import { sumParts } from "@/engine/resize";
 import { RPC_URL } from "@/ui/rpc";
 import { FARMS } from "@/game/farms";
@@ -29,6 +30,8 @@ export interface Ending {
   realizedPnl: number;
   /** Gate tolls, open plus close. */
   fees: number;
+  /** The Bazaar part of the tolls. */
+  builderFees: number;
   /** Rent: positive paid, negative a rebate. */
   funding: number;
   /** Lost to bandits: already inside realizedPnl. */
@@ -153,7 +156,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   volatility: {},
   engine: null,
   selectedGood: null,
-  trip: { side: "long", coins: 25, lev: 5, stop: 0.5, tp: null },
+  trip: { side: "long", coins: 25, lev: 1, stop: 0.5, tp: null },
   crew: { phase: "home", good: null, size: 1, side: "long" },
   opening: null,
   farm: null,
@@ -406,6 +409,7 @@ function onEngineState(next: EngineState) {
       parts: lc.partsClosed ?? [],
       realizedPnl: lc.realizedPnl,
       fees: lc.feesPaid,
+      builderFees: lc.builderFeesPaid,
       funding: lc.fundingPaid,
       slippage: lc.slippageUsdc,
       net,
@@ -461,13 +465,13 @@ function buildEngine() {
   });
   if (!liveFeed) return;
   if (mode === "paper") {
-    engine = new PaperEngine(nudgeFeed ?? liveFeed);
+    engine = new PaperEngine(nudgeFeed ?? liveFeed, { builder: BUILDER });
   } else if (wallet) {
     const port = wallet;
     engine = new PhoenixEngine(
       liveFeed,
       { address: port.address, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
-      { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL },
+      { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL, builder: BUILDER },
     );
   }
   if (engine) engineOff = engine.subscribe((s) => {

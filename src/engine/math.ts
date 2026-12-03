@@ -101,8 +101,8 @@ export const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max
 
 // --- SPEC-ADDONS.md: fees (fees), slippage (slippage), rent (funding), added margin (added margin) ---
 
-/** PAPER_TAKER_FEE: used when the Phoenix taker rate cannot be read (5 bps). */
-export const PAPER_TAKER_FEE = 0.0005;
+/** PAPER_TAKER_FEE: used when the Phoenix taker rate cannot be read (3.5 bps, its published base rate). */
+export const PAPER_TAKER_FEE = 0.00035;
 /** Seconds between rent collector visits. */
 export const RENT_VISIT_SEC = 300;
 /** Added-margin presets: share of the coins first loaded. */

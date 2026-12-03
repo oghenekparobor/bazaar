@@ -205,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | Optimization | Re-checked after the Town hall and Privy work: wallet balance reads are shared and stop in hidden tabs, long record lists draw only what is on screen, and the Phoenix history reader loads only when needed. |
 | 3 Dec | 44–52 | Town hall and the Privy one-tap wallet built (SPEC-TOWNHALL-PRIVY.md, v14 island). Records read from Phoenix for Live and from this device for Paper. The wallet interface signs only, because the engine simulates and sends. Checked with a public trader's history, a Paper trade and a fake one-tap wallet that refuses to sign. NOT yet done: real Privy sign-in and one-tap trade (needs `NEXT_PUBLIC_PRIVY_APP_ID`), and the Live check with Solflare (step 49). Left out: buying with a card. |
 | 3 Dec | Phone | Coins panel folds into a floating button; the trade panel folds to the trade, a chart icon and the storefront total; two fingers rotate the island; the trade panel slides open and closed |
 | 3 Dec | Help | Added wind, stampedes, rival crews, crew changes, the lookout and the World; toll entry names the Bazaar fee |

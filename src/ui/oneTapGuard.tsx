@@ -7,7 +7,6 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { PhoenixRecords } from "@/records/phoenix";
 import { gameStore, useGameStore, warnedLive } from "@/store/gameStore";
 import { showToast } from "@/store/uiStore";
 
@@ -92,13 +91,14 @@ export function OneTapWatch() {
   useEffect(() => {
     if (!on || !address || !(loss > 0)) return;
     const read = async () => {
+      const { PhoenixRecords } = await import("@/records/phoenix");
       const { rows } = await new PhoenixRecords(address).trades(undefined, true), today = dayOf(Date.now());
       const net = rows.filter((t) => dayOf(t.closedAt) === today).reduce((s, t) => s + t.netResultUsdc, 0);
       if (net < -loss && guardStore.getState().lostDay !== today) guardStore.setState({ lostDay: today });
     };
     const go = () => void read().catch(() => {});
     go();
-    const soon = setTimeout(go, 8000), t = setInterval(go, 120_000); // Phoenix lists a closed trade a few seconds later
+    const soon = setTimeout(go, 8000), t = setInterval(() => document.hidden || go(), 120_000); // Phoenix lists a closed trade a few seconds later
     return () => {
       clearTimeout(soon);
       clearInterval(t);
@@ -163,7 +163,7 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & Act & { 
 export function TapButton({ risk, onAct, children, className = "", disabled, ...rest }: Props) {
   const guarded = useGameStore((s) => s.oneTap && s.mode === "live");
   const atMarket = useGameStore((s) => (s.engine?.marketUsdc ?? 0) + (s.engine?.position ? s.engine.position.collateralUsdc + s.engine.position.addedMarginUsdc : 0));
-  const g = useStore(guardStore);
+  const limits = useStore(guardStore, (s) => s.limits), paused = useStore(guardStore, (s) => s.paused), lostDay = useStore(guardStore, (s) => s.lostDay);
   const [firing, setFiring] = useState(false), busy = useRef(false);
   const [today, setToday] = useState("");
   useEffect(() => {
@@ -172,11 +172,11 @@ export function TapButton({ risk, onAct, children, className = "", disabled, ...
     const t = setInterval(set, 60_000);
     return () => clearInterval(t);
   }, []);
-  const why = guarded ? holdReason({ risk }, g, atMarket, today) : null;
+  const why = guarded ? holdReason({ risk }, { limits, paused, lostDay }, atMarket, today) : null;
   const fire = () => {
     if (busy.current || disabled) return;
     if (guarded && !warnedLive()) return gameStore.setState({ liveWarning: true });
-    if (g.paused) guardStore.setState({ paused: false });
+    if (paused) guardStore.setState({ paused: false });
     busy.current = true;
     setFiring(true);
     void Promise.resolve(onAct()).finally(() => {

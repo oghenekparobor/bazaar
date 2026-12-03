@@ -16,7 +16,6 @@ import { FARMS } from "@/game/farms";
 import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type FarmView } from "@/game/mapping";
 import { noteMargin, saveNote, startNotes } from "@/records/notes";
 import { writeEvent } from "@/records/paper";
-import { PhoenixRecords } from "@/records/phoenix";
 import type { WalletSource } from "@/wallet/types";
 import { showToast } from "./uiStore";
 import { worldStore } from "./worldStore";
@@ -465,8 +464,8 @@ function noteEnding(address: string, was: Position, e: Ending) {
     netUsdc: e.net,
   };
   saveNote(address, note);
-  const records = new PhoenixRecords(address);
   const settle = async () => {
+    const records = new (await import("@/records/phoenix")).PhoenixRecords(address);
     for (let i = 0; i < 4; i++) {
       await new Promise((r) => setTimeout(r, 2500 * (i + 1)));
       const t = await records.justClosed(was.good, was.side, e.at).catch(() => null);
@@ -477,7 +476,7 @@ function noteEnding(address: string, was: Position, e: Ending) {
       return;
     }
   };
-  void settle();
+  void settle().catch(() => {}); // the summary keeps the engine's own figures
 }
 
 const sg = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;

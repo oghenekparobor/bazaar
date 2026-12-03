@@ -22,15 +22,25 @@ export async function readBalances(address: string): Promise<Balances> {
   return { sol: sol.value / 1e9, usdc: tokens.value.reduce((s, t) => s + (t.account.data.parsed.info.tokenAmount.uiAmount ?? 0), 0) };
 }
 
-/** Re-read every `everyMs` while mounted. null: not known yet (a failed read keeps the last answer). */
+const recent = new Map<string, { at: number; read: Promise<Balances> }>();
+/** Several places show the same wallet: they share one read. */
+function shared(address: string): Promise<Balances> {
+  const hit = recent.get(address);
+  if (hit && Date.now() - hit.at < 4000) return hit.read;
+  const read = readBalances(address);
+  recent.set(address, { at: Date.now(), read });
+  return read;
+}
+
+/** Re-read every `everyMs` while mounted and the tab is visible. null: not known yet (a failed read keeps the last answer). */
 export function useBalances(address: string | null, everyMs: number): Balances | null {
   const [got, setGot] = useState<{ address: string; b: Balances } | null>(null);
   useEffect(() => {
     if (!address) return;
     let live = true;
-    const read = () => void readBalances(address).then((b) => live && setGot({ address, b }), () => {});
+    const read = () => void shared(address).then((b) => live && setGot({ address, b }), () => {});
     read();
-    const t = setInterval(read, everyMs);
+    const t = setInterval(() => document.hidden || read(), everyMs);
     return () => {
       live = false;
       clearInterval(t);

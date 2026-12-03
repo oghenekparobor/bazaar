@@ -342,7 +342,7 @@ function ListTab({ tab, table, records, live }: { tab: keyof typeof TABLES; tabl
               ));
               const cls = "grid w-full items-center gap-2 border-b-2 border-[#e6d3a6] px-2.5 py-2 text-left text-[13px]", style = { gridTemplateColumns: table.cols, background: burned ? "#f6d6cf" : undefined };
               return (
-                <div key={r.id}>
+                <div key={r.id} className="[contain-intrinsic-size:auto_38px] [content-visibility:auto]">
                   {can ? (
                     <button role="row" aria-expanded={on} className={`${cls} hover:bg-[#f4ead0]`} style={style} onClick={() => setOpen(on ? null : r.id)}>
                       {cells}

@@ -205,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | Help | Added wind, stampedes, rival crews, crew changes, the lookout and the World; toll entry names the Bazaar fee |
 | 3 Dec | Analytics | Vercel Analytics added to every page |
 | 3 Dec | Speed | Island frame 70 ms to 15 ms (tinted trees, foam and terrain drawn from decoded bitmaps). Phoenix SDK and chart library load only when needed. Sprites in lossless WebP, cached by the browser. World page: skeletons, data requested before the code loads, off-screen cards not drawn. Timeouts on outside reads |
 | 3 Dec | R53 | Builder route facts, read from mainnet without sending anything: ordinary accounts can be routed, one wallet approval, rate cap 10 bps, rate can be changed later. Market fills report the exchange fee alone; stop-loss and take-profit fills report both fees as one number |

@@ -20,6 +20,8 @@ export interface UiStore {
   guard: "stop" | "tp" | "fence";
   /** Phones: ledger folded out. */
   expanded: boolean;
+  /** Desktop trade bar folded to one line. */
+  folded: boolean;
   toast: Toast | null;
   /** First visit: the Market Day intro. */
   onboard: boolean;
@@ -34,6 +36,7 @@ export const uiStore = createStore<UiStore>()((set) => ({
   loadDir: "in",
   guard: "stop",
   expanded: false,
+  folded: false,
   toast: null,
   onboard: false,
   open: (sheet) => set({ sheet }),

@@ -678,7 +678,7 @@ function HelpSheet() {
           </div>
         ))}
         <div className="mt-3 bg-[#161c2e] px-3 py-2.5 text-[13px] leading-relaxed text-[#fff6e3]">
-          Drag to move around. Pinch, scroll or use + / − to zoom. Q and E rotate. Double-tap to zoom in. Tap the lookout to see everything.
+          Drag to move around. Pinch, scroll or use + / − to zoom. Twist two fingers to rotate, or press Q and E. Double-tap to zoom in. Tap the lookout to see everything.
         </div>
         <button className="md-btn mt-2.5 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.setState({ onboard: true, sheet: null })}>
           Replay intro

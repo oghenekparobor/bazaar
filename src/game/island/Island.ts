@@ -201,6 +201,9 @@ function still(cv: HTMLCanvasElement, done: (im: ImageBitmap) => void) {
   cv.toBlob((b) => b && createImageBitmap(b).then(done, () => {}));
 }
 
+/** Radians two fingers must twist before the island turns. */
+const TWIST_FROM = 0.1;
+
 export class Island {
   // --- camera ---
   cam = { x: 0, y: 0, s: 1 };
@@ -210,7 +213,7 @@ export class Island {
   private dragged = false;
   private ptrs = new Map<number, { x: number; y: number }>();
   private g: { sx: number; sy: number; cam: Island["cam"] } | null = null;
-  private pz: { d: number; mx: number; my: number; cam: Island["cam"] } | null = null;
+  private pz: { d: number; mx: number; my: number; cam: Island["cam"]; angle: number; th: number } | null = null;
   private ar = 0;
   private fst: ReturnType<typeof setTimeout> | null = null;
 
@@ -388,7 +391,7 @@ export class Island {
         }
     const r = narrow ? [mx + (Mx - mx) * 0.18, my + (My - my) * 0.22, Mx - (Mx - mx) * 0.12, My] : [mx - 10, my - 150, Mx + 10, My + 60];
     const hp = !!this.getView().position;
-    const top = narrow ? 128 : 76, bot = this.hudBottom(narrow ? (hp ? 170 : 100) : hp ? 224 : 120), left = narrow ? 12 : 68;
+    const top = 76, bot = this.hudBottom(narrow ? 100 : hp ? 224 : 120), left = narrow ? 12 : 68;
     const aw = vw - left - 12, ah = Math.max(100, vh - top - bot);
     const s = Math.min(aw / (r[2] - r[0]), ah / (r[3] - r[1]));
     const tgt = { s, x: left + (aw - (r[2] - r[0]) * s) / 2 - r[0] * s, y: top + (ah - (r[3] - r[1]) * s) / 2 - r[1] * s };
@@ -402,13 +405,13 @@ export class Island {
     this.fst = setTimeout(() => {
       const vw = window.innerWidth, vh = window.innerHeight, narrow = vw < 720;
       const q0 = this.ground(x, y), wx = q0[0], wy = q0[1] - 60, sc = Math.max(this.cam.s, narrow ? 0.8 : 0.95);
-      const top = narrow ? 128 : 76;
+      const top = 76;
       let cx = vw / 2, cy = vh / 2, s2 = sc;
       if (sheetOpen) {
         cx = narrow ? vw / 2 : (vw - 400) / 2 + 34;
         cy = narrow ? vh * 0.17 : (top + vh) / 2;
       } else {
-        const bot = Math.max(top + 120, vh - this.hudBottom(narrow ? 170 : 224));
+        const bot = Math.max(top + 120, vh - this.hudBottom(narrow ? 100 : 224));
         cy = (top + bot) / 2;
         s2 = Math.max(0.35, Math.min(sc, (bot - top) / 330));
       }
@@ -460,7 +463,7 @@ export class Island {
       this.g = { sx: e.clientX, sy: e.clientY, cam: { ...this.cam } };
     } else if (this.ptrs.size === 2) {
       const [a, b] = [...this.ptrs.values()];
-      this.pz = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, cam: { ...this.cam } };
+      this.pz = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, cam: { ...this.cam }, angle: Math.atan2(b.y - a.y, b.x - a.x), th: this.thT ?? this.th };
       this.dragged = true;
       this.touched = true;
     }
@@ -481,6 +484,10 @@ export class Island {
       const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const s = this.clampS((c.s * d) / this.pz.d), wx = (this.pz.mx - c.x) / c.s, wy = (this.pz.my - c.y) / c.s;
       this.setCam({ s, x: mx - wx * s, y: my - wy * s });
+      // Twisting the fingers turns the island with them, past a small angle so a plain pinch does not.
+      const turn = Math.atan2(b.y - a.y, b.x - a.x) - this.pz.angle, by = Math.atan2(Math.sin(turn), Math.cos(turn));
+      const past = Math.sign(by) * Math.max(0, Math.abs(by) - TWIST_FROM);
+      if (past) this.thT = Math.max(-ROT, Math.min(ROT, this.pz.th + past));
     }
   };
   private onUp = (e: PointerEvent) => {

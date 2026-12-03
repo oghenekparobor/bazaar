@@ -205,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | Phone | Coins panel folds into a floating button; the trade panel folds to the trade, a chart icon and the storefront total; two fingers rotate the island; the trade panel slides open and closed |
 | 3 Dec | Help | Added wind, stampedes, rival crews, crew changes, the lookout and the World; toll entry names the Bazaar fee |
 | 3 Dec | Analytics | Vercel Analytics added to every page |
 | 3 Dec | Speed | Island frame 70 ms to 15 ms (tinted trees, foam and terrain drawn from decoded bitmaps). Phoenix SDK and chart library load only when needed. Sprites in lossless WebP, cached by the browser. World page: skeletons, data requested before the code loads, off-screen cards not drawn. Timeouts on outside reads |

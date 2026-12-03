@@ -12,7 +12,7 @@ import { gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { openGuard, pickFarm } from "./actions";
-import { useNarrow } from "./Chrome";
+import { Chevron, useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, lite, pc, sg, sgs, short } from "./format";
 import { useRainLine } from "./liquidity";
 import { crowdReason, useWindLine } from "./weather";
@@ -92,7 +92,8 @@ export function BottomHud() {
 
 type V = NonNullable<ReturnType<typeof usePositionView>>;
 
-function Tabs({ v, children }: { v: V; children?: ReactNode }) {
+/** brief: phones, folded. The total already shows the result, so the tab says what the trade is. */
+function Tabs({ v, brief, icon, children }: { v: V; brief?: boolean; icon?: boolean; children?: ReactNode }) {
   const from = useWorld((s) => s.copiedFrom);
   return (
     <>
@@ -102,15 +103,25 @@ function Tabs({ v, children }: { v: V; children?: ReactNode }) {
           <span className="whitespace-nowrap text-sm font-bold">
             {v.f.produce} · {v.p.good}
           </span>
-          <span className="whitespace-nowrap text-xs font-semibold" style={{ color: dark(v.p.netPnl) }}>
-            {v.pnl}
+          <span className="whitespace-nowrap text-xs font-semibold" style={brief ? undefined : { color: dark(v.p.netPnl) }}>
+            {brief ? `${v.p.side} ×${v.p.leverage}` : v.pnl}
           </span>
         </span>
       </div>
-      <button className="md-btn min-h-11 flex-none px-3 text-sm font-bold" onClick={() => gameStore.getState().setWatchtower(true, v.p.good)}>
-        Chart
+      <button
+        className={`md-btn flex min-h-11 flex-none items-center justify-center text-sm font-bold ${icon ? "w-11" : "px-3"}`}
+        aria-label="Price chart"
+        onClick={() => gameStore.getState().setWatchtower(true, v.p.good)}
+      >
+        {icon ? (
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+            <path d="M4 3h2v3h2v8H6v3H4v-3H2V6h2zM14 2h2v2h2v7h-2v4h-2v-4h-2V4h2z" />
+          </svg>
+        ) : (
+          "Chart"
+        )}
       </button>
-      {from && from.good === v.p.good && from.side === v.p.side && <span className="whitespace-nowrap px-1 text-xs text-[#f2c14e]">Copied from {short(from.authority)}</span>}
+      {!brief && from && from.good === v.p.good && from.side === v.p.side && <span className="whitespace-nowrap px-1 text-xs text-[#f2c14e]">Copied from {short(from.authority)}</span>}
       {children}
       <button
         onClick={() => uiStore.getState().open("shop")}
@@ -161,13 +172,25 @@ function PackUp({ v, className }: { v: V; className: string }) {
   );
 }
 
+/** Slides its content open and closed. Closed content stays in the page but cannot be tapped or focused. */
+function Fold({ open, className, children }: { open: boolean; className?: string; children: ReactNode }) {
+  return (
+    <div
+      inert={!open}
+      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"} ${className ?? ""}`}
+    >
+      <div className="min-h-0 min-w-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
 function LedgerWide({ v }: { v: V }) {
   const folded = useUi((s) => s.folded);
   const col = "flex flex-col gap-px";
   return (
     <div className="pointer-events-none absolute bottom-3 left-[68px] right-3 z-[2] flex justify-center">
       <div data-hudb="1" className="pointer-events-auto flex w-full max-w-[1160px] flex-wrap items-center text-[#fff6e3]" style={{ background: "#161c2e", border: "3px solid #161c2e", borderRadius: 14, boxShadow: "0 6px 0 rgba(0,0,0,.25)" }}>
-        <div className={`flex flex-[1_1_100%] items-center gap-2 overflow-x-auto p-1.5 ${folded ? "" : "border-b-2 border-[#26304a]"}`}>
+        <div className="flex flex-[1_1_100%] items-center gap-2 overflow-x-auto p-1.5">
           <Tabs v={v}>
             {folded && (
               <span className="flex min-w-0 flex-col px-2 leading-tight">
@@ -186,13 +209,11 @@ function LedgerWide({ v }: { v: V }) {
             title={folded ? "Show trade details" : "Hide trade details"}
             onClick={() => uiStore.setState({ folded: !folded })}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden className={folded ? "rotate-180" : ""}>
-              <path d="M2 5l6 6 6-6" />
-            </svg>
+            <Chevron up={folded} />
           </button>
         </div>
-        {!folded && (
-          <>
+        <Fold open={!folded} className="flex-[1_1_100%]">
+          <div className="flex flex-wrap items-center border-t-2 border-[#26304a]">
             <div className="flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-3.5">
               <div className="flex flex-wrap items-start gap-x-7 gap-y-3">
               <div className={col}>
@@ -248,8 +269,8 @@ function LedgerWide({ v }: { v: V }) {
               <GuardButtons v={v} className="flex min-h-[70px] min-w-[104px] flex-col items-center justify-center px-2 pb-1.5 leading-tight" />
               <PackUp v={v} className="flex min-h-[70px] min-w-28 flex-col items-center justify-center leading-tight" />
             </div>
-          </>
-        )}
+          </div>
+        </Fold>
       </div>
     </div>
   );
@@ -291,17 +312,19 @@ function RiskBar({ v }: { v: V }) {
 
 function LedgerNarrow({ v }: { v: V }) {
   const expanded = useUi((s) => s.expanded);
-  const toggle = () => uiStore.setState({ expanded: !expanded });
+  const toggle = () => uiStore.setState({ expanded: !expanded, purse: false });
   return (
-    <div data-hudb="1" className="absolute inset-x-0 bottom-0 z-[2] px-3.5 pt-1 text-[#fff6e3]" style={{ background: "#161c2e", paddingBottom: "calc(12px + env(safe-area-inset-bottom))", boxShadow: "0 -4px 0 rgba(0,0,0,.2)" }}>
-      <div onClick={toggle} className="flex cursor-pointer justify-center pb-2 pt-1.5">
-        <div className="h-[5px] w-11 bg-[#3d4a6b]" />
+    <div data-hudb="1" className="absolute inset-x-0 bottom-0 z-[2] max-h-[calc(100dvh-72px)] overflow-y-auto px-3.5 pt-1 text-[#fff6e3]" style={{ background: "#161c2e", paddingBottom: "calc(12px + env(safe-area-inset-bottom))", boxShadow: "0 -4px 0 rgba(0,0,0,.2)" }}>
+      <button onClick={toggle} aria-expanded={expanded} aria-label={expanded ? "Hide trade details" : "Show trade details"} className="-mt-1 flex h-8 w-full items-center justify-center text-[#b8c4d6]">
+        <Chevron up={!expanded} />
+      </button>
+      <div className="-mx-3.5 flex items-stretch gap-2 overflow-x-auto px-3.5">
+        <Tabs v={v} icon brief={!expanded} />
       </div>
-      <div className="-mx-3.5 mb-2.5 flex items-stretch gap-1 overflow-x-auto border-b-2 border-[#26304a] px-3.5 pb-2">
-        <Tabs v={v} />
-      </div>
+      <Fold open={expanded}>
+        <div className="mt-2.5 border-t-2 border-[#26304a] pb-1 pt-2.5">
       <div className="flex items-center gap-3">
-        <div onClick={toggle} className="min-w-0 flex-1 cursor-pointer">
+        <div className="min-w-0 flex-1">
           <div className="md-label truncate text-[11px] text-[#b8c4d6]">
             {v.f.produce} · {v.p.good} · {v.crates} ({v.p.side}) ×{v.p.leverage}
           </div>
@@ -314,13 +337,11 @@ function LedgerNarrow({ v }: { v: V }) {
             </span>
           </div>
           <div className="text-[12px] text-[#a3afc4]">
-            <Costs v={v} /> · {expanded ? "tap to fold" : "tap for details"}
+            <Costs v={v} />
           </div>
         </div>
         <PackUp v={v} className="flex min-h-[54px] min-w-24 flex-none flex-col items-center justify-center leading-tight" />
       </div>
-      {expanded && (
-        <>
           <div className="mt-3 grid grid-cols-3 gap-2.5 border-t-2 border-[#26304a] pt-3">
             {[
               ["Load × stack", v.load, "margin × lev."],
@@ -347,8 +368,8 @@ function LedgerNarrow({ v }: { v: V }) {
           <div className="mt-3 grid grid-cols-2 gap-2">
             <GuardButtons v={v} className="flex min-h-[64px] flex-col items-center justify-center pb-1.5 leading-tight" />
           </div>
-        </>
-      )}
+        </div>
+      </Fold>
     </div>
   );
 }

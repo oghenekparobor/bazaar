@@ -18,7 +18,6 @@ export { short };
 
 export function TopBar() {
   const mode = useGameStore((s) => s.mode);
-  const engine = useGameStore((s) => s.engine);
   const address = useGameStore((s) => s.walletAddress);
   const locked = useGameStore((s) => s.crew.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
   const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
@@ -60,39 +59,7 @@ export function TopBar() {
         </button>
       </div>
 
-      <div className="md-panel pointer-events-auto order-3 flex min-w-0 flex-[1_1_100%] items-center justify-between gap-3 py-1 pl-3 pr-1 min-[720px]:order-none min-[720px]:flex-[0_1_auto]">
-        {engine ? (
-          <>
-            <div className="flex min-w-0 gap-4">
-              <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("out")}>
-                <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins at home</span>
-                <span className="whitespace-nowrap text-lg font-bold leading-tight">
-                  {fu(engine.walletUsdc)} <span className="text-[12px] font-medium">USDC</span>
-                </span>
-                <span className="text-[12px] text-[#5f5140]">wallet</span>
-              </button>
-              <div className="w-[3px] bg-[#161c2e] opacity-15" />
-              <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("in")}>
-                <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins at market</span>
-                <span className="whitespace-nowrap text-lg font-bold leading-tight">
-                  {fu(engine.marketUsdc)} <span className="text-[12px] font-medium">USDC</span>
-                </span>
-                <span className="text-[12px] text-[#5f5140]">trading balance</span>
-              </button>
-            </div>
-            <button
-              className="md-btn-gold flex min-h-11 flex-none flex-col items-center justify-center px-3 py-1 leading-tight"
-              disabled={!!engine.busy || (live && !engine.ready)}
-              onClick={() => openLoad("in")}
-            >
-              <span className="text-[15px] font-bold">Load coins</span>
-              <span className="text-[11px]">deposit</span>
-            </button>
-          </>
-        ) : (
-          <div className="py-2 pr-3 text-sm font-semibold text-[#a8322a]">{live && !address ? "Connect a wallet to trade with real USDC." : "Loading the market…"}</div>
-        )}
-      </div>
+      <Purse />
 
       <div className="pointer-events-auto flex items-center gap-2">
         {simulated && <span className="md-label bg-fuchsia-700 px-2 py-1 text-[11px] text-white">Simulated price</span>}
@@ -111,6 +78,69 @@ export function TopBar() {
     </div>
   );
 }
+
+/** Both balances and Load coins. On phones: a floating coin button until it is tapped. */
+function Purse() {
+  const engine = useGameStore((s) => s.engine);
+  const waiting = useGameStore((s) => s.mode === "live" && !s.walletAddress);
+  const open = useUi((s) => s.purse);
+  const details = useUi((s) => s.expanded);
+  const narrow = useNarrow();
+  const toggle = () => uiStore.setState({ purse: !open });
+  if (!engine)
+    return (
+      <div className="md-panel order-3 flex-[1_1_100%] px-3 py-3 text-sm font-semibold text-[#a8322a] min-[720px]:order-none min-[720px]:flex-[0_1_auto]">
+        {waiting ? "Connect a wallet to trade with real USDC." : "Loading the market…"}
+      </div>
+    );
+  if (narrow && details && engine.position) return null; // the trade details need the room
+  if (narrow && !open)
+    return (
+      <div className="order-3 flex flex-[1_1_100%] justify-end">
+        <button onClick={toggle} aria-expanded={false} aria-label="Show my coins" className="md-btn-gold pointer-events-auto flex h-14 w-14 items-center justify-center !rounded-full">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small pixel sprite the island has already loaded */}
+          <img src="/assets/ts/G.webp" alt="" className="pointer-events-none h-12 w-12 scale-[2.1]" style={{ imageRendering: "pixelated" }} />
+        </button>
+      </div>
+    );
+  const balance = (dir: "in" | "out", name: string, usdc: number, term: string) => (
+    <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad(dir)}>
+      <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">{name}</span>
+      <span className="whitespace-nowrap text-lg font-bold leading-tight">
+        {fu(usdc)} <span className="text-[12px] font-medium">USDC</span>
+      </span>
+      <span className="text-[12px] text-[#5f5140]">{term}</span>
+    </button>
+  );
+  return (
+    <div className="md-panel pointer-events-auto order-3 flex min-w-0 flex-[1_1_100%] flex-wrap items-center justify-between gap-x-3 gap-y-2 p-2 pl-3 min-[720px]:order-none min-[720px]:flex-[0_1_auto] min-[720px]:flex-nowrap min-[720px]:py-1 min-[720px]:pr-1">
+      <div className="flex min-w-0 gap-4">
+        {balance("out", "Coins at home", engine.walletUsdc, "wallet")}
+        <div className="w-[3px] bg-[#161c2e] opacity-15" />
+        {balance("in", "Coins at market", engine.marketUsdc, "trading balance")}
+      </div>
+      {narrow && (
+        <button onClick={toggle} aria-expanded aria-label="Hide my coins" className="md-btn flex h-11 w-11 flex-none items-center justify-center">
+          <Chevron up />
+        </button>
+      )}
+      <button
+        className="md-btn-gold flex min-h-11 flex-[1_1_100%] flex-col items-center justify-center px-3 py-1 leading-tight min-[720px]:flex-none"
+        disabled={!!engine.busy || (engine.mode === "live" && !engine.ready)}
+        onClick={() => openLoad("in")}
+      >
+        <span className="text-[15px] font-bold">Load coins</span>
+        <span className="text-[11px]">deposit</span>
+      </button>
+    </div>
+  );
+}
+
+export const Chevron = ({ up }: { up?: boolean }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden className={up ? "rotate-180" : ""}>
+    <path d="M2 5l6 6 6-6" />
+  </svg>
+);
 
 export function CameraButtons() {
   const b = "md-btn flex h-11 w-11 items-center justify-center text-2xl font-bold leading-none";
@@ -148,13 +178,18 @@ export function LiveFrame() {
   return live ? <div className="pointer-events-none absolute inset-0 z-[6]" style={{ border: "5px solid #d42a1f" }} aria-hidden /> : null;
 }
 
+/** Messages sit under the top bar, and on phones under the coins panel while it is open. */
+function useMessageTop() {
+  const narrow = useNarrow(), purse = useUi((u) => u.purse);
+  return narrow ? (purse ? 212 : 132) : 80;
+}
+
 /** Wallet or chain working, and plain-language errors from the engine. */
 export function StatusLines() {
   const busy = useGameStore((s) => s.engine?.busy ?? null);
   const error = useGameStore((s) => s.engine?.error ?? null);
   const atGate = useGameStore((s) => !!s.opening || s.engine?.busy === "Filling your order" || s.engine?.busy === "Packing up");
-  const narrow = useNarrow();
-  const top = narrow ? 132 : 80;
+  const top = useMessageTop();
   return (
     <>
       {busy && (
@@ -191,14 +226,16 @@ export function StampedeBanner() {
   const good = useGameStore(focusGood);
   const burst = useGameStore((s) => (good ? burstOf(s, good) : null));
   const side = useGameStore((s) => s.engine?.position?.side);
+  const top = useMessageTop() + 58;
+  const covered = useUi((s) => s.expanded);
   const narrow = useNarrow();
-  if (!good || !burst) return null;
+  if (!good || !burst || (narrow && covered && side)) return null; // phones: the open trade details are there
   const helps = side && (side === "long") === (burst.direction === "up");
   return (
     <div
       role="status"
       className="pointer-events-none absolute left-1/2 z-[6] w-max max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-base font-bold text-[#fff6e3]"
-      style={{ top: narrow ? 190 : 138, border: "3px solid #161c2e", background: !side ? "#161c2e" : helps ? "#1f6e3a" : "#a8322a" }}
+      style={{ top, border: "3px solid #161c2e", background: !side ? "#161c2e" : helps ? "#1f6e3a" : "#a8322a" }}
     >
       Stampede: {FARMS[good].produce.toLowerCase()} {burst.direction} {(burst.movePct * 100).toFixed(1)}% in a minute
     </div>
@@ -208,13 +245,13 @@ export function StampedeBanner() {
 export function ToastLine() {
   const t = useUi((s) => s.toast);
   const sheet = useUi((s) => s.sheet);
-  const wide = !useNarrow();
+  const wide = !useNarrow(), top = useMessageTop();
   if (!t) return null;
   return (
     <div
       key={t.id}
       className="md-panel pointer-events-none absolute z-[7] flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center px-3.5 py-2 text-center"
-      style={{ left: wide && sheet ? "calc((100% - 400px) / 2)" : "50%", top: wide ? 80 : 132 }}
+      style={{ left: wide && sheet ? "calc((100% - 400px) / 2)" : "50%", top }}
     >
       <span className="text-xl font-bold" style={{ color: t.ink }}>
         {t.title}

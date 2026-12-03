@@ -1,7 +1,8 @@
 // The one door to Mixpanel (SPEC-ANALYTICS.md). Nothing else in the app knows about it, and no money figure comes from it.
 // It sends by itself what Mixpanel's own library would: no automatic capture, no session replay, no location lookup.
 const TOKEN = process.env.NEXT_PUBLIC_MIXPANEL_TOKEN || "";
-const URL = "https://api-js.mixpanel.com/track/?ip=0";
+// The project is stored in the EU: the US address would accept events and drop them.
+const URL = "https://api-eu.mixpanel.com/track/?ip=0";
 const SHARE = "bazaar.shareUsage", DEVICE = "bazaar.device";
 
 type Props = Record<string, string | number | boolean | null>;

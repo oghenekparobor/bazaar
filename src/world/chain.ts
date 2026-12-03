@@ -2,40 +2,17 @@
 // Phoenix keeps positions in two places: active traders share one buffer, everyone else's sit in their own account.
 import "server-only";
 import { decodeActiveTraderBuffer, decodeGlobalTraderIndex, decodeTrader } from "@ellipsis-labs/rise";
+import { PHOENIX_PROGRAM, phoenix, rpc } from "@/server/reads";
 import { buildPlots, type MarketInfo, type RawAccount } from "./plots";
 import type { WorldPlot } from "./types";
 
-const API = (process.env.NEXT_PUBLIC_PHOENIX_API_URL || "https://perp-api.phoenix.trade").replace(/\/$/, "");
-const RPC = process.env.HELIUS_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL;
-const PROGRAM = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
 const TRADER_DISCRIMINATOR = "KWFJaW7WcAk=";
 /** Trader account layout: entry count at 224, entries of 40 bytes from 240. */
 const COUNT_AT = 224, ENTRIES_AT = 240, ENTRY = 40, MAX_ENTRIES = 12;
 const CACHE_MS = 60_000;
-/** A read that takes longer than this has failed. */
-const TIMEOUT_MS = 10_000;
 
 type Encoded = { data: [string, string] };
 const bytes = (a: Encoded) => new Uint8Array(Buffer.from(a.data[0], "base64"));
-
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
-  if (!RPC) throw new Error("No Solana RPC is configured.");
-  const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
-  // The URL holds a key: never put it in an error.
-  if (!res.ok) throw new Error(`Solana RPC ${method} failed (HTTP ${res.status}).`);
-  const j = (await res.json()) as { result?: T; error?: { message: string } };
-  if (j.error || j.result === undefined) throw new Error(`Solana RPC ${method} failed: ${j.error?.message ?? "no result"}`);
-  return j.result;
-}
-
-async function api<T>(path: string): Promise<T> {
-  for (let i = 1; ; i++) {
-    const res = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (res.ok) return (await res.json()) as T;
-    if (res.status !== 429 || i > 2) throw new Error(`Phoenix ${path} failed (HTTP ${res.status}).`);
-    await new Promise((r) => setTimeout(r, i * 1000));
-  }
-}
 
 const count = (n: number) => {
   const b = Buffer.alloc(8);
@@ -51,9 +28,9 @@ interface SpotAsset {
 
 async function readPlots(): Promise<WorldPlot[]> {
   const [ex, stats, spot, slot] = await Promise.all([
-    api<{ keys: { globalTraderIndex: string[]; activeTraderBuffer: string[] }; markets: MarketInfo[] }>("/v1/view/exchange"),
-    api<{ markets: { symbol: string; mark_price: number }[] }>("/v1/markets/stats/latest"),
-    api<{ assets: SpotAsset[] }>("/v1/collateral/assets"),
+    phoenix<{ keys: { globalTraderIndex: string[]; activeTraderBuffer: string[] }; markets: MarketInfo[] }>("/v1/view/exchange"),
+    phoenix<{ markets: { symbol: string; mark_price: number }[] }>("/v1/markets/stats/latest"),
+    phoenix<{ assets: SpotAsset[] }>("/v1/collateral/assets"),
     rpc<number>("getSlot", []),
   ]);
   const readAt = Date.now();
@@ -69,7 +46,7 @@ async function readPlots(): Promise<WorldPlot[]> {
   const [shared, ...own] = await Promise.all([
     rpc<{ value: Encoded[] }>("getMultipleAccounts", [[...indexKeys, ...bufferKeys], { encoding: "base64" }]),
     ...Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      rpc<{ pubkey: string; account: Encoded }[]>("getProgramAccounts", [PROGRAM, {
+      rpc<{ pubkey: string; account: Encoded }[]>("getProgramAccounts", [PHOENIX_PROGRAM, {
         encoding: "base64",
         dataSlice: { offset: 0, length: ENTRIES_AT + ENTRY * (i + 1) },
         filters: [

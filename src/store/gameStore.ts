@@ -17,6 +17,7 @@ import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type 
 import { noteMargin, saveNote, startNotes } from "@/records/notes";
 import { writeEvent } from "@/records/paper";
 import type { WalletSource } from "@/wallet/types";
+import { report, reportsFor, startReporter } from "@/analytics/report";
 import { showToast } from "./uiStore";
 import { worldStore } from "./worldStore";
 
@@ -410,6 +411,11 @@ function onEngineState(next: EngineState) {
   if (next.mode === "live" && wallet && !prev?.position && pos && s.opening?.good === pos.good)
     saveNote(wallet.address, { good: pos.good, side: pos.side, openedAt: pos.openedAt, leverage: pos.leverage, stakeUsdc: pos.collateralUsdc, copiedFrom: null });
 
+  if (wallet && next.mode === "live") {
+    const trade = pos ?? prev?.position;
+    report(reportsFor(prev, next, wallet, s.crew.size, trade ? copiedFrom(trade) : null));
+  }
+
   // The position ended (pack up, bell, stop loss or liquidation): record it and walk home.
   const was = prev?.position;
   if (was && !pos && next.lastClose) {
@@ -442,7 +448,7 @@ function onEngineState(next: EngineState) {
 
 /** Who the open trade was copied from, if it was. */
 function copiedFrom(p: Pick<Position, "good" | "side">): string | null {
-  const c = worldStore.getState().copiedFrom;
+  const { copiedFrom: kept, draft } = worldStore.getState(), c = kept ?? draft; // the draft becomes copiedFrom once the order is through
   return c && c.good === p.good && c.side === p.side ? c.authority : null;
 }
 
@@ -619,6 +625,7 @@ export function startGame(): () => void {
     const saved = local()?.getItem(MODE_KEY) === "live" && local()?.getItem(WARNED_KEY) === "1" ? "live" : "paper";
     gameStore.setState({ mode: saved });
     buildEngine();
+    offs.push(startReporter());
     teardown = () => {
       builds++; // drops a Live engine still loading
       clearInterval(ratesTimer);

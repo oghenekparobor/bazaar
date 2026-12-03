@@ -30,6 +30,8 @@ export interface Position {
   slippageUsdc: number; // slippage so far (open fill); already inside unrealizedPnl
   /** Shares closed early. The fields above describe only what is still open. */
   partsClosed?: PartClose[];
+  /** Live, opened in this game: signature of the opening transaction. */
+  tradeId?: string;
 }
 
 /** A share of the position closed while the rest stayed open. */
@@ -60,6 +62,8 @@ export interface FillReceipt {
   slippageBps: number;
   isEstimate: boolean; // true when the fee was computed, not reported
   at: number; // ms
+  /** Live, sent by this game for a trade it opened. */
+  sent?: { signature: string; tradeId: string; kind: "open" | "increase" | "partClose" | "close" };
 }
 
 /** One rent collector visit (funding). The scene plays it once, keyed on `at`. */

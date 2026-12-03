@@ -123,6 +123,8 @@ export class PhoenixEngine implements TradingEngine {
   private route: { traderKey: TraderAddress; rate: number } | null = null;
   /** Builder rate on the order being sent (0: sent plain). */
   private charged = 0;
+  /** Signature of the order being sent, once the network has it. */
+  private sent: string | null = null;
 
   constructor(
     private readonly feed: PriceFeed,
@@ -232,8 +234,10 @@ export class PhoenixEngine implements TradingEngine {
         this.saveRecord(null);
         throw e;
       }
+      const tradeId = this.sent ?? undefined, record = this.loadRecord();
+      if (record) this.saveRecord({ ...record, tradeId });
       this.check(this.state.position != null, "The order did not fill. Nothing was traded; try again.");
-      await this.openReceipt(expected);
+      await this.openReceipt(expected, tradeId);
     });
   }
 
@@ -323,6 +327,7 @@ export class PhoenixEngine implements TradingEngine {
       ...(add ? {} : { orderFlags: OrderFlags.ReduceOnly }),
     });
     await this.sendOrder([await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket })], !add);
+    const signature = this.sent;
     const cur = this.state.position;
     if (!cur) return; // a stop loss, take profit or liquidation closed it meanwhile
     const toLots = (x: number) => Math.round(x * 10 ** m.baseLotsDecimals);
@@ -362,7 +367,7 @@ export class PhoenixEngine implements TradingEngine {
       rentNextAt: r?.rentNextAt ?? at + RENT_VISIT_SEC * 1000,
     });
     this.set({
-      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, exchangeFeeUsdc: exchange, builderFeeUsdc: builder, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at },
+      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, exchangeFeeUsdc: exchange, builderFeeUsdc: builder, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at, sent: signature && p.tradeId ? { signature, tradeId: p.tradeId, kind: add ? "increase" : "partClose" } : undefined },
     });
     await this.refresh();
   }
@@ -448,6 +453,7 @@ export class PhoenixEngine implements TradingEngine {
             slippageBps: manual && ended.exitPrice ? slippageBps(buy, expected, ended.exitPrice) : 0,
             isEstimate: ended.estimate,
             at,
+            sent: this.closing && this.sent && before.tradeId ? { signature: this.sent, tradeId: before.tradeId, kind: "close" } : undefined,
           };
         patch.rent = null;
         this.lastVisit = null;
@@ -545,7 +551,7 @@ export class PhoenixEngine implements TradingEngine {
   // --- costs: fee receipt, rent collector ---
 
   /** After the opening fill: read the real fee and fill price from Phoenix's fills (estimate until they show up). */
-  private async openReceipt(expected: number) {
+  private async openReceipt(expected: number, tradeId: string | undefined) {
     const p = this.state.position;
     if (!p) return;
     let fill: FillInput | null = null;
@@ -582,9 +588,10 @@ export class PhoenixEngine implements TradingEngine {
       slippageBps: slippageBps(buy, expected, fillPrice),
       isEstimate: estimate,
       at: this.now(),
+      sent: tradeId ? { signature: tradeId, tradeId, kind: "open" } : undefined,
     };
     const cur = this.state.position;
-    const position = cur ? { ...cur, feesPaid: usdc6(fee), builderFeesPaid: builder, slippageUsdc: slip, netPnl: netPnl(cur.unrealizedPnl, usdc6(fee), cur.fundingPaid) } : null;
+    const position = cur ? { ...cur, tradeId, feesPaid: usdc6(fee), builderFeesPaid: builder, slippageUsdc: slip, netPnl: netPnl(cur.unrealizedPnl, usdc6(fee), cur.fundingPaid) } : null;
     this.set({ lastFill: receipt, position, rent: position ? this.rentOf(position) : null });
   }
 
@@ -725,6 +732,7 @@ export class PhoenixEngine implements TradingEngine {
   /** Every order goes through here. protects: it closes or guards a position, so it must get through even when the builder route is broken. */
   private async sendOrder(ixs: readonly Instruction[], protects: boolean) {
     this.charged = 0;
+    this.sent = null;
     const limit = buildSetComputeUnitLimitIx(ORDER_COMPUTE_UNITS), plain = [limit, ...ixs];
     const route = this.route, builderAuthority = this.builderAuthority;
     if (!route || !builderAuthority) return this.send(plain);
@@ -791,6 +799,7 @@ export class PhoenixEngine implements TradingEngine {
     const sig = await this.rpc
       .sendTransaction(wire as Parameters<Rpc["sendTransaction"]>[0], { encoding: "base64", preflightCommitment: "confirmed" })
       .send();
+    this.sent = sig;
     await this.confirm(sig);
     await this.settleRefresh();
   }

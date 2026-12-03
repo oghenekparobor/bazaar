@@ -1,0 +1,82 @@
+-- Bazaar's trade log (SPEC-ANALYTICS.md). Paste the whole file into the database's SQL editor and run it once. Running it again changes nothing.
+
+-- Money. One row per wallet and transaction. Verified against the chain.
+create table if not exists fills (
+  signature          text not null,
+  block_time         timestamptz not null,
+  wallet             text not null,
+  wallet_kind        text not null check (wallet_kind in ('external','privy')),
+  good               text not null check (good in ('SOL','BTC','ETH')),
+  side               text not null check (side in ('long','short')),
+  kind               text not null check (kind in ('open','increase','partClose','close')),
+  fill_type          text not null check (fill_type in ('market','limit','stopLoss','takeProfit','liquidation','exchange')),
+  price              numeric(20,6) not null,
+  size               numeric(28,10) not null,
+  notional_usdc      numeric(20,6) not null,
+  exchange_fee_usdc  numeric(20,6) not null default 0,
+  builder_fee_usdc   numeric(20,6) not null default 0,
+  trade_id           text not null,          -- signature of the fill that opened the trade
+  check_level        text not null check (check_level in ('signature','amounts')),
+  source             text not null check (source in ('browser','nightly')),
+  routed             boolean not null default false,   -- carries Bazaar's builder account: certainly sent from Bazaar
+  created_at         timestamptz not null default now(),
+  primary key (signature, wallet)            -- Phoenix can close two players' trades in one transaction
+);
+create index if not exists fills_time on fills (block_time);
+create index if not exists fills_wallet_time on fills (wallet, block_time);
+create index if not exists fills_trade on fills (trade_id);
+
+-- Behaviour. One row per trade. Partly reported by the browser.
+create table if not exists trades (
+  trade_id           text primary key,       -- signature of the opening fill
+  wallet             text not null,
+  wallet_kind        text not null,
+  good               text not null,
+  side               text not null,
+  opened_at          timestamptz not null,
+  ended_at           timestamptz,
+  leverage_at_open   numeric(8,2),
+  workers            smallint,
+  had_stop_loss      boolean not null default false,
+  had_take_profit    boolean not null default false,
+  copied_from        text,
+  ending             text check (ending in ('packedUp','takeProfit','stopLoss','liquidated','exchange')),
+  ending_confirmed   boolean not null default false,   -- true once the nightly check agrees
+  updated_at         timestamptz not null default now()
+);
+create index if not exists trades_wallet on trades (wallet, opened_at);
+create index if not exists trades_ended on trades (ended_at);
+
+-- Where the nightly check has got to, per wallet.
+create table if not exists wallet_sync (
+  wallet             text primary key,
+  first_seen         timestamptz not null default now(),
+  last_synced_at     timestamptz
+);
+
+-- Admin sign-in.
+create table if not exists admin_nonces (
+  nonce              text primary key,
+  wallet             text not null,
+  expires_at         timestamptz not null,
+  used               boolean not null default false
+);
+create table if not exists admin_logins (
+  id                 bigserial primary key,
+  wallet             text not null,
+  ok                 boolean not null,
+  signed             boolean not null,       -- the wallet really signed: anyone can type in an address
+  at                 timestamptz not null default now()
+);
+create index if not exists admin_logins_wallet on admin_logins (wallet, at);
+
+-- What Flight actually paid, typed in by the admin.
+create table if not exists fee_receipts (
+  id                 bigserial primary key,
+  period_start       date not null,
+  period_end         date not null,
+  received_usdc      numeric(20,6) not null,
+  note               text,
+  entered_by         text not null,
+  entered_at         timestamptz not null default now()
+);

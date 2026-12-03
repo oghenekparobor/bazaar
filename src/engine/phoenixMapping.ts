@@ -51,6 +51,8 @@ export interface LiveOpenRecord {
   rentLastAt?: number;
   rentNextAt?: number;
   partsClosed?: PartClose[];
+  /** Signature of the opening transaction. */
+  tradeId?: string;
 }
 
 export interface SnapshotPositionInput {
@@ -107,6 +109,7 @@ export function toPosition(
     netPnl: netPnl(unrealizedPnl, feesPaid, fundingPaid),
     slippageUsdc: record?.slippageUsdc ?? 0,
     partsClosed: record?.partsClosed,
+    tradeId: record?.tradeId,
   };
 }
 

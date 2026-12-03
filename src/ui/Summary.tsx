@@ -12,7 +12,7 @@ import { dark, fa, fu, sg, sgs } from "./market/format";
 /** guards: "Bulls" on a long, "Bears" on a short. */
 type Copy = Record<Ending["reason"], (guards: string) => string>;
 
-const TITLE: Copy = {
+export const TITLE: Copy = {
   manual: () => "Packed up",
   bell: () => "The shield held",
   stopLoss: (g) => `${g} held the line`,

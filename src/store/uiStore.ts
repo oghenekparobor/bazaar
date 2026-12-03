@@ -19,6 +19,8 @@ export interface UiStore {
   loadDir: "in" | "out";
   /** Guard sheet tab. */
   guard: "stop" | "tp" | "fence" | "crew";
+  /** The Town hall (all records) is open. */
+  hall: boolean;
   /** Phones: the coins panel is open (otherwise a floating button). */
   purse: boolean;
   /** Phones: ledger folded out. */
@@ -40,6 +42,7 @@ export const uiStore = createStore<UiStore>()((set) => ({
   sheet: null,
   loadDir: "in",
   guard: "stop",
+  hall: false,
   purse: false,
   expanded: false,
   folded: false,

@@ -2,9 +2,9 @@
 
 // First-visit intro (Market Day design): three steps, then Paper or Connect wallet.
 
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useEffect } from "react";
 import { gameStore } from "@/store/gameStore";
+import { useConnect } from "./Chrome";
 import { finishIntro, initIntro, showToast, useUi } from "@/store/uiStore";
 
 const STEPS = [
@@ -15,7 +15,7 @@ const STEPS = [
 
 export function Intro() {
   const open = useUi((s) => s.onboard);
-  const { setVisible } = useWalletModal();
+  const openConnect = useConnect();
   useEffect(() => initIntro(), []);
   if (!open) return null;
 
@@ -26,7 +26,7 @@ export function Intro() {
   };
   const connect = () => {
     finishIntro();
-    setVisible(true);
+    openConnect();
   };
 
   return (

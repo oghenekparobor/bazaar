@@ -120,6 +120,7 @@ export function IslandView() {
           {FARM_ORDER.map((g) => (
             <Hit key={g} x={FARMS[g].x * 4} y={FARMS[g].y * 4 + 30} w={300} h={210} title={`${FARMS[g].name} · ${g}`} onClick={tap(() => pickFarm(g))} />
           ))}
+          <Hit {...SPOTS.hall} title="Town hall · all your records" onClick={tap(() => uiStore.setState({ hall: true, sheet: null }))} />
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
           <Hit {...SPOTS.chest} title="Market chest · trading balance" onClick={tap(() => openLoad("in"))} />
           <Hit {...SPOTS.shop} title="Storefront · all positions" onClick={tap(() => uiStore.getState().open("shop"))} />
@@ -165,6 +166,17 @@ function Labels() {
         <span className="text-[13px] font-semibold">{engine ? fu(engine.marketUsdc) : "—"}</span>
         <span className="text-[11px] text-[#b8c4d6]">trading balance</span>
       </div>
+      <button
+        data-wx="-216"
+        data-wy="110"
+        data-oy="8"
+        className={`${dot} pointer-events-auto flex cursor-pointer flex-col items-center leading-tight`}
+        style={{ background: "#f2c14e", color: "#161c2e", border: "3px solid #161c2e", padding: "4px 12px" }}
+        onClick={() => uiStore.setState({ hall: true, sheet: null })}
+      >
+        <span className="md-label text-[12px]">Town hall</span>
+        <span className="whitespace-nowrap text-[11px]">all your records</span>
+      </button>
       <button
         data-wx="-160"
         data-wy="215"

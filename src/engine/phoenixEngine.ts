@@ -12,7 +12,7 @@
 // State comes from the Phoenix trader snapshot (polled) plus the live mark from the price feed.
 
 import { phoenixFetch } from "@/lib/phoenixFetch";
-import { VersionedTransaction } from "@solana/web3.js";
+import type { WalletSource } from "@/wallet/types";
 import { legacyMargin } from "./legacy";
 import {
   AccountRole,
@@ -67,12 +67,6 @@ import { checkGuards } from "./guards";
 import { grown, shrunk, sumParts } from "./resize";
 import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
 import { GOODS, type CloseReason, type EngineState, type FillReceipt, type Good, type OpenParams, type Position, type PriceFeed, type RentState, type TradingEngine } from "./types";
-
-/** What the engine needs from the connected wallet. The React layer adapts wallet-adapter to this. */
-export interface WalletPort {
-  address: string;
-  signTransaction(tx: VersionedTransaction): Promise<VersionedTransaction>;
-}
 
 export interface PhoenixEngineOptions {
   apiUrl?: string;
@@ -132,7 +126,7 @@ export class PhoenixEngine implements TradingEngine {
 
   constructor(
     private readonly feed: PriceFeed,
-    private readonly wallet: WalletPort,
+    private readonly wallet: Pick<WalletSource, "address" | "oneTap" | "signTransaction">,
     opts: PhoenixEngineOptions,
   ) {
     this.apiUrl = opts.apiUrl ?? "https://perp-api.phoenix.trade";
@@ -176,7 +170,7 @@ export class PhoenixEngine implements TradingEngine {
       this.check(usdc <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc)} USDC at home.`);
       if (this.registered === false) {
         // First-time setup: Phoenix creates the trading account. Separate approval, Phoenix submits it.
-        this.set({ busy: "First-time setup: approve 1 of 2 in your wallet" });
+        this.set({ busy: this.wallet.oneTap ? "First-time setup: opening your trading account" : "First-time setup: approve 1 of 2 in your wallet" });
         const built = await this.client.api
           .exchange()
           .buildRegisterIxs({ traderAuthority: this.authority, txFeePayer: this.authority, maxPositions: 32 });
@@ -192,7 +186,7 @@ export class PhoenixEngine implements TradingEngine {
         });
         await this.confirm(sent.signature);
         this.registered = true;
-        this.set({ busy: "Approve 2 of 2: move the coins to market" });
+        this.set({ busy: this.wallet.oneTap ? "Moving the coins to market" : "Approve 2 of 2: move the coins to market" });
       }
       const { instructions } = await this.client.ixs.buildDepositIxs({ authority: this.authority, amount: toMicro(usdc) });
       await this.send(instructions);
@@ -755,7 +749,7 @@ export class PhoenixEngine implements TradingEngine {
       simulate: (tx) => this.simulate(tx),
       send: (tx, charged) => {
         this.charged = charged ? route.rate : 0;
-        if (tries++) this.set({ busy: "Approve once more: the first try did not go through" });
+        if (tries++) this.set({ busy: this.wallet.oneTap ? "Trying again: the first try did not go through" : "Approve once more: the first try did not go through" });
         return this.send(tx);
       },
       failedForSure: (e) => e instanceof FailedOnChain || isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE),
@@ -786,9 +780,8 @@ export class PhoenixEngine implements TradingEngine {
   /** Have the wallet sign. Returns base64 wire bytes. */
   private async sign(ixs: readonly Instruction[]): Promise<string> {
     const unsigned = await this.compile(ixs);
-    if (!this.state.busy?.startsWith("Approve") && !this.state.busy?.startsWith("First-time")) this.set({ busy: "Waiting for your wallet…" });
-    const signed = await this.wallet.signTransaction(VersionedTransaction.deserialize(new Uint8Array(unsigned)));
-    return bytesToBase64(signed.serialize());
+    if (!this.wallet.oneTap && !this.state.busy?.startsWith("Approve") && !this.state.busy?.startsWith("First-time")) this.set({ busy: "Waiting for your wallet…" });
+    return bytesToBase64(await this.wallet.signTransaction(new Uint8Array(unsigned)));
   }
 
   /** Sign, send, wait for confirmation, then re-read Phoenix so the scene changes only after the chain did. */

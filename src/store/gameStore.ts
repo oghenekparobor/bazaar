@@ -6,16 +6,20 @@ import { createStore } from "zustand/vanilla";
 import { PAPER_TAKER_FEE, bellAt, effectiveLeverage, slippageUsdc, stopLossFor } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
-import type { WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PartClose, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PartClose, type Position, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
 import { VolatilityTracker, baselineOf, type Volatility, type VolatilityLevel } from "@/engine/volatility";
 import { BUILDER } from "@/engine/builder";
 import { sumParts } from "@/engine/resize";
 import { RPC_URL } from "@/ui/rpc";
 import { FARMS } from "@/game/farms";
 import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type FarmView } from "@/game/mapping";
+import { noteMargin, saveNote, startNotes } from "@/records/notes";
+import { writeEvent } from "@/records/paper";
+import { PhoenixRecords } from "@/records/phoenix";
+import type { WalletSource } from "@/wallet/types";
 import { showToast } from "./uiStore";
+import { worldStore } from "./worldStore";
 
 /** Where the crew is. The scene animates between these; the store owns the truth. */
 export type CrewPhase = "home" | "walking-out" | "at-farm" | "walking-home";
@@ -48,6 +52,8 @@ export interface GameStore {
   mode: Mode;
   /** Connected wallet address (Live signs with it). */
   walletAddress: string | null;
+  /** The connected wallet signs without a popup per action. */
+  oneTap: boolean;
   /** The one-time Live warning is up, waiting for the player's answer. */
   liveWarning: boolean;
   /** The watchtower chart is open. */
@@ -86,7 +92,7 @@ export interface GameStore {
   acceptLiveWarning(): void;
   dismissLiveWarning(): void;
   /** From the React wallet bridge: the connected wallet, or null. */
-  setWallet(wallet: WalletPort | null): void;
+  setWallet(wallet: WalletSource | null): void;
   setWatchtower(open: boolean, good?: Good): void;
   /** Candles for the lookout's chart (always the real Phoenix mark, never nudged). */
   getCandles(good: Good, timeframe: Timeframe, count: number): Promise<Ohlc[]>;
@@ -126,7 +132,7 @@ let engineOff: (() => void) | null = null;
 let nudgeFeed: NudgeFeed | null = null;
 /** Raw Phoenix feed: the live engine never sees debug nudges. */
 let liveFeed: PriceFeed | null = null;
-let wallet: WalletPort | null = null;
+let wallet: WalletSource | null = null;
 
 const MODE_KEY = "bazaar.mode";
 const WARNED_KEY = "bazaar.liveWarningSeen";
@@ -137,6 +143,9 @@ const local = () => {
     return null;
   }
 };
+/** The player has read the Live warning: once on this device, and once per visit with a one-tap wallet. */
+let warnedVisit = false;
+export const warnedLive = () => local()?.getItem(WARNED_KEY) === "1" && (!gameStore.getState().oneTap || warnedVisit);
 const outAtMarket = () => gameStore.getState().crew.phase !== "home" || !!engine?.getState().position;
 
 /** Candles just loaded, so enlarging a chart does not load them again. */
@@ -145,6 +154,7 @@ const candleReads = new Map<string, { at: number; rows: Promise<Ohlc[]> }>();
 export const gameStore = createStore<GameStore>()((set, get) => ({
   mode: "paper",
   walletAddress: null,
+  oneTap: false,
   liveWarning: false,
   watchtower: false,
   chartGood: null,
@@ -165,7 +175,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
   setMode: (mode) => {
     if (mode === get().mode || outAtMarket()) return;
-    if (mode === "live" && local()?.getItem(WARNED_KEY) !== "1") {
+    if (mode === "live" && !warnedLive()) {
       set({ liveWarning: true });
       return;
     }
@@ -174,17 +184,18 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
   acceptLiveWarning: () => {
     local()?.setItem(WARNED_KEY, "1");
+    warnedVisit = true;
     set({ liveWarning: false });
-    if (!outAtMarket()) applyMode("live");
+    if (get().mode !== "live" && !outAtMarket()) applyMode("live");
   },
 
   dismissLiveWarning: () => set({ liveWarning: false }),
 
   setWallet: (w) => {
-    const before = wallet?.address ?? null;
+    const before = wallet;
     wallet = w;
-    if ((w?.address ?? null) === before) return; // same wallet, maybe a fresh signer: nothing to rebuild
-    set({ walletAddress: w?.address ?? null });
+    if (w?.address === before?.address && w?.kind === before?.kind) return; // same wallet, maybe a fresh signer: nothing to rebuild
+    set({ walletAddress: w?.address ?? null, oneTap: !!w?.oneTap });
     if (get().mode === "live") buildEngine();
   },
 
@@ -274,6 +285,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
       const shortfall = amount - state.marketUsdc;
       if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
       await engine.addMargin(amount);
+      if (state.mode === "live" && wallet) noteMargin(wallet.address, amount, Date.now());
       showToast("Fence going up", `${amount.toFixed(2)} USDC added to the ${FARMS[p.good].name.toLowerCase()}'s margin. The burn-down price moved away.`, "#d9b57a");
     } catch {
       /* message is in state.error */
@@ -395,6 +407,10 @@ function onEngineState(next: EngineState) {
     patch.crew = { phase: "at-farm", good: pos.good, size: crewForLeverage(pos.leverage), side: pos.side };
   }
 
+  // A Live trade opened here: note what Phoenix will not know about it.
+  if (next.mode === "live" && wallet && !prev?.position && pos && s.opening?.good === pos.good)
+    saveNote(wallet.address, { good: pos.good, side: pos.side, openedAt: pos.openedAt, leverage: pos.leverage, stakeUsdc: pos.collateralUsdc, copiedFrom: null });
+
   // The position ended (pack up, bell, stop loss or liquidation): record it and walk home.
   const was = prev?.position;
   if (was && !pos && next.lastClose) {
@@ -415,6 +431,7 @@ function onEngineState(next: EngineState) {
       net,
       at: lc.at,
     };
+    if (next.mode === "live" && wallet) noteEnding(wallet.address, was, patch.ending);
     endingToast(patch.ending);
     const phase = s.crew.phase;
     if (phase === "at-farm" || phase === "walking-out") patch.crew = { ...s.crew, phase: "walking-home" };
@@ -422,6 +439,45 @@ function onEngineState(next: EngineState) {
 
   patch.farm = deriveFarmView(pos, pos ? (s.prices[pos.good]?.change60s ?? 0) : 0);
   gameStore.setState(patch);
+}
+
+/** Who the open trade was copied from, if it was. */
+function copiedFrom(p: Pick<Position, "good" | "side">): string | null {
+  const c = worldStore.getState().copiedFrom;
+  return c && c.good === p.good && c.side === p.side ? c.authority : null;
+}
+
+/** A Live trade ended: finish its note, then take the final figures from Phoenix, so the summary and the Town hall agree. */
+function noteEnding(address: string, was: Position, e: Ending) {
+  // Phoenix counts the builder fee inside its own fee only on a triggered close.
+  const triggered = e.reason === "bell" || e.reason === "stopLoss";
+  const note = {
+    good: was.good,
+    side: was.side,
+    openedAt: was.openedAt,
+    leverage: was.leverage,
+    stakeUsdc: e.coinsIn,
+    copiedFrom: copiedFrom(was),
+    closedAt: e.at,
+    slippageUsdc: e.slippage,
+    extraFeesUsdc: triggered ? (was.builderFeesPaid ?? 0) + sumParts(was.partsClosed).builder : e.builderFees,
+    guarded: was.stopPrice != null,
+    netUsdc: e.net,
+  };
+  saveNote(address, note);
+  const records = new PhoenixRecords(address);
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 2500 * (i + 1)));
+      const t = await records.justClosed(was.good, was.side, e.at).catch(() => null);
+      if (!t) continue;
+      saveNote(address, { ...note, netUsdc: t.netResultUsdc });
+      const now = gameStore.getState().ending;
+      if (now?.at === e.at) gameStore.setState({ ending: { ...now, realizedPnl: t.priceResultUsdc, fees: t.feesUsdc, funding: t.fundingUsdc, net: t.netResultUsdc, coinsOut: e.reason === "liquidated" ? now.coinsOut : Math.max(0, now.coinsIn + t.netResultUsdc) } });
+      return;
+    }
+  };
+  void settle();
 }
 
 const sg = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;
@@ -467,7 +523,7 @@ function buildEngine() {
   });
   if (!liveFeed) return;
   if (mode === "paper") {
-    attach(new PaperEngine(nudgeFeed ?? liveFeed, { builder: BUILDER }));
+    attach(new PaperEngine(nudgeFeed ?? liveFeed, { builder: BUILDER, onEvent: (e) => writeEvent(e, e.type === "closed" ? copiedFrom(e.position) : null) }));
     return;
   }
   // The Live code is large and Paper never needs it: it loads when Live is chosen, before the wallet is ready.
@@ -475,10 +531,11 @@ function buildEngine() {
   import("@/engine/phoenixEngine").then(
     ({ PhoenixEngine }) => {
       if (!port || build !== builds) return; // no wallet yet, or the mode or wallet changed while loading
+      startNotes(port.address);
       attach(
         new PhoenixEngine(
           feed,
-          { address: port.address, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
+          { address: port.address, oneTap: port.oneTap, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
           { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL, builder: BUILDER },
         ),
       );

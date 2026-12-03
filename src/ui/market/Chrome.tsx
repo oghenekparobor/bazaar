@@ -10,6 +10,8 @@ import { useSyncExternalStore } from "react";
 import { FARMS } from "@/game/farms";
 import { burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
+import { PRIVY_APP_ID, setKind, useWalletStore, walletStore } from "@/store/walletStore";
+import { LOW_SOL, useBalances } from "@/wallet/balances";
 import { openLoad } from "./actions";
 import { fu, INK, CREAM, short } from "./format";
 import { islandRef } from "./islandRef";
@@ -21,14 +23,17 @@ export function TopBar() {
   const address = useGameStore((s) => s.walletAddress);
   const locked = useGameStore((s) => s.crew.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
   const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
-  const { setVisible } = useWalletModal();
-  const live = mode === "live";
+  const openConnect = useConnect();
+  const oneTap = useGameStore((s) => s.oneTap);
+  const opening = useWalletStore((s) => s.kind === "privy" && (s.status === "loading" || s.status === "signingIn"));
+  const sol = useBalances(oneTap ? address : null, 60_000)?.sol;
+  const live = mode === "live", low = oneTap && sol != null && sol < LOW_SOL;
 
   const goLive = () => {
     const s = gameStore.getState();
     s.setMode("live");
     // Already warned and no wallet yet: straight to the wallet picker.
-    if (!gameStore.getState().liveWarning && !address) setVisible(true);
+    if (!gameStore.getState().liveWarning && !address) openConnect();
   };
   const seg = (on: boolean, bg: string) => ({ background: on ? bg : "transparent", color: on ? (bg === INK ? CREAM : "#fff6e3") : INK });
 
@@ -64,14 +69,21 @@ export function TopBar() {
       <div className="pointer-events-auto flex items-center gap-2">
         {simulated && <span className="md-label bg-fuchsia-700 px-2 py-1 text-[11px] text-white">Simulated price</span>}
         <button
-          onClick={() => (address ? uiStore.getState().open("wallet") : setVisible(true))}
+          onClick={() => (oneTap ? walletStore.setState({ step: "menu" }) : address ? uiStore.getState().open("wallet") : openConnect())}
+          title={low ? "Solana needs a little SOL for every action" : undefined}
           className="flex min-h-[50px] items-center gap-2 py-1 pl-1.5 pr-3 text-[#fff6e3]"
           style={{ background: address ? INK : "#c88176", border: "3px solid #161c2e", boxShadow: "3px 3px 0 rgba(0,0,0,.35)" }}
         >
-          <span className="h-7 w-7 flex-none" style={{ background: address ? "#4f8fd6" : "#fff6e3", border: "3px solid #fff6e3" }} />
+          {oneTap ? (
+            <span className="flex h-7 w-7 flex-none items-center justify-center bg-[#f2c14e] text-base text-[#161c2e]">⚡</span>
+          ) : (
+            <span className="h-7 w-7 flex-none" style={{ background: address ? "#4f8fd6" : "#fff6e3", border: "3px solid #fff6e3" }} />
+          )}
           <span className="flex flex-col items-start leading-tight">
-            <span className="text-[15px] font-bold">{address ? short(address) : "Connect"}</span>
-            <span className="text-[11px] opacity-75">{address ? "Solana wallet" : "wallet"}</span>
+            <span className="text-[15px] font-bold">{address ? short(address) : opening ? "Opening…" : "Connect"}</span>
+            <span className="text-[11px]" style={low ? { color: "#f2c14e", fontWeight: 700 } : { opacity: 0.75 }}>
+              {low ? "Fee SOL is low" : oneTap ? "One-tap on" : address ? "Solana wallet" : "wallet"}
+            </span>
           </span>
         </button>
       </div>
@@ -165,6 +177,9 @@ export function CameraButtons() {
       </button>
       <button className={`${b} text-xl`} title="How it works" onClick={() => uiStore.getState().open("help")}>
         ?
+      </button>
+      <button className={`${b} !text-[11px]`} title="Town hall: all your records" onClick={() => uiStore.setState({ hall: true, sheet: null })}>
+        Rec
       </button>
       <Link href="/world" className={`${b} !text-[11px]`} title="The World: visit real traders">
         World
@@ -261,7 +276,24 @@ export function ToastLine() {
   );
 }
 
-/** The connected wallet's address helper for the wallet sheet. */
+/** Connect: the choice between an own wallet and Privy, or straight to the wallet list when Privy is not set up. */
+export function useConnect() {
+  const { setVisible } = useWalletModal();
+  return () => (PRIVY_APP_ID ? walletStore.setState({ step: "choose" }) : setVisible(true));
+}
+
+/** Use a wallet app or extension: the one already connected, or the list. */
+export function useOwnWallet() {
+  const { setVisible } = useWalletModal();
+  const { publicKey } = useWallet();
+  return () => {
+    setKind("external");
+    walletStore.setState({ step: null });
+    if (!publicKey) setVisible(true);
+  };
+}
+
+/** Disconnects the wallet app, for the wallet sheet. */
 export function useDisconnect() {
   const { disconnect } = useWallet();
   return () => {

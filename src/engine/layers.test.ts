@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 const PICTURES = /\b(bears?|bulls?|fires?|fired|ablaze|flood\w*|gutters?|sandbags?|fences?|stations?|bees?|bandits?|goblins?|trolls?|rain|clouds?)\b/i;
 
 describe("layer rule", () => {
-  it("src/engine has no picture words", () => {
-    const dir = join(process.cwd(), "src/engine");
+  it.each(["src/engine", "src/records", "src/wallet"])("%s has no picture words", (path) => {
+    const dir = join(process.cwd(), path);
     const hits = readdirSync(dir)
       .filter((f) => f !== "layers.test.ts")
       .flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").map((l, i) => `${f}:${i + 1} ${l.trim()}`))

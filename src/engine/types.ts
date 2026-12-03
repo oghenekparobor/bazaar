@@ -89,6 +89,15 @@ export interface LastClose {
   partsClosed?: PartClose[];
 }
 
+/** Something that happened to a paper account, told to whoever keeps the player's record. */
+export type LedgerEvent =
+  | { type: "fill"; kind: "open" | "increase" | "partClose"; position: Position; fill: FillReceipt }
+  | { type: "coins"; kind: "deposit" | "withdrawal" | "margin"; usdc: number; balanceUsdc: number; at: number }
+  | { type: "funding"; good: Good; usdc: number; at: number }
+  /** The stop loss and take profit in place from now on. */
+  | { type: "guards"; position: Position; at: number }
+  | { type: "closed"; position: Position; exitPrice: number; close: LastClose; fill: FillReceipt | null; balanceUsdc: number };
+
 export interface EngineState {
   mode: Mode;
   ready: boolean; // prices flowing, wallet connected if live

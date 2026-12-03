@@ -7,7 +7,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import type { VersionedTransaction } from "@solana/web3.js";
 import {
   BELL_PRESETS,
   STOP_PRESETS,
@@ -20,6 +19,7 @@ import {
   type LoadSize,
 } from "@/engine/math";
 import { BUILDER } from "@/engine/builder";
+import { externalWallet } from "@/wallet/external";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
@@ -75,14 +75,11 @@ function Debug() {
         ? new PaperEngine(feed, { builder: BUILDER })
         : new PhoenixEngine(
             feed,
-            {
-              address: address!,
-              signTransaction: (tx: VersionedTransaction) => {
-                const sign = signRef.current;
-                if (!sign) throw new Error("This wallet cannot sign transactions");
-                return sign(tx);
-              },
-            },
+            externalWallet(address!, async (tx) => {
+              const sign = signRef.current;
+              if (!sign) throw new Error("This wallet cannot sign transactions");
+              return sign(tx);
+            }),
             { apiUrl: API_URL, rpcUrl: RPC_URL, builder: BUILDER },
           );
     const offs = [

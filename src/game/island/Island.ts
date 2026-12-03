@@ -37,6 +37,7 @@ import {
   SHEEP,
   SLAB,
   SPOTS,
+  HALL,
   STAIRS,
   TREES,
   TX0,
@@ -334,7 +335,7 @@ export class Island {
 
   // ---------- camera ----------
   private clampS(s: number) {
-    return Math.min(4, Math.max(0.25, s));
+    return Math.min(4, Math.max(0.2, s));
   }
   private clampCam(c: Island["cam"]) {
     const vw = window.innerWidth, vh = window.innerHeight, s = this.clampS(c.s);
@@ -376,7 +377,7 @@ export class Island {
     });
     return top === Infinity ? fallback : Math.max(0, window.innerHeight - top) + 8;
   }
-  /** Whole island in view (phones: the main island, home and gate at the edge). */
+  /** Whole island in view (phones: the main island, the gate at the edge). */
   fitView(anim: boolean) {
     const vw = window.innerWidth, vh = window.innerHeight, narrow = vw < 720;
     let mx = 1e9, my = 1e9, Mx = -1e9, My = -1e9;
@@ -389,11 +390,11 @@ export class Island {
           my = Math.min(my, q[1]);
           My = Math.max(My, q[1]);
         }
-    const r = narrow ? [mx + (Mx - mx) * 0.18, my + (My - my) * 0.22, Mx - (Mx - mx) * 0.12, My] : [mx - 10, my - 150, Mx + 10, My + 60];
+    const r = narrow ? [mx + (Mx - mx) * 0.36, my + (My - my) * 0.22, Mx - (Mx - mx) * 0.05, My] : [mx - 10, my - 150, Mx + 10, My + 60];
     const hp = !!this.getView().position;
     const top = 76, bot = this.hudBottom(narrow ? 100 : hp ? 224 : 120), left = narrow ? 12 : 68;
     const aw = vw - left - 12, ah = Math.max(100, vh - top - bot);
-    const s = Math.min(aw / (r[2] - r[0]), ah / (r[3] - r[1]));
+    const s = this.clampS(Math.min(aw / (r[2] - r[0]), ah / (r[3] - r[1])));
     const tgt = { s, x: left + (aw - (r[2] - r[0]) * s) / 2 - r[0] * s, y: top + (ah - (r[3] - r[1]) * s) / 2 - r[1] * s };
     if (anim) this.animateTo(tgt, 500);
     else this.setCam(tgt);
@@ -1683,6 +1684,24 @@ export class Island {
       c.stroke();
       c.restore();
     }
+    {
+      const [x, y] = HALL.court;
+      c.save();
+      c.transform(...this.aff(zAt(x, y)));
+      c.fillStyle = "#d9c79c";
+      c.strokeStyle = "#7a6440";
+      c.lineWidth = 6;
+      c.beginPath();
+      c.ellipse(x, y, 205, 95, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.strokeStyle = "rgba(122,100,64,.45)";
+      c.lineWidth = 3;
+      c.beginPath();
+      c.ellipse(x, y, 150, 66, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
     this.liquidityGround(c, view);
     this.trackGround(c, view);
     this.fences(c, view);
@@ -1703,6 +1722,32 @@ export class Island {
       }
     });
     add(SPOTS.home.x, SPOTS.home.y, (x, y) => this.blit(c, "house", 0, 0, 128, 192, x, y, 64, 165));
+    add(SPOTS.hall.x, SPOTS.hall.y, (x, y) => this.blit(c, "houseR", 0, 0, 128, 192, x, y, 64, 165, 1.95));
+    for (const fx of HALL.flags)
+      add(fx, 430, (x, y) => {
+        const w = Math.sin(t / 260 + fx) * 6;
+        c.fillStyle = "#4a3726";
+        c.fillRect(x - 3, y - 150, 6, 150);
+        c.fillStyle = "#f2c14e";
+        c.beginPath();
+        c.moveTo(x + 3, y - 148);
+        c.lineTo(x + 52 + w, y - 132);
+        c.lineTo(x + 3, y - 112);
+        c.fill();
+        c.fillStyle = "#d42a1f";
+        c.fillRect(x + 3, y - 140, 22, 8);
+      });
+    for (const [bx, by] of HALL.beds)
+      add(bx, by, (x, y) => {
+        c.fillStyle = "#3f7d3a";
+        c.beginPath();
+        c.ellipse(x, y - 10, 22, 14, 0, 0, Math.PI * 2);
+        c.fill();
+        for (const [col, dx, dy, s] of [["#f7d14a", -10, -18, 5], ["#e8735a", 6, -16, 5], ["#fff6e3", -2, -22, 4]] as const) {
+          c.fillStyle = col;
+          c.fillRect(x + dx, y + dy, s, s);
+        }
+      });
     add(SPOTS.tower.x, SPOTS.tower.y, (x, y) => {
       this.blit(c, "tower", 0, 0, 128, 256, x, y, 64, 223);
       this.blit(c, "arch", (fr % 6) * 192, 0, 192, 192, x + 2, y - 126, 96, 122);

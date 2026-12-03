@@ -29,6 +29,8 @@ import {
   type EngineState,
   type FillReceipt,
   type Good,
+  type LastClose,
+  type LedgerEvent,
   type OpenParams,
   type Position,
   type PriceFeed,
@@ -66,6 +68,8 @@ export interface PaperEngineOptions {
   rentVisitSec?: number;
   /** Simulated builder fee (default none). */
   builder?: BuilderConfig;
+  /** Told about every fill, coin movement, funding payment and ending. */
+  onEvent?: (e: LedgerEvent) => void;
 }
 
 const initialState = (): EngineState => ({
@@ -111,6 +115,7 @@ export class PaperEngine implements TradingEngine {
   private readonly now: () => number;
   private readonly visitMs: number;
   private readonly builder: BuilderConfig;
+  private readonly tell: (e: LedgerEvent) => void;
   private rentLastAt = 0;
   private rentNextAt = 0;
 
@@ -122,6 +127,7 @@ export class PaperEngine implements TradingEngine {
     this.now = opts.now ?? Date.now;
     this.visitMs = (opts.rentVisitSec ?? RENT_VISIT_SEC) * 1000;
     this.builder = opts.builder ?? NO_BUILDER;
+    this.tell = opts.onEvent ?? (() => {});
     this.state.builderRate = builderFee(1, this.builder);
     this.restore();
     for (const good of GOODS) this.unsubs.push(feed.subscribe(good, (t) => this.onTick(t)));
@@ -162,12 +168,14 @@ export class PaperEngine implements TradingEngine {
     this.check(amount > 0, "Enter how many coins to load.");
     this.check(amount <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc)} coins at home.`);
     this.set({ walletUsdc: usdc(this.state.walletUsdc - amount), marketUsdc: usdc(this.state.marketUsdc + amount), error: null });
+    this.tell({ type: "coins", kind: "deposit", usdc: amount, balanceUsdc: this.state.marketUsdc, at: this.now() });
   }
 
   async takeCoinsHome(amount: number): Promise<void> {
     this.check(amount > 0, "Enter how many coins to take home.");
     this.check(amount <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
     this.set({ walletUsdc: usdc(this.state.walletUsdc + amount), marketUsdc: usdc(this.state.marketUsdc - amount), error: null });
+    this.tell({ type: "coins", kind: "withdrawal", usdc: -amount, balanceUsdc: this.state.marketUsdc, at: this.now() });
   }
 
   async open(params: OpenParams): Promise<void> {
@@ -248,6 +256,7 @@ export class PaperEngine implements TradingEngine {
     this.rentLastAt = at;
     this.rentNextAt = at + this.visitMs;
     this.set({ position, marketUsdc: usdc(this.state.marketUsdc - collateralUsdc), lastClose: null, lastFill, rent: this.rentOf(position, null), error: null });
+    this.tell({ type: "fill", kind: "open", position, fill: lastFill });
     this.syncHeartbeat();
   }
 
@@ -262,7 +271,9 @@ export class PaperEngine implements TradingEngine {
   async setGuards(stop: number | null, takeProfit: number | null): Promise<void> {
     const p = this.requirePosition();
     checkGuards(p, stop, takeProfit, (c, m) => this.check(c, m));
-    this.set({ position: { ...p, stopPrice: stop, takeProfitPrice: takeProfit }, error: null });
+    const position = { ...p, stopPrice: stop, takeProfitPrice: takeProfit };
+    this.set({ position, error: null });
+    this.tell({ type: "guards", position, at: this.now() });
   }
 
   async addMargin(amount: number): Promise<void> {
@@ -272,6 +283,7 @@ export class PaperEngine implements TradingEngine {
     this.check(amount <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
     const position = this.revalue({ ...p, addedMarginUsdc: usdc(p.addedMarginUsdc + amount) }, p.markPrice);
     this.set({ position, marketUsdc: usdc(this.state.marketUsdc - amount), rent: this.rentOf(position, this.state.rent?.lastVisit ?? null), error: null });
+    this.tell({ type: "coins", kind: "margin", usdc: amount, balanceUsdc: this.state.marketUsdc, at: this.now() });
   }
 
   async close(expectedPrice?: number): Promise<void> {
@@ -361,9 +373,13 @@ export class PaperEngine implements TradingEngine {
   }
 
   private applyResize(next: Position, back: number, lastFill: FillReceipt) {
-    this.rentLastAt = this.now();
+    const at = this.now(), was = this.state.position;
+    this.rentLastAt = at;
     const position = this.revalue(next, next.markPrice);
     this.set({ position, lastFill, marketUsdc: usdc(this.state.marketUsdc + back), rent: this.rentOf(position, this.state.rent?.lastVisit ?? null), error: null });
+    const funding = position.fundingPaid + sumParts(position.partsClosed).funding - (was ? was.fundingPaid + sumParts(was.partsClosed).funding : 0);
+    if (funding) this.tell({ type: "funding", good: position.good, usdc: funding, at });
+    this.tell({ type: "fill", kind: lastFill.kind === "open" ? "increase" : "partClose", position, fill: lastFill });
   }
 
   /** Paper only: restore 1,000 coins and clear everything. */
@@ -423,6 +439,7 @@ export class PaperEngine implements TradingEngine {
     this.rentNextAt = at + this.visitMs;
     const position = this.revalue({ ...p, fundingPaid: p.fundingPaid + amount }, p.markPrice);
     this.set({ position, rent: this.rentOf(position, { amountUsdc: amount, at }) });
+    if (amount) this.tell({ type: "funding", good: p.good, usdc: amount, at });
     void this.refreshFunding(p.good);
     if (liquidationHit(position.side, position.markPrice, position.liqPrice)) this.settle(position, position.liqPrice, "liquidated", position.liqPrice);
   }
@@ -483,7 +500,7 @@ export class PaperEngine implements TradingEngine {
 
   private settle(p: Position, exitPrice: number, reason: CloseReason, expected: number) {
     const at = this.now();
-    const funding = usdc(p.fundingPaid + this.accrued(p, at)); // the collector's last visit
+    const last = this.accrued(p, at), funding = usdc(p.fundingPaid + last); // the collector's last visit
     const stake = p.collateralUsdc + p.addedMarginUsdc;
     const buy = p.side === "short"; // closing a short buys
     const cost = this.feesOn(reason === "liquidated" ? 0 : p.size * exitPrice, this.feeRates.get(p.good) ?? PAPER_TAKER_FEE), closeFee = cost.feeUsdc;
@@ -509,24 +526,20 @@ export class PaperEngine implements TradingEngine {
             at,
           };
     const early = sumParts(p.partsClosed);
-    this.set({
-      position: null,
-      rent: null,
-      lastFill,
-      marketUsdc: usdc(this.state.marketUsdc + back),
-      lastClose: {
-        reason,
-        realizedPnl: usdc(realizedPnl + early.pnl),
-        at,
-        feesPaid: usdc(fees + early.fees),
-        builderFeesPaid: usdc((p.builderFeesPaid ?? 0) + cost.builderFeeUsdc + early.builder),
-        fundingPaid: usdc(funding + early.funding),
-        slippageUsdc: usdc(p.slippageUsdc + closeSlip),
-        stakeUsdc: usdc(stake + early.stake),
-        partsClosed: p.partsClosed,
-      },
-      error: null,
-    });
+    const close: LastClose = {
+      reason,
+      realizedPnl: usdc(realizedPnl + early.pnl),
+      at,
+      feesPaid: usdc(fees + early.fees),
+      builderFeesPaid: usdc((p.builderFeesPaid ?? 0) + cost.builderFeeUsdc + early.builder),
+      fundingPaid: usdc(funding + early.funding),
+      slippageUsdc: usdc(p.slippageUsdc + closeSlip),
+      stakeUsdc: usdc(stake + early.stake),
+      partsClosed: p.partsClosed,
+    };
+    this.set({ position: null, rent: null, lastFill, marketUsdc: usdc(this.state.marketUsdc + back), lastClose: close, error: null });
+    if (last) this.tell({ type: "funding", good: p.good, usdc: last, at });
+    this.tell({ type: "closed", position: p, exitPrice, close, fill: reason === "liquidated" ? null : lastFill, balanceUsdc: this.state.marketUsdc });
     this.syncHeartbeat();
   }
 

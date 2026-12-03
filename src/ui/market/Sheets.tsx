@@ -14,6 +14,8 @@ import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
 import { PriceChart, TimeframePicker } from "../Chart";
+import { PRIVY_APP_ID, walletStore } from "@/store/walletStore";
+import { TapButton } from "../oneTapGuard";
 import { short, useDisconnect, useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, pc, sg } from "./format";
 import { islandRef } from "./islandRef";
@@ -90,6 +92,7 @@ function TradeSheet() {
   const rate = useGameStore((s) => (good ? s.rates[good] : undefined));
   const engine = useGameStore((s) => s.engine);
   const phase = useGameStore((s) => s.crew.phase);
+  const oneTap = useGameStore((s) => s.oneTap);
   const draftLev = effectiveLeverage(trip.lev, maxLev ?? trip.lev);
   const rain = useRainLine(good ?? undefined, trip.side, tick ? +((Math.min(trip.coins, availableCoins()) * draftLev) / tick.mark).toPrecision(3) : 0);
   const draftLiq = tick && !(trip.side === "long" && draftLev <= 1) ? liqPrice(trip.side, tick.mark, draftLev) : null;
@@ -209,21 +212,24 @@ function TradeSheet() {
         {pastLiq && <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px]">This line sits past the burn-down price, so the {foes} would win first. Pick a tighter line or a smaller stack.</div>}
         {!paper && engine && (
           <p className="text-xs text-[#a8322a]">
-            Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "stop-loss and shield" : trip.stop != null ? "stop-loss" : "shield") : ""}.
+            {oneTap ? "Live, one-tap: this places a real order at once, with no wallet popup." : <>Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "stop-loss and shield" : trip.stop != null ? "stop-loss" : "shield") : ""}.</>}
           </p>
         )}
-        <button
-          onClick={() => {
+        <TapButton
+          risk={coins}
+          onAct={() => {
             if (coins !== trip.coins) setTrip({ coins });
-            void startTrade();
+            return startTrade();
           }}
           disabled={!can}
           className="flex min-h-[58px] flex-col items-center justify-center leading-tight text-[#fff6e3] disabled:cursor-not-allowed"
           style={{ background: can ? "#e8730c" : "#b5a587", border: "3px solid #161c2e", boxShadow: "4px 4px 0 #161c2e" }}
         >
           <span className="text-xl font-bold">Start harvest · {fu(coins)}</span>
-          <span className="text-[12px] opacity-90">open position</span>
-        </button>
+          <span className="text-[12px] opacity-90">
+            open position · {crewOf(trip.lev)} farmhand{crewOf(trip.lev) > 1 ? "s" : ""} · ×{lev}
+          </span>
+        </TapButton>
       </div>
     </>
   );
@@ -284,6 +290,7 @@ function LoadSheet() {
   const engine = useGameStore((s) => s.engine);
   const needsSetup = useGameStore((s) => s.needsSetup);
   const connected = useGameStore((s) => !!s.walletAddress);
+  const oneTap = useGameStore((s) => s.oneTap);
   const [amt, setAmt] = useState<number | null>(null);
   if (!engine) {
     return (
@@ -305,6 +312,7 @@ function LoadSheet() {
       showToast(dir === "in" ? "Coins loaded" : "Coins sent home", `${fu(a)} USDC ${dir === "in" ? "deposited to the market" : "withdrawn to your wallet"}`, "#f2c14e");
     }
   };
+  const move = "md-btn-gold flex min-h-[58px] flex-col items-center justify-center leading-tight";
   const tile = (name: string, v: number, sub: string) => (
     <div className="md-panel p-2">
       <div className="md-label text-[11px] text-[#5b4a36]">{name}</div>
@@ -356,14 +364,21 @@ function LoadSheet() {
           ))}
         </div>
         {live && needsSetup && dir === "in" && (
-          <p className="text-[13px]">First time only: your wallet also opens your own Phoenix trading account, so this load asks for two approvals and a small SOL fee.</p>
+          <p className="text-[13px]">First time only: your wallet also opens your own Phoenix trading account, {oneTap ? "which costs" : "so this load asks for two approvals and"} a small SOL fee.</p>
         )}
-        {live && !(needsSetup && dir === "in") && <p className="text-[13px]">Each move is one approval in your wallet and a tiny SOL network fee.</p>}
+        {live && !(needsSetup && dir === "in") && <p className="text-[13px]">Each move {oneTap ? "costs" : "is one approval in your wallet and"} a tiny SOL network fee.</p>}
         {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
-        <button className="md-btn-gold flex min-h-[58px] flex-col items-center justify-center leading-tight" disabled={busy || !(a > 0)} onClick={() => void run()}>
-          <span className="text-xl font-bold">Move {fu(a)} USDC</span>
-          <span className="text-[12px]">{dir === "in" ? "home → market · deposit" : "market → home · withdraw"}</span>
-        </button>
+        {dir === "in" ? (
+          <TapButton risk={null} className={move} disabled={busy || !(a > 0)} onAct={run}>
+            <span className="text-xl font-bold">Move {fu(a)} USDC</span>
+            <span className="text-[12px]">home → market · deposit</span>
+          </TapButton>
+        ) : (
+          <button className={move} disabled={busy || !(a > 0)} onClick={() => void run()}>
+            <span className="text-xl font-bold">Move {fu(a)} USDC</span>
+            <span className="text-[12px]">market → home · withdraw</span>
+          </button>
+        )}
         {!live && !engine.position && (
           <button className="text-sm underline" onClick={() => gameStore.getState().resetPaper()}>
             Reset paper coins to 1,000
@@ -381,6 +396,7 @@ function GuardSheet() {
   const p = useGameStore((s) => s.engine?.position);
   const busy = useGameStore((s) => !!s.engine?.busy);
   const engine = useGameStore((s) => s.engine);
+  const oneTap = useGameStore((s) => s.oneTap);
   if (!p || !engine) return null;
   const f = FARMS[p.good];
   const stop = kind === "stop", who = herd(defenderOf(p.side)), foes = herd(attackerOf(p.side)).toLowerCase();
@@ -419,16 +435,16 @@ function GuardSheet() {
             const a = Math.round(p.collateralUsdc * k * 100) / 100, ok = a > 0 && a <= avail + 1e-9 && !busy;
             const l1 = liqFromMargin(p.side, p.entryPrice, p.size, margin + a);
             return (
-              <button key={k} {...seg(false)} disabled={!ok} onClick={() => void gameStore.getState().addMargin(k)} className="md-seg flex min-h-[52px] items-center justify-between gap-2.5 px-3 py-1.5 text-left">
+              <TapButton key={k} {...seg(false)} risk={null} disabled={!ok} onAct={() => gameStore.getState().addMargin(k)} className="md-seg flex min-h-[52px] flex-wrap items-center justify-between gap-x-2.5 px-3 py-1.5 text-left">
                 <span className="flex flex-col leading-tight">
                   <span className="text-[17px] font-bold">Add {Math.round(k * 100)}%</span>
                   <span className="text-xs opacity-85">{a > avail + 1e-9 ? "not enough coins" : l1 ? `burn-down moves to ${fp(l1)}` : "no burn-down price"}</span>
                 </span>
                 <span className="text-sm font-semibold">−{fu(a)} coins</span>
-              </button>
+              </TapButton>
             );
           })}
-          {live && <p className="text-xs text-[#a8322a]">Shared account: coins already at market protect this farm, so fences are paid from coins at home as a new deposit (1 approval).</p>}
+          {live && <p className="text-xs text-[#a8322a]">Shared account: coins already at market protect this farm, so fences are paid from coins at home as a new deposit{oneTap ? "" : " (1 approval)"}.</p>}
           {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
           <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
             Done
@@ -487,6 +503,7 @@ function GuardSheet() {
 /** Extra crew (increase the position) and part home (close a share). */
 function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
   const engine = useGameStore((s) => s.engine)!;
+  const oneTap = useGameStore((s) => s.oneTap);
   const locked = useGameStore((s) => s.crew.phase !== "at-farm" || !!s.engine?.busy);
   const max = useGameStore((s) => s.maxLeverage[p.good] ?? 0);
   const fee = useGameStore((s) => s.rates[p.good]?.fee ?? PAPER_TAKER_FEE);
@@ -504,7 +521,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
             const n = grown(p, p.size * k, p.markPrice, toll(p.size * k)), over = max > 0 && n.leverage > max;
             const past = p.stopPrice != null && stopPastLiq(p.side, p.stopPrice, n.liqPrice), dead = liquidationHit(p.side, p.markPrice, n.liqPrice);
             return (
-              <button key={k} {...seg(false)} disabled={locked || over || dead} onClick={() => void gameStore.getState().addCrew(k)} className={row}>
+              <TapButton key={k} {...seg(false)} risk={p.collateralUsdc * k} disabled={locked || over || dead} onAct={() => gameStore.getState().addCrew(k)} className={`${row} flex-wrap`}>
                 <span className="flex flex-col leading-tight">
                   <span className="text-[17px] font-bold">Add {Math.round(k * 100)}%</span>
                   <span className="text-xs opacity-85">
@@ -513,7 +530,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
                   {past && !over && !dead && <span className="text-xs font-semibold text-[#a8322a]">burns down before your {who} act</span>}
                 </span>
                 <span className="text-sm font-semibold">×{n.leverage}</span>
-              </button>
+              </TapButton>
             );
           })}
         </Field>
@@ -532,7 +549,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
             );
           })}
         </Field>
-        {engine.mode === "live" && <p className="text-xs text-[#a8322a]">Real orders, 1 wallet approval each. Burn-down prices here are estimates: Phoenix counts every coin at market.</p>}
+        {engine.mode === "live" && <p className="text-xs text-[#a8322a]">Real orders{oneTap ? "" : ", 1 wallet approval each"}. Burn-down prices here are estimates: Phoenix counts every coin at market.</p>}
         {engine.busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
         {engine.error && <p className="text-sm font-semibold text-[#a8322a]">{engine.error}</p>}
         <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
@@ -660,6 +677,8 @@ const GLOSS: [string, string, string][] = [
   ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest."],
   ["Lookout", "Price charts", "Tap the tower for a large chart of any market, from 1-minute to 1-day candles."],
   ["The World", "Other traders", "Visit real open positions on Phoenix. You can copy a trader's market and side, then set your own coins and leverage."],
+  ["Town hall", "Trading records", "Every trade, order, cost and coin movement, for Paper and Live. Tap the building or the Rec button. Any list can be exported for a spreadsheet."],
+  ["⚡ One-tap", "Privy wallet", "A wallet made for you when you sign in with email or Google. Trades go through on one tap, with no wallet popup. Bigger actions ask for press and hold."],
   ["Paper / Live", "Demo / real", "Paper uses pretend coins on live prices. Live places real orders on Phoenix with USDC from your wallet."],
 ];
 
@@ -760,6 +779,11 @@ function WalletSheet() {
         {mode !== "live" && (
           <button className="md-btn-gold min-h-[50px] text-base font-bold" onClick={() => (uiStore.getState().close(), gameStore.getState().setMode("live"))}>
             Switch to Live
+          </button>
+        )}
+        {PRIVY_APP_ID && (
+          <button className="md-btn min-h-[50px] text-base font-semibold" onClick={() => (uiStore.getState().close(), walletStore.setState({ step: "choose" }))}>
+            Switch wallet
           </button>
         )}
         <button className="md-btn min-h-[50px] text-base font-semibold" onClick={disconnect}>

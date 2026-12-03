@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 import { startGame } from "@/store/gameStore";
@@ -11,6 +12,8 @@ import { Intro } from "@/ui/market/Intro";
 import { IslandView } from "@/ui/market/IslandView";
 import { BottomHud } from "@/ui/market/Ledger";
 import { SheetHost } from "@/ui/market/Sheets";
+import { useUi } from "@/store/uiStore";
+import { OneTapWatch } from "@/ui/oneTapGuard";
 import { Summary } from "@/ui/Summary";
 import { preloadChart } from "@/ui/Chart";
 import { IMGS } from "@/game/island/world";
@@ -19,7 +22,10 @@ import { Notices } from "@/ui/world/Notices";
 import { WalletProviders } from "@/ui/WalletProviders";
 import { Watchtower } from "@/ui/Watchtower";
 
+const TownHall = dynamic(() => import("@/ui/market/TownHall"), { ssr: false });
+
 export default function Home() {
+  const hall = useUi((s) => s.hall);
   useEffect(() => {
     const stop = startGame(), cancel = landCopyWhenReady(), chart = setTimeout(preloadChart, 4000);
     return () => {
@@ -36,6 +42,7 @@ export default function Home() {
         <link key={k} rel="preload" as="image" href={`/assets/ts/${k}.webp`} />
       ))}
       <WalletBridge />
+      <OneTapWatch />
       <main className="md relative h-dvh w-screen select-none overflow-hidden bg-[#47aba9]">
         {/* The game is a canvas: this text is for screen readers and search engines. */}
         <h1 className="sr-only">{SITE_NAME}</h1>
@@ -55,6 +62,7 @@ export default function Home() {
         <DebugNudge />
         <Summary />
         <Watchtower />
+        {hall && <TownHall />}
         <LiveWarning />
         <Notices home />
         <Intro />

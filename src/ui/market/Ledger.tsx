@@ -53,7 +53,7 @@ function usePositionView() {
     rain,
     fence: p.addedMarginUsdc > 0 ? `${fu(p.addedMarginUsdc)} added` : "add margin",
     danger: liq ? `${stageText(p.side, danger)}, ${Math.round(danger * 100)}% of the way to burn-down` : "No burn-down price",
-    burn: liq ? `farm burns down at ${fp(p.liqPrice)}` : "safe at ×1 long",
+    burn: liq ? `Farm burns down at ${fp(p.liqPrice)}` : "Safe at ×1 long",
     riskW: `${Math.round(Math.max(3, danger * 100))}%`,
     riskColor: danger >= 0.75 ? "#ff6b5c" : danger >= 0.5 ? "#f08a3c" : danger >= 0.25 ? "#f2c14e" : "#7fd88f",
     who,
@@ -69,8 +69,8 @@ function usePositionView() {
 const rentLine = (perHour: number, est: boolean) =>
   Math.abs(perHour) < 0.00005 ? "no rent" : `${perHour >= 0 ? "paying" : "earning"} ${est ? "~" : ""}${fa(perHour)}/h`;
 
-const label = "md-label text-[10px] text-[#b8c4d6]";
-const sub = "text-[11px] text-[#a3afc4]";
+const label = "md-label text-[11px] text-[#b8c4d6]";
+const sub = "text-[12px] text-[#a3afc4]";
 
 export function BottomHud() {
   const v = usePositionView();
@@ -100,7 +100,7 @@ function Tabs({ v }: { v: V }) {
         onClick={() => uiStore.getState().open("shop")}
         className="ml-auto flex min-h-11 flex-none flex-col items-end justify-center px-2.5 py-1 leading-tight text-[#fff6e3]"
       >
-        <span className="md-label whitespace-nowrap text-[10px] text-[#b8c4d6]">Storefront total</span>
+        <span className="md-label whitespace-nowrap text-[11px] text-[#b8c4d6]">Storefront total</span>
         <span className="whitespace-nowrap text-[15px] font-bold" style={{ color: lite(v.p.netPnl) }}>
           {v.pnl}
         </span>
@@ -114,18 +114,18 @@ function GuardButtons({ v, className }: { v: V; className: string }) {
     <>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("stop")}>
         <span className="whitespace-nowrap text-sm font-bold">Station {v.who.toLowerCase()}</span>
-        <span className="text-[11px]">{v.stop}</span>
-        <span className="text-[10px] opacity-75">stop-loss</span>
+        <span className="text-[12px]">{v.stop}</span>
+        <span className="text-[11px] opacity-75">stop-loss</span>
       </button>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("tp")}>
         <span className="text-sm font-bold">Shield</span>
-        <span className="text-[11px]">{v.shield}</span>
-        <span className="text-[10px] opacity-75">take-profit</span>
+        <span className="text-[12px]">{v.shield}</span>
+        <span className="text-[11px] opacity-75">take-profit</span>
       </button>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("fence")}>
         <span className="whitespace-nowrap text-sm font-bold">Build fence</span>
-        <span className="text-[11px]">{v.fence}</span>
-        <span className="text-[10px] opacity-75">margin</span>
+        <span className="text-[12px]">{v.fence}</span>
+        <span className="text-[11px] opacity-75">margin</span>
       </button>
     </>
   );
@@ -135,7 +135,7 @@ function PackUp({ v, className }: { v: V; className: string }) {
   return (
     <button className={`md-btn-red ${className}`} disabled={v.locked} onClick={() => void gameStore.getState().packUp()}>
       <span className="text-lg font-bold">Pack up</span>
-      <span className="text-[10px]">close position</span>
+      <span className="text-[11px]">close position</span>
     </button>
   );
 }
@@ -230,7 +230,7 @@ function LedgerNarrow({ v }: { v: V }) {
       </div>
       <div className="flex items-center gap-3">
         <div onClick={toggle} className="min-w-0 flex-1 cursor-pointer">
-          <div className="md-label truncate text-[10px] text-[#b8c4d6]">
+          <div className="md-label truncate text-[11px] text-[#b8c4d6]">
             {v.f.produce} · {v.p.good} · {v.crates} ({v.p.side}) ×{v.p.leverage}
           </div>
           <div className="flex items-baseline gap-2">
@@ -241,7 +241,7 @@ function LedgerNarrow({ v }: { v: V }) {
               {v.pnlPct}
             </span>
           </div>
-          <div className="text-[11px] text-[#a3afc4]">
+          <div className="text-[12px] text-[#a3afc4]">
             {v.costs} · {expanded ? "tap to fold" : "tap for details"}
           </div>
         </div>
@@ -256,9 +256,9 @@ function LedgerNarrow({ v }: { v: V }) {
               ["Rent", v.rent, v.rentSub],
             ].map(([a, b, c]) => (
               <div key={a} className="flex flex-col">
-                <span className="md-label text-[9px] text-[#b8c4d6]">{a}</span>
+                <span className="md-label text-[11px] text-[#b8c4d6]">{a}</span>
                 <span className="text-[15px] font-semibold">{b}</span>
-                <span className="text-[10px] text-[#a3afc4]">{c}</span>
+                <span className="text-[11px] text-[#a3afc4]">{c}</span>
               </div>
             ))}
           </div>
@@ -286,7 +286,7 @@ function FarmBoard() {
     <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[2] flex justify-center">
       <div data-hudb="1" className="pointer-events-auto flex max-w-full items-center gap-2 overflow-x-auto p-2" style={{ background: "#161c2e", border: "3px solid #161c2e", borderRadius: 14, boxShadow: "0 6px 0 rgba(0,0,0,.25)" }}>
         <div className="flex flex-none flex-col px-2 text-[#fff6e3]">
-          <span className="md-label text-[11px]">Pick a farm</span>
+          <span className="md-label text-[12px]">Pick a farm</span>
           <span className="text-xs text-[#b8c4d6]">to open a trade</span>
         </div>
         {FARM_ORDER.map((g) => {
@@ -296,7 +296,7 @@ function FarmBoard() {
               <span className="h-3.5 w-3.5 flex-none border-2 border-[#161c2e]" style={{ background: f.colour }} />
               <span className="flex flex-col leading-tight">
                 <span className="text-[15px] font-bold">
-                  {f.produce} <span className="text-[11px] font-medium text-[#5b4a36]">{g}</span>
+                  {f.produce} <span className="text-[12px] font-medium text-[#5b4a36]">{g}</span>
                 </span>
                 <span className="text-[13px]">
                   {t ? fp(t.mark) : "…"} <span style={{ color: dark(t?.change60s ?? 0) }}>{t ? pc(t.change60s) : ""}</span>

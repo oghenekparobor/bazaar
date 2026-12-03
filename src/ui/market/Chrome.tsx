@@ -43,7 +43,7 @@ export function TopBar() {
           title="Paper: practice with pretend coins"
         >
           <span className="md-label text-xs">Paper</span>
-          <span className="text-[10px] opacity-80">demo</span>
+          <span className="text-[11px] opacity-80">demo</span>
         </button>
         <button
           aria-pressed={live}
@@ -54,7 +54,7 @@ export function TopBar() {
           title="Live: real USDC"
         >
           <span className="md-label text-xs">Live</span>
-          <span className="text-[10px] opacity-80">real</span>
+          <span className="text-[11px] opacity-80">real</span>
         </button>
       </div>
 
@@ -63,19 +63,19 @@ export function TopBar() {
           <>
             <div className="flex min-w-0 gap-4">
               <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("out")}>
-                <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36]">Coins at home</span>
+                <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins at home</span>
                 <span className="whitespace-nowrap text-lg font-bold leading-tight">
-                  {fu(engine.walletUsdc)} <span className="text-[11px] font-medium">USDC</span>
+                  {fu(engine.walletUsdc)} <span className="text-[12px] font-medium">USDC</span>
                 </span>
-                <span className="text-[11px] text-[#5f5140]">wallet</span>
+                <span className="text-[12px] text-[#5f5140]">wallet</span>
               </button>
               <div className="w-[3px] bg-[#161c2e] opacity-15" />
               <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("in")}>
-                <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36]">Coins at market</span>
+                <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins at market</span>
                 <span className="whitespace-nowrap text-lg font-bold leading-tight">
-                  {fu(engine.marketUsdc)} <span className="text-[11px] font-medium">USDC</span>
+                  {fu(engine.marketUsdc)} <span className="text-[12px] font-medium">USDC</span>
                 </span>
-                <span className="text-[11px] text-[#5f5140]">trading balance</span>
+                <span className="text-[12px] text-[#5f5140]">trading balance</span>
               </button>
             </div>
             <button
@@ -84,7 +84,7 @@ export function TopBar() {
               onClick={() => openLoad("in")}
             >
               <span className="text-[15px] font-bold">Load coins</span>
-              <span className="text-[10px]">deposit</span>
+              <span className="text-[11px]">deposit</span>
             </button>
           </>
         ) : (
@@ -93,7 +93,7 @@ export function TopBar() {
       </div>
 
       <div className="pointer-events-auto flex items-center gap-2">
-        {simulated && <span className="md-label bg-fuchsia-700 px-2 py-1 text-[10px] text-white">Simulated price</span>}
+        {simulated && <span className="md-label bg-fuchsia-700 px-2 py-1 text-[11px] text-white">Simulated price</span>}
         <button
           onClick={() => (address ? uiStore.getState().open("wallet") : setVisible(true))}
           className="flex min-h-[50px] items-center gap-2 py-1 pl-1.5 pr-3 text-[#fff6e3]"
@@ -102,7 +102,7 @@ export function TopBar() {
           <span className="h-7 w-7 flex-none" style={{ background: address ? "#4f8fd6" : "#fff6e3", border: "3px solid #fff6e3" }} />
           <span className="flex flex-col items-start leading-tight">
             <span className="text-[15px] font-bold">{address ? short(address) : "Connect"}</span>
-            <span className="text-[10px] opacity-75">{address ? "Solana wallet" : "wallet"}</span>
+            <span className="text-[11px] opacity-75">{address ? "Solana wallet" : "wallet"}</span>
           </span>
         </button>
       </div>
@@ -156,7 +156,7 @@ export function StatusLines() {
         <div role="status" className="md-panel absolute left-1/2 z-[7] max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold" style={{ top }}>
           {atGate ? (
             <span className="flex items-center justify-center gap-2">
-              <span className="md-label bg-[#f2c14e] px-1.5 py-px text-[10px] text-[#161c2e]" style={{ border: "2px solid #161c2e" }}>
+              <span className="md-label bg-[#f2c14e] px-1.5 py-px text-[11px] text-[#161c2e]" style={{ border: "2px solid #161c2e" }}>
                 TOLL
               </span>
               Crew waiting at the toll gate · {busy}…

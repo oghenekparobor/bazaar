@@ -37,12 +37,12 @@ export function Summary() {
     <div className="absolute inset-0 z-[8] flex items-center justify-center p-3.5" style={{ background: "rgba(22,28,46,.5)" }}>
       <section role="dialog" aria-modal="true" aria-labelledby="summary-title" className="md-panel w-full max-w-sm overflow-hidden">
         <div className="flex flex-col gap-1 bg-[#161c2e] px-4 pb-3 pt-4 text-[#fff6e3]">
-          <span className="md-label text-[11px] text-[#b8c4d6]">
+          <span className="md-label text-[12px] text-[#b8c4d6]">
             {f.name} · {ending.good} · {ending.side === "long" ? "full crates (long)" : "empty crates (short)"}
           </span>
           <h2
             id="summary-title"
-            className="text-[26px] font-bold leading-none"
+            className="text-[26px] font-bold leading-tight"
             style={{ color: ending.reason === "liquidated" ? "#ff9a8a" : ending.net >= 0 ? "#6fe08a" : "#ff7b6b" }}
           >
             {TITLE[ending.reason](guards)}
@@ -60,7 +60,7 @@ export function Summary() {
               <div key={a} className="flex items-baseline justify-between gap-3">
                 <span className="flex flex-col leading-tight">
                   <span>{a}</span>
-                  <span className="text-[11px] text-[#5f5140]">{b}</span>
+                  <span className="text-[12px] text-[#5f5140]">{b}</span>
                 </span>
                 <span className="whitespace-nowrap font-semibold" style={{ color: c }}>
                   {v}
@@ -70,13 +70,13 @@ export function Summary() {
           </div>
           <div className="flex items-end justify-between bg-[#161c2e] px-3 py-2 text-[#fff6e3]">
             <span className="flex flex-col">
-              <span className="md-label text-[10px] text-[#b8c4d6]">Net result</span>
+              <span className="md-label text-[11px] text-[#b8c4d6]">Net result</span>
               <span className="text-[28px] font-bold leading-tight" style={{ color: ending.net >= 0 ? "#6fe08a" : "#ff7b6b" }}>
                 {sg(ending.net)} USDC
               </span>
-              <span className="text-[11px] text-[#a3afc4]">price result − tolls − rent</span>
+              <span className="text-[12px] text-[#a3afc4]">price result − tolls − rent</span>
             </span>
-            <span className="pb-1 text-right text-[11px] text-[#b8c4d6]">
+            <span className="pb-1 text-right text-[12px] text-[#b8c4d6]">
               {fu(ending.coinsOut)} USDC
               <br />
               back in the chest

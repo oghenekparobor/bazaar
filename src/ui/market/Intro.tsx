@@ -52,11 +52,11 @@ export function Intro() {
         <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2.5 px-[18px] pb-[18px]">
           <button className="md-btn flex min-h-[58px] flex-col items-center justify-center leading-tight" onClick={paper}>
             <span className="text-lg font-bold">Try with paper coins</span>
-            <span className="text-[11px]">pretend USDC · no wallet</span>
+            <span className="text-[12px]">pretend USDC · no wallet</span>
           </button>
           <button className="md-btn-gold flex min-h-[58px] flex-col items-center justify-center leading-tight" onClick={connect}>
             <span className="text-lg font-bold">Connect wallet</span>
-            <span className="text-[11px]">for Live · real USDC</span>
+            <span className="text-[12px]">for Live · real USDC</span>
           </button>
         </div>
       </div>

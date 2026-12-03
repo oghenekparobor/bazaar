@@ -39,12 +39,15 @@ body {
 
 /* ---------- Market Day (pixel UI) ---------- */
 .md {
-  font-family: var(--font-pixel), system-ui, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
   color: #161c2e;
   -webkit-tap-highlight-color: transparent;
 }
 .md-label {
-  font-family: var(--font-label), monospace;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .md-btn,
 .md-btn-gold,

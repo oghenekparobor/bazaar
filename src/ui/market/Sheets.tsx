@@ -51,7 +51,7 @@ function Head({ title, sub, swatch }: { title: ReactNode; sub: ReactNode; swatch
     <div className="sticky top-0 z-[1] flex items-center gap-3 border-b-[3px] border-[#161c2e] bg-[#fff6e3] py-3 pl-3.5 pr-3">
       {swatch && <div className="h-10 w-10 flex-none border-[3px] border-[#161c2e]" style={{ background: swatch }} />}
       <div className="min-w-0 flex-1">
-        <div className="text-[22px] font-bold leading-none">{title}</div>
+        <div className="text-[22px] font-bold leading-tight">{title}</div>
         <div className="text-[13px] text-[#5b4a36]">{sub}</div>
       </div>
       <button className="md-btn h-11 w-11 text-xl font-bold" onClick={uiStore.getState().close} aria-label="Close">
@@ -65,7 +65,7 @@ function Field({ name, term, children }: { name: string; term: string; children:
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between">
-        <span className="md-label text-[11px]">{name}</span>
+        <span className="md-label text-[12px]">{name}</span>
         <span className="text-xs text-[#5f5140]">{term}</span>
       </div>
       {children}
@@ -113,7 +113,7 @@ function TradeSheet() {
       <div className="flex flex-col gap-3.5 px-3.5 pb-4 pt-3">
         <div className="border-[3px] border-[#161c2e] bg-[#fff6e3] p-1.5">
           <Spark points={history ?? []} />
-          <div className="mt-0.5 flex justify-between text-[11px] text-[#5f5140]">
+          <div className="mt-0.5 flex justify-between text-[12px] text-[#5f5140]">
             <span>Last 60 seconds</span>
             <button className="underline" onClick={() => gameStore.getState().setWatchtower(true)}>
               60-minute chart
@@ -131,7 +131,7 @@ function TradeSheet() {
             ).map(([side, a, b]) => (
               <button key={side} {...seg(trip.side === side)} onClick={() => setTrip({ side })} className="md-seg flex min-h-14 flex-col items-start justify-center px-2.5 py-1 text-left leading-tight">
                 <span className="text-base font-bold">{a}</span>
-                <span className="text-[11px] opacity-80">{b}</span>
+                <span className="text-[12px] opacity-80">{b}</span>
               </button>
             ))}
           </div>
@@ -170,7 +170,7 @@ function TradeSheet() {
               return (
                 <button key={v} {...seg(trip.lev === v)} disabled={maxLev != null && v > maxLev} onClick={() => setTrip({ lev: v })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
                   <span className="text-[17px] font-bold">×{v}</span>
-                  <span className="text-[11px] opacity-80">
+                  <span className="text-[12px] opacity-80">
                     {n} farmhand{n > 1 ? "s" : ""}
                   </span>
                 </button>
@@ -211,7 +211,7 @@ function TradeSheet() {
           style={{ background: can ? "#e8730c" : "#b5a587", border: "3px solid #161c2e", boxShadow: "4px 4px 0 #161c2e" }}
         >
           <span className="text-xl font-bold">Start harvest · {fu(coins)}</span>
-          <span className="text-[11px] opacity-90">open position</span>
+          <span className="text-[12px] opacity-90">open position</span>
         </button>
       </div>
     </>
@@ -283,9 +283,9 @@ function LoadSheet() {
   };
   const tile = (name: string, v: number, sub: string) => (
     <div className="md-panel p-2">
-      <div className="md-label text-[10px] text-[#5b4a36]">{name}</div>
+      <div className="md-label text-[11px] text-[#5b4a36]">{name}</div>
       <div className="text-lg font-bold">{fu(v)}</div>
-      <div className="text-[11px] text-[#5f5140]">{sub}</div>
+      <div className="text-[12px] text-[#5f5140]">{sub}</div>
     </div>
   );
   return (
@@ -301,7 +301,7 @@ function LoadSheet() {
           ).map(([d, l, s]) => (
             <button key={d} {...seg(dir === d)} disabled={busy} onClick={() => (setAmt(null), uiStore.setState({ loadDir: d }))} className="md-seg flex min-h-14 flex-col items-start justify-center px-2.5 py-1 text-left leading-tight">
               <span className="text-base font-bold">{l}</span>
-              <span className="text-[11px] opacity-80">{s}</span>
+              <span className="text-[12px] opacity-80">{s}</span>
             </button>
           ))}
         </div>
@@ -338,7 +338,7 @@ function LoadSheet() {
         {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
         <button className="md-btn-gold flex min-h-[58px] flex-col items-center justify-center leading-tight" disabled={busy || !(a > 0)} onClick={() => void run()}>
           <span className="text-xl font-bold">Move {fu(a)} USDC</span>
-          <span className="text-[11px]">{dir === "in" ? "home → market · deposit" : "market → home · withdraw"}</span>
+          <span className="text-[12px]">{dir === "in" ? "home → market · deposit" : "market → home · withdraw"}</span>
         </button>
         {!live && !engine.position && (
           <button className="text-sm underline" onClick={() => gameStore.getState().resetPaper()}>
@@ -371,7 +371,7 @@ function GuardSheet() {
       ).map(([k, l, s]) => (
         <button key={k} {...seg(kind === k)} onClick={() => uiStore.setState({ guard: k })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
           <span className="text-[16px] font-bold">{l}</span>
-          <span className="text-[11px] opacity-80">{s}</span>
+          <span className="text-[12px] opacity-80">{s}</span>
         </button>
       ))}
     </div>
@@ -502,15 +502,15 @@ function ShopSheet() {
       <div className="flex flex-col gap-2.5 px-3.5 pb-4 pt-3">
         <div className="flex flex-wrap items-end justify-between gap-2.5 bg-[#161c2e] p-3 text-[#fff6e3]">
           <div className="flex flex-col">
-            <span className="md-label text-[10px] text-[#b8c4d6]">Total takings</span>
+            <span className="md-label text-[11px] text-[#b8c4d6]">Total takings</span>
             <span className="text-[28px] font-bold leading-tight" style={{ color: tot >= 0 ? "#6fe08a" : "#ff7b6b" }}>
               {sg(tot)} USDC
             </span>
-            <span className="text-[11px] text-[#a3afc4]">profit / loss · {p ? pc(tot / p.collateralUsdc) : "—"}</span>
+            <span className="text-[12px] text-[#a3afc4]">profit / loss · {p ? pc(tot / p.collateralUsdc) : "—"}</span>
           </div>
           <div className="flex flex-col items-end">
             <span className="text-base font-bold">{fu(p?.collateralUsdc ?? 0)} USDC</span>
-            <span className="text-[11px] text-[#a3afc4]">load in use · margin</span>
+            <span className="text-[12px] text-[#a3afc4]">load in use · margin</span>
           </div>
         </div>
         {!p && <div className="text-sm leading-snug">No farm is supplying the store yet. Start a harvest at any farm and its goods are carried here and sold.</div>}
@@ -525,7 +525,7 @@ function ShopSheet() {
                 {p.side === "long" ? "Full crates" : "Empty crates"} ({p.side}) ×{p.leverage}
               </span>
               <span className="text-[15px] font-bold" style={{ color: dark(tot) }}>
-                {sg(tot)} USDC <span className="text-[11px] font-medium">{pc(tot / p.collateralUsdc)}</span>
+                {sg(tot)} USDC <span className="text-[12px] font-medium">{pc(tot / p.collateralUsdc)}</span>
               </span>
             </div>
             <button className="md-btn min-h-11 px-2.5 text-sm font-semibold" onClick={() => pickFarm(p.good)}>
@@ -539,7 +539,7 @@ function ShopSheet() {
         {!p && (
           <button className="md-btn flex min-h-[52px] flex-col items-center justify-center leading-tight" onClick={() => uiStore.getState().open("stalls")}>
             <span className="text-base font-bold">Open a farm</span>
-            <span className="text-[11px]">new trade</span>
+            <span className="text-[12px]">new trade</span>
           </button>
         )}
       </div>
@@ -623,14 +623,14 @@ function WalletSheet() {
         {live && (
           <div className="grid grid-cols-2 gap-1.5">
             <div className="md-panel p-2">
-              <div className="md-label text-[10px] text-[#5b4a36]">Home</div>
+              <div className="md-label text-[11px] text-[#5b4a36]">Home</div>
               <div className="text-lg font-bold">{fu(engine.walletUsdc)}</div>
-              <div className="text-[11px] text-[#5f5140]">wallet</div>
+              <div className="text-[12px] text-[#5f5140]">wallet</div>
             </div>
             <div className="md-panel p-2">
-              <div className="md-label text-[10px] text-[#5b4a36]">Market</div>
+              <div className="md-label text-[11px] text-[#5b4a36]">Market</div>
               <div className="text-lg font-bold">{fu(engine.marketUsdc)}</div>
-              <div className="text-[11px] text-[#5f5140]">trading balance</div>
+              <div className="text-[12px] text-[#5f5140]">trading balance</div>
             </div>
           </div>
         )}

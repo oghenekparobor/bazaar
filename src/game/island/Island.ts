@@ -1061,7 +1061,7 @@ export class Island {
     c.fillStyle = "#f2c14e";
     c.fillRect(Math.round(b[0] - 33), Math.round(b[1] - 105), 66, 26);
     c.fillStyle = "#2a2018";
-    c.font = "700 17px Silkscreen, monospace";
+    c.font = `700 17px ${this.fontUi}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText("TOLL", b[0], b[1] - 91);

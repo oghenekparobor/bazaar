@@ -123,8 +123,8 @@ function Labels() {
   const p = engine?.position ?? null;
   const minor = (wx: number, wy: number, title: string, sub: string) => (
     <div data-wx={wx} data-wy={wy} data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
-      <span className="md-label text-[10px]">{title}</span>
-      <span className="text-[10px] text-[#b8c4d6]">{sub}</span>
+      <span className="md-label text-[11px]">{title}</span>
+      <span className="text-[11px] text-[#b8c4d6]">{sub}</span>
     </div>
   );
   return (
@@ -133,28 +133,28 @@ function Labels() {
         <PriceTag key={g} good={g} />
       ))}
       <div data-wx="-120" data-wy="155" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
-        <span className="md-label text-[10px]">Home</span>
+        <span className="md-label text-[11px]">Home</span>
         <span className="text-[13px] font-semibold">{engine ? fu(engine.walletUsdc) : "—"}</span>
-        <span className="text-[10px] text-[#b8c4d6]">wallet</span>
+        <span className="text-[11px] text-[#b8c4d6]">wallet</span>
       </div>
       <div data-wx="-140" data-wy="182.5" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
-        <span className="md-label text-[10px]">Chest</span>
+        <span className="md-label text-[11px]">Chest</span>
         <span className="text-[13px] font-semibold">{engine ? fu(engine.marketUsdc) : "—"}</span>
-        <span className="text-[10px] text-[#b8c4d6]">trading balance</span>
+        <span className="text-[11px] text-[#b8c4d6]">trading balance</span>
       </div>
       <div data-wx="-160" data-wy="215" data-oy="8" className={`${dot} flex flex-col items-center`} style={darkTag}>
-        <span className="md-label text-[10px]">Lookout</span>
-        <span className="whitespace-nowrap text-[10px]">tap for all markets</span>
+        <span className="md-label text-[11px]">Lookout</span>
+        <span className="whitespace-nowrap text-[11px]">tap for all markets</span>
       </div>
       {minor(-22, 268, "Troll's cave", "toll keeper · fees")}
       {minor(405, -70, "Bear den · hills", "danger comes from here")}
       {minor(-15, 172.5, "Toll gate", "trading fee")}
       <div data-wx="240" data-wy="260" data-oy="-196" data-anchor="bottom" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, padding: "3px 8px", border: "2px solid #e8730c" }}>
-        <span className="md-label text-[10px]">Storefront</span>
+        <span className="md-label text-[11px]">Storefront</span>
         <span className="whitespace-nowrap text-sm font-bold" style={{ color: p ? lite(p.netPnl) : "#fff6e3" }}>
           {p ? `${sg(p.netPnl)} USDC` : "No goods yet"}
         </span>
-        <span className="whitespace-nowrap text-[10px] text-[#b8c4d6]">{p ? "1 farm supplying · net after costs" : "start a harvest to stock it"}</span>
+        <span className="whitespace-nowrap text-[11px] text-[#b8c4d6]">{p ? "1 farm supplying · net after costs" : "start a harvest to stock it"}</span>
       </div>
       {p && (
         <div data-wx={FARMS[p.good].x} data-wy={FARMS[p.good].y} data-oy="-120" data-anchor="bottom" className={`${dot} flex flex-col items-center gap-0.5`}>
@@ -167,7 +167,7 @@ function Labels() {
           >
             {sg(p.netPnl)} USDC
           </div>
-          <div className="md-label whitespace-nowrap text-[9px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
+          <div className="md-label whitespace-nowrap text-[11px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
             {FARMS[p.good].produce} · net after costs
           </div>
         </div>
@@ -181,7 +181,7 @@ function PriceTag({ good }: { good: Good }) {
   const f = FARMS[good];
   return (
     <div data-wx={f.x} data-wy={f.y} data-oy="110" className={`${dot} md-panel flex min-w-[78px] flex-col items-center`} style={{ padding: "3px 8px 4px" }}>
-      <div className="md-label whitespace-nowrap text-[10px] uppercase text-[#5b4a36]">
+      <div className="md-label whitespace-nowrap text-[11px] uppercase text-[#5b4a36]">
         {f.name} · {good}
       </div>
       <div className="text-lg font-bold leading-tight">{tick ? fp(tick.mark) : "…"}</div>

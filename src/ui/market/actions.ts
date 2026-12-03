@@ -3,7 +3,8 @@
 import type { Good } from "@/engine/types";
 import { FARMS } from "@/game/farms";
 import { gameStore } from "@/store/gameStore";
-import { uiStore } from "@/store/uiStore";
+import { showToast, uiStore } from "@/store/uiStore";
+import { worldStore } from "@/store/worldStore";
 import { islandRef } from "./islandRef";
 
 /** Coins the trade sheet can load: Paper also takes coins straight from home. */
@@ -15,6 +16,7 @@ export const availableCoins = () => {
 
 /** Tap on a farm: the open farm shows its ledger; any other farm opens the trade sheet. */
 export function pickFarm(good: Good) {
+  worldStore.setState({ draft: null });
   const s = gameStore.getState();
   const f = FARMS[good];
   if (s.engine?.position?.good === good) {
@@ -45,5 +47,47 @@ export async function startTrade() {
   uiStore.setState({ sheet: null, expanded: false });
   await s.startHarvest();
   const p = gameStore.getState().engine?.position;
+  const d = worldStore.getState().draft;
+  if (good && p?.good === good) worldStore.getState().setCopiedFrom(d && d.good === good && d.side === p.side ? { authority: d.authority, good, side: p.side } : null);
+  worldStore.setState({ draft: null });
   if (good && p?.good === good) islandRef.current?.focusFarm(FARMS[good].x, FARMS[good].y, false);
+}
+
+/** Open the trade sheet for a trade copied from the World: market and side only. The player sets the rest. */
+export function landCopy() {
+  const draft = worldStore.getState().draft;
+  if (!draft) return;
+  const s = gameStore.getState(), open = s.engine?.position;
+  if (open) {
+    worldStore.setState({ draft: null });
+    showToast("One farm at a time", `Pack up the ${FARMS[open.good].name.toLowerCase()} first, then copy the trade.`, "#ff9a8a");
+    return;
+  }
+  pickFarm(draft.good);
+  s.setTrip({ side: draft.side });
+  worldStore.setState({ draft });
+}
+
+/** Coming from the World page: wait until the engine is up, because building it resets the trade sheet. */
+export function landCopyWhenReady(): () => void {
+  if (!worldStore.getState().draft) return () => {};
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    stop();
+    landCopy();
+  };
+  const off = gameStore.subscribe((s) => s.engine?.ready && go());
+  const now = setTimeout(() => gameStore.getState().engine?.ready && go(), 50);
+  const late = setTimeout(go, 6000); // Live with no wallet connected: show the sheet anyway
+  const stop = () => {
+    off();
+    clearTimeout(now);
+    clearTimeout(late);
+  };
+  return () => {
+    done = true;
+    stop();
+  };
 }

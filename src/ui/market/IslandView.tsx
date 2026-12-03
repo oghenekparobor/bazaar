@@ -3,6 +3,7 @@
 // The island (canvas world + camera) with its tap areas and floating labels.
 // The canvas is drawn by game/island/Island; this component only owns the DOM around it.
 
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 import type { Good } from "@/engine/types";
 import { FARMS, FARM_ORDER } from "@/game/farms";
@@ -146,6 +147,17 @@ function Labels() {
         <span className="md-label text-[11px]">Lookout</span>
         <span className="whitespace-nowrap text-[11px]">tap for all markets</span>
       </div>
+      <Link
+        href="/world"
+        data-wx="-195"
+        data-wy="200"
+        data-oy="110"
+        className={`${dot} pointer-events-auto flex flex-col items-center leading-tight`}
+        style={{ background: "#7a5230", color: "#fff6e3", border: "3px solid #2a2018", padding: "4px 10px" }}
+      >
+        <span className="md-label text-[12px]">The World →</span>
+        <span className="whitespace-nowrap text-[11px]">visit real traders</span>
+      </Link>
       {minor(-22, 268, "Troll's cave", "toll keeper · fees")}
       {minor(405, -70, "Bear den · hills", "danger comes from here")}
       {minor(-15, 172.5, "Toll gate", "trading fee")}

@@ -3,11 +3,13 @@
 // Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
 
 import { useEffect, useState, type ReactNode } from "react";
+import type { Good } from "@/engine/types";
 import { GUARD_STEPS, MARGIN_STEPS, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { attackerOf, defenderOf, herd } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { showToast, uiStore, useUi } from "@/store/uiStore";
+import { useWorld } from "@/store/worldStore";
 import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
 import { short, useDisconnect, useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, pc, sg } from "./format";
@@ -120,6 +122,7 @@ function TradeSheet() {
             </button>
           </div>
         </div>
+        {mark && <CopyNotes good={good} mark={mark} lev={lev} liq={liq} />}
         {blocked && <div className="bg-[#161c2e] px-3 py-2.5 text-sm text-[#fff6e3]">{blocked}</div>}
         <Field name="Crates" term="position side">
           <div className="grid grid-cols-2 gap-1.5">
@@ -181,7 +184,7 @@ function TradeSheet() {
         </Field>
         <Field name={`Station ${guardsAre.toLowerCase()}`} term="stop-loss">
           <Steps steps={STOP_PRESETS} value={trip.stop} sign="" onPick={(stop) => setTrip({ stop })} />
-          <span className="text-xs text-[#5f5140]">{trip.stop == null ? `No ${guardsAre.toLowerCase()} on guard.` : `Lose at most ${trip.stop * 100}% of the coins you load.`}</span>
+          <span className="text-xs text-[#5f5140]">{trip.stop == null ? `No ${guardsAre.toLowerCase()} on guard.` : `Lose at most ${Math.round(trip.stop * 100)}% of the coins you load.`}</span>
         </Field>
         <Field name="Shield" term="take-profit">
           <Steps steps={GUARD_STEPS} value={trip.tp} sign="+" onPick={(tp) => setTrip({ tp })} />
@@ -215,6 +218,31 @@ function TradeSheet() {
         </button>
       </div>
     </>
+  );
+}
+
+/** Copied from the World: their lines next to yours. Only the market and the side are copied. */
+function CopyNotes({ good, mark, lev, liq }: { good: Good; mark: number; lev: number; liq: number | null }) {
+  const d = useWorld((s) => s.draft);
+  const side = useGameStore((s) => s.trip.side);
+  if (!d || d.good !== good || d.side !== side) return null;
+  // Their guard lines, as this trade's share of coins and price move. Only when still on the right side of the price.
+  const way = side === "long" ? 1 : -1, stopMove = d.stopPrice == null ? 0 : way * (1 - d.stopPrice / mark), tpMove = d.takeProfitPrice == null ? 0 : way * (d.takeProfitPrice / mark - 1);
+  const stop = stopMove > 0 && stopMove * lev < 1 ? stopMove * lev : null, tp = tpMove > 0 ? tpMove : null;
+  return (
+    <div className="flex flex-col gap-1.5 border-[3px] border-[#161c2e] bg-[#fff6e3] px-2.5 py-2 text-[13px] leading-snug">
+      <span className="text-sm font-bold">Copying {short(d.authority)}</span>
+      <span>They entered at {fp(d.entryPrice)}. You would enter near {fp(mark)}.</span>
+      <span>
+        Their burn-down price: {d.liqPrice ? fp(d.liqPrice) : "none"}. Yours with this crew: {liq ? fp(liq) : "none"}.
+      </span>
+      {(stop != null || tp != null) && (
+        <button className="md-btn min-h-10 text-sm font-semibold" onClick={() => gameStore.getState().setTrip({ ...(stop != null && { stop }), ...(tp != null && { tp }) })}>
+          Match their lines · {[stop != null && `stop ${fp(d.stopPrice!)}`, tp != null && `target ${fp(d.takeProfitPrice!)}`].filter(Boolean).join(", ")}
+        </button>
+      )}
+      <span className="bg-[#161c2e] px-2 py-1.5 text-[#fff6e3]">Copying a trade does not copy its result. Your entry, crew, and timing are different.</span>
+    </div>
   );
 }
 

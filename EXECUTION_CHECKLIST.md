@@ -205,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 35–40 | The World: every open SOL, BTC and ETH position on Phoenix (about 750 farms) read straight from chain, no crawler or database. Map, visit, copy into the trip panel, favourites with notices. Checked 40 liquidation prices against Phoenix: 37 within 1%. Boards and town not built |
 | 3 Dec | Trade bar | Desktop trade bar: two separated rows, and folds to one line that keeps profit, danger, guards and Pack up |
 | 3 Dec | Fonts | Game UI uses Geist Sans everywhere instead of the pixel fonts (5 read as S in amounts); smallest text raised to 11–12 px |
 | 3 Dec | C1, C3–C6 | Correction 1 (SPEC-CORRECTION-1.md) and the Market Day v13 island. Flood, storm, gutter, sandbags, goblins and bees are replaced by bears, fire, bull station, fence, toll troll and bandits; rain shows liquidity from the real Phoenix book. `src/engine` uses trading words only (`layers.test.ts`); old saves and Live records still load. Stop loss is now a share of the coins loaded (25/50/75%). 98 tests; checked in Paper: danger stages, stop held, burn-down on a short, fence, dry spell. Live not re-tested. Skipped (not built here): World, town, traps, wind, river level |

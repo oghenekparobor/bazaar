@@ -9,9 +9,10 @@ import { FARMS, FARM_ORDER } from "@/game/farms";
 import { defenderOf, herd, stageText } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
+import { useWorld } from "@/store/worldStore";
 import { openGuard, pickFarm } from "./actions";
 import { useNarrow } from "./Chrome";
-import { dark, fa, fp, fu, lite, pc, sg, sgs } from "./format";
+import { dark, fa, fp, fu, lite, pc, sg, sgs, short } from "./format";
 import { useRainLine } from "./liquidity";
 
 /** Clock for countdowns (the rent collector's next visit). */
@@ -83,6 +84,7 @@ export function BottomHud() {
 type V = NonNullable<ReturnType<typeof usePositionView>>;
 
 function Tabs({ v, children }: { v: V; children?: ReactNode }) {
+  const from = useWorld((s) => s.copiedFrom);
   return (
     <>
       <div className="flex min-h-11 flex-none items-center gap-2 px-3 py-1" style={{ background: "#f4ead0", color: "#161c2e" }}>
@@ -96,6 +98,7 @@ function Tabs({ v, children }: { v: V; children?: ReactNode }) {
           </span>
         </span>
       </div>
+      {from && from.good === v.p.good && from.side === v.p.side && <span className="whitespace-nowrap px-1 text-xs text-[#f2c14e]">Copied from {short(from.authority)}</span>}
       {children}
       <button
         onClick={() => uiStore.getState().open("shop")}

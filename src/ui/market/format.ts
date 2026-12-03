@@ -28,3 +28,6 @@ export const fa = (n: number) => {
 };
 /** Signed small amounts: "−0.0042", "+1.20". */
 export const sgs = (n: number) => (n >= 0 ? "+" : "−") + fa(n);
+
+/** Wallet address, shortened: "7xKp…3fQa". */
+export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

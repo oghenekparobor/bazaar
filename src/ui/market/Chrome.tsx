@@ -3,16 +3,17 @@
 // Screen chrome around the island (Market Day design): Paper/Live switch, purse, wallet button,
 // camera buttons on the left, the red Live frame, busy and error lines, and the toast.
 
+import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useSyncExternalStore } from "react";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { openLoad } from "./actions";
-import { fu, INK, CREAM } from "./format";
+import { fu, INK, CREAM, short } from "./format";
 import { islandRef } from "./islandRef";
 
-export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+export { short };
 
 export function TopBar() {
   const mode = useGameStore((s) => s.mode);
@@ -134,6 +135,9 @@ export function CameraButtons() {
       <button className={`${b} text-xl`} title="How it works" onClick={() => uiStore.getState().open("help")}>
         ?
       </button>
+      <Link href="/world" className={`${b} !text-[11px]`} title="The World: visit real traders">
+        World
+      </Link>
     </div>
   );
 }

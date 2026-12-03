@@ -41,4 +41,12 @@ describe("volatility (worked examples)", () => {
     expect(t.push(90_000, 102).burst).toBeNull(); // too soon
     expect(t.push(128_000, 102).burst).toMatchObject({ direction: "up" });
   });
+
+  it("a burst hovering at the limit stays on while the move grows", () => {
+    const t = new VolatilityTracker({ typical5m: 0.0025, typical60: 0.0008 });
+    for (let s = 0; s <= 60; s++) t.push(s * 1000, 100);
+    expect(t.push(61_000, 99.49).burst).toMatchObject({ direction: "down" });
+    expect(t.push(68_000, 99.55).burst).not.toBeNull(); // 0.45%: just under
+    expect(t.push(75_000, 99.2).burst!.movePct).toBeCloseTo(0.008, 4);
+  });
 });

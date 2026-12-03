@@ -59,33 +59,34 @@ const BURST_MIN_MS = 5_000, BURST_GAP_MS = 60_000, WINDOW_MS = 300_000;
 
 /** Keeps five minutes of marks for one market. */
 export class VolatilityTracker {
-  private marks: { at: number; mark: number }[] = [];
+  private marks: { at: number; mark: number; range?: boolean }[] = []; // range: a candle's high or low, never "a minute ago"
   private burst: Burst | null = null;
   private endedAt = -Infinity;
 
   constructor(private readonly base: Baseline, recent: RangeCandle[] = []) {
     // The last minutes before the page opened, so the first reading is not "calm" for lack of data.
-    for (const c of recent) this.marks.push({ at: c.time + 15_000, mark: c.high }, { at: c.time + 30_000, mark: c.low }, { at: c.time + 60_000, mark: c.close });
+    for (const c of recent) this.marks.push({ at: c.time, mark: c.high, range: true }, { at: c.time, mark: c.low, range: true }, { at: c.time + 60_000, mark: c.close });
   }
 
   push(at: number, mark: number): Volatility {
     this.marks.push({ at, mark });
     while (this.marks.length && at - this.marks[0].at > WINDOW_MS) this.marks.shift();
-    let high = mark, low = mark, ago = this.marks[0];
+    let high = mark, low = mark, ago = mark;
     for (const m of this.marks) {
       if (m.mark > high) high = m.mark;
       if (m.mark < low) low = m.mark;
-      if (at - m.at >= 60_000) ago = m; // newest mark at least a minute old
+      if (!m.range && at - m.at >= 60_000) ago = m.mark; // newest mark at least a minute old
     }
     const range = range5m(high, low, mark), ratio = this.base.typical5m > 0 ? range / this.base.typical5m : 0;
-    const move = mark / ago.mark - 1, big = Math.abs(move) >= burstAt(this.base.typical60);
+    const move = mark / ago - 1, limit = burstAt(this.base.typical60);
     if (this.burst) {
-      if (big) this.burst = { ...this.burst, direction: move > 0 ? "up" : "down", movePct: Math.abs(move) };
+      // Goes on until the move has calmed to half the limit, so one hovering at the limit does not flicker.
+      if (Math.abs(move) >= limit / 2) this.burst = { ...this.burst, direction: move > 0 ? "up" : "down", movePct: Math.abs(move) };
       else if (at - this.burst.since >= BURST_MIN_MS) {
         this.burst = null;
         this.endedAt = at;
       }
-    } else if (big && at - this.endedAt >= BURST_GAP_MS) this.burst = { direction: move > 0 ? "up" : "down", movePct: Math.abs(move), since: at };
+    } else if (Math.abs(move) >= limit && at - this.endedAt >= BURST_GAP_MS) this.burst = { direction: move > 0 ? "up" : "down", movePct: Math.abs(move), since: at };
     return { level: volatilityLevel(ratio), ratio, range5m: range, burst: this.burst };
   }
 }

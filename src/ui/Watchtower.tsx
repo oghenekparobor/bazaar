@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { GOODS, type Good } from "@/engine/types";
 import { FARM_NAME } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
-import { PriceChart, TimeframePicker } from "./PriceChart";
+import { PriceChart, TimeframePicker } from "./Chart";
 
 export function Watchtower() {
   const open = useGameStore((s) => s.watchtower);

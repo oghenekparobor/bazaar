@@ -13,7 +13,7 @@ import { gameStore, useGameStore } from "@/store/gameStore";
 import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
-import { PriceChart, TimeframePicker } from "../PriceChart";
+import { PriceChart, TimeframePicker } from "../Chart";
 import { short, useDisconnect, useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, pc, sg } from "./format";
 import { islandRef } from "./islandRef";
@@ -283,12 +283,13 @@ function LoadSheet() {
   const dir = useUi((s) => s.loadDir);
   const engine = useGameStore((s) => s.engine);
   const needsSetup = useGameStore((s) => s.needsSetup);
+  const connected = useGameStore((s) => !!s.walletAddress);
   const [amt, setAmt] = useState<number | null>(null);
   if (!engine) {
     return (
       <>
         <Head title="Load coins" sub="deposit or withdraw USDC" />
-        <p className="p-4 text-sm">Connect a wallet first: Live moves real USDC between your wallet and Phoenix.</p>
+        <p className="p-4 text-sm">{connected ? "Opening Live trading…" : "Connect a wallet first: Live moves real USDC between your wallet and Phoenix."}</p>
       </>
     );
   }

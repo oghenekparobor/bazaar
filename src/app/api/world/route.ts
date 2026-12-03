@@ -24,7 +24,7 @@ export async function GET(request: Request) {
       side: side === "long" || side === "short" ? side : undefined,
       offset: Math.floor(Number(q.get("offset"))) || 0,
     }, at);
-    return Response.json(page, { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" } });
+    return Response.json(page, { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=240" } });
   } catch (e) {
     console.error("World:", e instanceof Error ? e.message : e);
     return Response.json({ error: "The World could not be read right now." }, { status: 502 });

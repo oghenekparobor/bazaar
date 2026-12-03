@@ -6,7 +6,7 @@ import { createStore } from "zustand/vanilla";
 import { PAPER_TAKER_FEE, bellAt, effectiveLeverage, slippageUsdc, stopLossFor } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
-import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
+import type { WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PartClose, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
 import { VolatilityTracker, baselineOf, type Volatility, type VolatilityLevel } from "@/engine/volatility";
@@ -447,8 +447,10 @@ function onTick(t: PriceTick) {
   gameStore.setState((s) => ({ prices: { ...s.prices, [t.good]: t }, ...(v && { volatility: { ...s.volatility, [t.good]: v } }) }));
 }
 
+let builds = 0;
 /** Point the store at the engine for the current mode and wallet. Live without a wallet has none. */
 function buildEngine() {
+  const build = ++builds;
   engineOff?.();
   engineOff = null;
   engine?.dispose();
@@ -465,23 +467,36 @@ function buildEngine() {
   });
   if (!liveFeed) return;
   if (mode === "paper") {
-    engine = new PaperEngine(nudgeFeed ?? liveFeed, { builder: BUILDER });
-  } else if (wallet) {
-    const port = wallet;
-    engine = new PhoenixEngine(
-      liveFeed,
-      { address: port.address, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
-      { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL, builder: BUILDER },
-    );
+    attach(new PaperEngine(nudgeFeed ?? liveFeed, { builder: BUILDER }));
+    return;
   }
-  if (engine) engineOff = engine.subscribe((s) => {
+  // The Live code is large and Paper never needs it: it loads when Live is chosen, before the wallet is ready.
+  const feed = liveFeed, port = wallet;
+  import("@/engine/phoenixEngine").then(
+    ({ PhoenixEngine }) => {
+      if (!port || build !== builds) return; // no wallet yet, or the mode or wallet changed while loading
+      attach(
+        new PhoenixEngine(
+          feed,
+          { address: port.address, signTransaction: (tx) => (wallet ?? port).signTransaction(tx) },
+          { apiUrl: process.env.NEXT_PUBLIC_PHOENIX_API_URL, rpcUrl: RPC_URL, builder: BUILDER },
+        ),
+      );
+    },
+    () => build === builds && showToast("Live trading did not load", "Check your connection and reload the page. Your position on Phoenix is not affected.", "#ff9a8a"),
+  );
+}
+
+function attach(next: TradingEngine) {
+  engine = next;
+  engineOff = next.subscribe((s) => {
     onEngineState(s);
     syncSetup();
   });
 }
 
 function syncSetup() {
-  const needs = engine instanceof PhoenixEngine && engine.needsSetup;
+  const needs = !!engine?.needsSetup;
   if (gameStore.getState().needsSetup !== needs) gameStore.setState({ needsSetup: needs });
 }
 
@@ -549,6 +564,7 @@ export function startGame(): () => void {
     gameStore.setState({ mode: saved });
     buildEngine();
     teardown = () => {
+      builds++; // drops a Live engine still loading
       clearInterval(ratesTimer);
       trackers.clear();
       offs.forEach((off) => off());

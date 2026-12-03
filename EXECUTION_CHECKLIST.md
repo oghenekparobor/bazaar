@@ -205,6 +205,7 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | Speed | Island frame 70 ms to 15 ms (tinted trees, foam and terrain drawn from decoded bitmaps). Phoenix SDK and chart library load only when needed. Sprites in lossless WebP, cached by the browser. World page: skeletons, data requested before the code loads, off-screen cards not drawn. Timeouts on outside reads |
 | 3 Dec | R53 | Builder route facts, read from mainnet without sending anything: ordinary accounts can be routed, one wallet approval, rate cap 10 bps, rate can be changed later. Market fills report the exchange fee alone; stop-loss and take-profit fills report both fees as one number |
 | 3 Dec | R55-R57 | Builder fee built: Paper charges it, Live routes orders once a registered builder address is set, closes and stops fall back to plain orders. Shown in the trade panel, at the gate, in the HUD and in the summary; "What the troll collects" added. Not yet traded in Live: needs R54 |
 | 3 Dec | 32–34 (part) | Extra crew and send part home, Paper and Live, with a Crew panel, gate trips and summary lines. Paper checked end to end; Live needs a small real test. Traps not built |

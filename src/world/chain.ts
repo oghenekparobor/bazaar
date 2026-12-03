@@ -12,13 +12,15 @@ const TRADER_DISCRIMINATOR = "KWFJaW7WcAk=";
 /** Trader account layout: entry count at 224, entries of 40 bytes from 240. */
 const COUNT_AT = 224, ENTRIES_AT = 240, ENTRY = 40, MAX_ENTRIES = 12;
 const CACHE_MS = 60_000;
+/** A read that takes longer than this has failed. */
+const TIMEOUT_MS = 10_000;
 
 type Encoded = { data: [string, string] };
 const bytes = (a: Encoded) => new Uint8Array(Buffer.from(a.data[0], "base64"));
 
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   if (!RPC) throw new Error("No Solana RPC is configured.");
-  const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), cache: "no-store" });
+  const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
   // The URL holds a key: never put it in an error.
   if (!res.ok) throw new Error(`Solana RPC ${method} failed (HTTP ${res.status}).`);
   const j = (await res.json()) as { result?: T; error?: { message: string } };
@@ -28,7 +30,7 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 
 async function api<T>(path: string): Promise<T> {
   for (let i = 1; ; i++) {
-    const res = await fetch(API + path, { cache: "no-store" });
+    const res = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.ok) return (await res.json()) as T;
     if (res.status !== 429 || i > 2) throw new Error(`Phoenix ${path} failed (HTTP ${res.status}).`);
     await new Promise((r) => setTimeout(r, i * 1000));
@@ -92,13 +94,13 @@ async function readPlots(): Promise<WorldPlot[]> {
   }
   // Active traders: the wallet is only in the trader account.
   const holders = [...accounts.values()].filter((a) => a.positions.some((p) => p.lots));
-  for (let i = 0; i < holders.length; i += 100) {
-    const part = holders.slice(i, i + 100);
+  await Promise.all(Array.from({ length: Math.ceil(holders.length / 100) }, async (_, n) => {
+    const part = holders.slice(n * 100, n * 100 + 100);
     const got = await rpc<{ value: (Encoded | null)[] }>("getMultipleAccounts", [part.map((a) => a.key), { encoding: "base64" }]);
     got.value.forEach((v, j) => {
       if (v) part[j].authority = decodeTrader(bytes(v)).authority;
     });
-  }
+  }));
 
   const activeKeys = new Set<string>(active.map((t) => t.trader));
   for (const { pubkey, account } of own.flat()) {

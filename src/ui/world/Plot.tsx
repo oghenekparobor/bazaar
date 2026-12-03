@@ -21,7 +21,7 @@ export function PlotScene({ good, side, danger, leverage, pnlPct, stop, tall }: 
       <div className="wp-stage">
       <div className="wp-land" />
       <div className="wp-land wp-tint" style={{ background: stage === "ablaze" || stage === "destroyed" ? "rgba(255,90,40,.32)" : stage === "attacking" ? "rgba(255,140,60,.16)" : "transparent" }} />
-      <div className="wp-good" style={{ backgroundImage: `url(/assets/ts/${GOODS_IMG[good]}.png)` }} />
+      <div className="wp-good" style={{ backgroundImage: `url(/assets/ts/${GOODS_IMG[good]}.webp)` }} />
       {side === "short" && <div className="wp-crates"><i /><i /></div>}
       <div className="wp-crew">
         {list(crewForLeverage(leverage)).map((i) => (

@@ -114,6 +114,8 @@ export interface OpenParams {
 }
 
 export interface TradingEngine {
+  /** Live only: this wallet has no trading account yet. */
+  readonly needsSetup?: boolean;
   getState(): EngineState;
   subscribe(listener: (s: EngineState) => void): () => void;
   loadCoins(usdc: number): Promise<void>; // deposit; first-time setup in live

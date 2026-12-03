@@ -12,6 +12,8 @@ import { IslandView } from "@/ui/market/IslandView";
 import { BottomHud } from "@/ui/market/Ledger";
 import { SheetHost } from "@/ui/market/Sheets";
 import { Summary } from "@/ui/Summary";
+import { preloadChart } from "@/ui/Chart";
+import { IMGS } from "@/game/island/world";
 import { WalletBridge } from "@/ui/WalletBridge";
 import { Notices } from "@/ui/world/Notices";
 import { WalletProviders } from "@/ui/WalletProviders";
@@ -19,8 +21,9 @@ import { Watchtower } from "@/ui/Watchtower";
 
 export default function Home() {
   useEffect(() => {
-    const stop = startGame(), cancel = landCopyWhenReady();
+    const stop = startGame(), cancel = landCopyWhenReady(), chart = setTimeout(preloadChart, 4000);
     return () => {
+      clearTimeout(chart);
       cancel();
       stop();
     };
@@ -28,6 +31,10 @@ export default function Home() {
 
   return (
     <WalletProviders>
+      {/* The island draws from these: fetch them while the code loads, not after. */}
+      {IMGS.map((k) => (
+        <link key={k} rel="preload" as="image" href={`/assets/ts/${k}.webp`} />
+      ))}
       <WalletBridge />
       <main className="md relative h-dvh w-screen select-none overflow-hidden bg-[#47aba9]">
         {/* The game is a canvas: this text is for screen readers and search engines. */}

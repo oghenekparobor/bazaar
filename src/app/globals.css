@@ -112,7 +112,9 @@ body {
 }
 
 /* ---------- The World: plots ---------- */
-.wp { position: relative; height: 150px; overflow: hidden; background: #47aba9 url(/assets/ts/wbg.png); image-rendering: pixelated; }
+.wp { position: relative; height: 150px; overflow: hidden; background: #47aba9 url(/assets/ts/wbg.webp); image-rendering: pixelated; }
+/* Cards off the screen are not drawn or animated. */
+.wp-card { content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .wp-stage { position: absolute; inset: 0; }
 .wp-tall { height: 200px; }
 .wp-tall .wp-stage { inset: 0 auto auto 50%; width: 270px; height: 150px; transform: scale(1.333) translateX(-50%); transform-origin: 0 0; }
@@ -123,17 +125,17 @@ body {
 .wp-crates { position: absolute; left: 42%; top: 62%; display: flex; gap: 2px; }
 .wp-crates i { width: 20px; height: 20px; background: #c4844c; border: 3px solid #2a2018; }
 .wp-crew { position: absolute; left: 12px; top: 30%; display: flex; }
-.wp-crew i { width: 80px; height: 80px; margin-right: -48px; background: url(/assets/ts/pB.png) 0 -80px / 480px 480px; animation: wp-walk 0.7s steps(6) infinite; }
+.wp-crew i { width: 80px; height: 80px; margin-right: -48px; background: url(/assets/ts/pB.webp) 0 -80px / 480px 480px; animation: wp-walk 0.7s steps(6) infinite; }
 .wp-coins { position: absolute; right: 24px; top: 26px; display: flex; flex-direction: column-reverse; }
 .wp-coins i { width: 26px; height: 13px; margin-top: -4px; background: currentColor; border: 3px solid #161c2e; border-radius: 50%; }
 .wp-foes { position: absolute; right: 30px; bottom: 16px; display: flex; }
 .wp-guard { position: absolute; left: 40px; bottom: 10px; }
 .wp-foes i, .wp-guard i { width: 64px; height: 64px; background-size: auto 64px; background-repeat: no-repeat; }
 .wp-foes i { margin-left: -28px; transform: scaleX(-1); }
-.wp .bear { background-image: url(/assets/ts/bearI.png); animation: wp-bear 0.9s steps(8) infinite; }
-.wp .bull { background-image: url(/assets/ts/bullI.png); animation: wp-bull 1.6s steps(16) infinite; }
+.wp .bear { background-image: url(/assets/ts/bearI.webp); animation: wp-bear 0.9s steps(8) infinite; }
+.wp .bull { background-image: url(/assets/ts/bullI.webp); animation: wp-bull 1.6s steps(16) infinite; }
 .wp-fire { position: absolute; left: 38%; top: 14px; display: flex; }
-.wp-fire i { width: 40px; height: 40px; margin-right: -10px; background: url(/assets/ts/fire.png) 0 0 / 280px 40px; animation: wp-fire 0.7s steps(7) infinite; }
+.wp-fire i { width: 40px; height: 40px; margin-right: -10px; background: url(/assets/ts/fire.webp) 0 0 / 280px 40px; animation: wp-fire 0.7s steps(7) infinite; }
 @keyframes wp-walk { to { background-position-x: -480px; } }
 @keyframes wp-bear { to { background-position-x: -512px; } }
 @keyframes wp-bull { to { background-position-x: -1024px; } }

@@ -4,7 +4,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { GOODS, type Good, type Side } from "@/engine/types";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { crewForLeverage, crewLabel, dangerStage, stageText } from "@/game/mapping";
@@ -30,7 +30,7 @@ export function WorldView() {
   const [tab, setTab] = useState<"map" | "favs">("map");
   const [visit, setVisit] = useState<string | null>(null);
   return (
-    <main className="md min-h-dvh bg-[#47aba9]" style={{ backgroundImage: "url(/assets/ts/wbg.png)" }}>
+    <main className="md min-h-dvh bg-[#47aba9]" style={{ backgroundImage: "url(/assets/ts/wbg.webp)" }}>
       <header className="sticky top-0 z-[5] flex flex-wrap items-center gap-x-3.5 gap-y-2 bg-[#161c2e] px-3.5 py-2.5 text-[#fff6e3]">
         <Link href="/" className="md-btn flex min-h-11 items-center px-3 text-[15px] font-bold">
           ← My island
@@ -128,11 +128,11 @@ function Plots({ sort, goods, side, onVisit }: { sort: WorldSort; goods: Good[];
   // Every minute: new numbers on the same plots. Nothing moves while the player is looking.
   useEffect(() => {
     const t = setInterval(async () => {
+      if (document.hidden) return;
+      const read = await Promise.all(Array.from({ length: pages.current }, (_, i) => getPage({ ...query.current, offset: i * 24 }).catch(() => null)));
+      const fresh = new Map(read.flatMap((p) => p?.plots ?? []).map((p) => [p.id, p]));
+      setPlots((old) => old.map((o) => fresh.get(o.id) ?? o));
       setNow(Date.now());
-      for (let i = 0; i < pages.current; i++) {
-        const p = await getPage({ ...query.current, offset: i * 24 }).catch(() => null);
-        if (p) setPlots((old) => old.map((o) => p.plots.find((x) => x.id === o.id) ?? o));
-      }
     }, 60_000);
     return () => clearInterval(t);
   }, []);
@@ -143,6 +143,7 @@ function Plots({ sort, goods, side, onVisit }: { sort: WorldSort; goods: Good[];
         {plots.map((p) => (
           <PlotCard key={p.id} p={p} now={now} onVisit={onVisit} />
         ))}
+        {!plots.length && next != null && !error && Array.from({ length: 12 }, (_, i) => <CardSkeleton key={i} />)}
       </div>
       {error && (
         <div className="md-panel mt-3.5 flex items-center justify-between gap-3 p-4">
@@ -158,17 +159,30 @@ function Plots({ sort, goods, side, onVisit }: { sort: WorldSort; goods: Good[];
           <span className="text-[13px]">{total ? `${total} farms found. New ones appear as traders open positions.` : "Change the filters above."}</span>
         </div>
       )}
-      {!plots.length && next != null && !error && <p className="py-10 text-center text-lg font-bold text-[#fff6e3]">Reading the map…</p>}
+      {!plots.length && next != null && !error && <p className="sr-only" role="status">Reading the map…</p>}
       <div ref={end} className="h-5" />
     </>
   );
 }
 
-function PlotCard({ p, now, onVisit }: { p: WorldPlot; now: number; onVisit: (a: string) => void }) {
+function CardSkeleton() {
+  return (
+    <div className="md-panel overflow-hidden p-0" aria-hidden>
+      <div className="wp" />
+      <div className="flex flex-col gap-2 px-2.5 pb-3 pt-3 motion-safe:animate-pulse">
+        <div className="h-4 w-2/3 bg-[#d8c59a]" />
+        <div className="h-3 bg-[#e0cfa8]" />
+        <div className="h-3 w-4/5 bg-[#e0cfa8]" />
+      </div>
+    </div>
+  );
+}
+
+const PlotCard = memo(function PlotCard({ p, now, onVisit }: { p: WorldPlot; now: number; onVisit: (a: string) => void }) {
   const fav = useWorld((s) => s.favourites.includes(p.authority)), you = useGameStore((s) => s.walletAddress === p.authority);
   const age = now - p.readAt;
   return (
-    <button onClick={() => onVisit(p.authority)} className="md-panel flex flex-col overflow-hidden p-0 text-left transition-transform hover:-translate-y-[3px]" style={{ opacity: age > STALE_MS ? 0.55 : 1 }}>
+    <button onClick={() => onVisit(p.authority)} className="wp-card md-panel flex flex-col overflow-hidden p-0 text-left transition-transform hover:-translate-y-[3px]" style={{ opacity: age > STALE_MS ? 0.55 : 1 }}>
       <div className="relative w-full">
         <PlotScene {...p} />
         <span className="absolute bottom-1.5 left-2 border-2 border-[#2a2018] bg-[#7a5230] px-1.5 text-xs font-semibold text-[#fff6e3]">{short(p.authority)}</span>
@@ -191,7 +205,7 @@ function PlotCard({ p, now, onVisit }: { p: WorldPlot; now: number; onVisit: (a:
       </div>
     </button>
   );
-}
+});
 
 // ---------- favourites ----------
 
@@ -203,7 +217,7 @@ function FavTab({ onVisit }: { onVisit: (a: string) => void }) {
     let on = true;
     const read = () => getTraderPlots(key.split(",")).then((p) => on && setPlots(p), () => {});
     void read();
-    const t = setInterval(read, 30_000);
+    const t = setInterval(() => document.hidden || void read(), 30_000);
     return () => {
       on = false;
       clearInterval(t);
@@ -257,7 +271,7 @@ function Visit({ authority, onClose }: { authority: string; onClose: () => void 
         () => on && setFailed(true),
       );
     void read();
-    const t = setInterval(read, 8000);
+    const t = setInterval(() => document.hidden || void read(), 8000);
     getClosedTrades(authority).then((c) => on && setRecord(recordOf(c, Date.now())), () => {});
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);

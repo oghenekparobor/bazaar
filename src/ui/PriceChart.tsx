@@ -5,10 +5,10 @@
 
 import { CandlestickSeries, ColorType, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { TIMEFRAMES, TIMEFRAME_MS, type Good, type Ohlc, type Timeframe } from "@/engine/types";
+import { TIMEFRAME_MS, type Good, type Ohlc, type Timeframe } from "@/engine/types";
 import { FARM_NAME } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
-import { uiStore, useUi } from "@/store/uiStore";
+import { useUi } from "@/store/uiStore";
 import { price } from "./common";
 
 const LINES = [
@@ -24,20 +24,6 @@ const NEAR = 0.15;
 const COUNT = 400, SHOWN = 90;
 /** The chart writes times as UTC: shift them so the axis reads in the player's own time. Days stay as they are. */
 const axisTime = (ms: number, tf: Timeframe) => Math.floor((tf === "1d" ? ms : ms - new Date(ms).getTimezoneOffset() * 60_000) / 1000) as UTCTimestamp;
-
-/** The timeframe is shared, so enlarging a chart keeps it. */
-export function TimeframePicker({ compact }: { compact?: boolean }) {
-  const tf = useUi((s) => s.timeframe);
-  return (
-    <div className={compact ? "grid grid-cols-6 gap-1" : "flex gap-1"} role="group" aria-label="Candle length">
-      {TIMEFRAMES.map((t) => (
-        <button key={t} aria-pressed={t === tf} className={`md-seg px-1 text-sm font-semibold ${compact ? "min-h-9" : "min-h-10 min-w-10"}`} onClick={() => uiStore.setState({ timeframe: t })}>
-          {t}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export function PriceChart({ good, compact }: { good: Good; compact?: boolean }) {
   const tf = useUi((s) => s.timeframe);

@@ -99,7 +99,7 @@ export interface IslandView {
   lastClose: { farm: FarmId; reason: string; win: boolean; funding: number; at: number } | null;
 }
 
-type Img = HTMLImageElement | HTMLCanvasElement;
+type Img = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
 type Ctx = CanvasRenderingContext2D;
 type Pt = [number, number];
 
@@ -193,6 +193,14 @@ type Add = (x: number, y: number, f: (sx: number, sy: number) => void) => void;
 const INK = { gold: "#f2c14e", goldD: "#c8922a" };
 const agent0 = (): Agent => ({ pts: [], segs: [], L: 0, s: 0, dir: 1, carry: false, wait: 0, spd: 0 });
 
+/**
+ * A plain copy of a finished canvas. Drawing from a canvas makes the browser move its pixels between graphics and main
+ * memory on every draw (70 ms a frame with the tinted trees); a decoded image does not (18 ms).
+ */
+function still(cv: HTMLCanvasElement, done: (im: ImageBitmap) => void) {
+  cv.toBlob((b) => b && createImageBitmap(b).then(done, () => {}));
+}
+
 export class Island {
   // --- camera ---
   cam = { x: 0, y: 0, s: 1 };
@@ -211,9 +219,10 @@ export class Island {
   private img: Record<string, Img> = {};
   private layers: Ctx[] | null = null;
   private proj: HTMLCanvasElement | null = null;
+  private projStill: ImageBitmap | null = null;
   private projKey: string | null = null;
   private wPat: CanvasPattern | null = null;
-  private foamC: HTMLCanvasElement | null = null;
+  private foamC: HTMLCanvasElement | ImageBitmap | null = null;
   private parts: { x: number; y: number; vx: number; vy: number; life: number; col: string }[] = [];
   private fx: Fx[] = [];
   private flows: Partial<Record<FarmId, Flow>> = {};
@@ -860,7 +869,7 @@ export class Island {
           this.buildBg();
         }
       };
-      im.src = `/assets/ts/${k}.png`;
+      im.src = `/assets/ts/${k}.webp`;
     }
   }
   private mkTints() {
@@ -877,6 +886,7 @@ export class Island {
       x.fillStyle = col;
       x.fillRect(0, 0, cv.width, cv.height);
       this.img[out] = cv;
+      still(cv, (im) => (this.img[out] = im));
     };
     tint("pP", "#2a2018", 0.25, "coll");
     tint("tree", "#f2c84b", 0.42, "treeY");
@@ -966,11 +976,12 @@ export class Island {
     fx.drawImage(f1, 0, 0);
     fx.drawImage(f2, 0, 0);
     this.foamC = fc;
+    still(fc, (im) => (this.foamC = im));
   }
   private buildProj() {
     if (!this.layers) return null;
     const key = this.th.toFixed(4);
-    if (this.projKey === key && this.proj) return this.proj;
+    if (this.projKey === key && this.proj) return this.projStill ?? this.proj;
     if (!this.proj) {
       this.proj = document.createElement("canvas");
       this.proj.width = WORLD_W;
@@ -994,6 +1005,9 @@ export class Island {
     });
     c.setTransform(1, 0, 0, 1, 0, 0);
     this.projKey = key;
+    this.projStill = null;
+    // Not while the island is turning: the next frame replaces it.
+    if (this.thT == null || this.thT === this.th) still(this.proj, (im) => this.projKey === key && (this.projStill = im));
     return this.proj;
   }
 

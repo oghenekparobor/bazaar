@@ -10,6 +10,7 @@ const geistSans = Geist({
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
+  preload: false, // only the debug pages use it
   subsets: ["latin"],
 });
 

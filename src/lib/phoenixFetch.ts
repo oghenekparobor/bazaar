@@ -1,7 +1,7 @@
 // Phoenix's public API takes about 7 requests at once, then about 1 a second, and answers 429 with retry-after past that.
 // Every browser read goes through this one queue so a page load never loses data to the limit.
 
-const BURST = 5, EVERY_MS = 900, TRIES = 4;
+const BURST = 5, EVERY_MS = 900, TRIES = 4, TIMEOUT_MS = 15_000;
 
 let tokens = BURST, last = 0, pausedUntil = 0, running = false;
 const urgent: (() => void)[] = [], normal: (() => void)[] = [];
@@ -36,7 +36,7 @@ export async function phoenixFetch(input: RequestInfo | URL, init?: RequestInit)
       (init?.priority === "high" ? urgent : normal).push(go);
       void run();
     });
-    const res = await fetch(input, init);
+    const res = await fetch(input, { signal: AbortSignal.timeout(TIMEOUT_MS), ...init });
     if (res.status !== 429 || i >= TRIES) return res;
     const wait = Math.max(1, Number(res.headers.get("retry-after")) || 2) * 1000;
     pausedUntil = Math.max(pausedUntil, Date.now() + wait);

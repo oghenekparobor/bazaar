@@ -1,5 +1,6 @@
 // Browser side of the World: map pages from /api/world, one trader straight from Phoenix's public API. Reads only.
 import { phoenixFetch } from "@/lib/phoenixFetch";
+import { pageUrl } from "./url";
 import { accountDanger } from "./danger";
 import type { ClosedTrade, OpenTrade, TraderView, WorldPage, WorldPlot, WorldQuery } from "./types";
 import { GOODS, type Good, type Side } from "@/engine/types";
@@ -7,17 +8,12 @@ import { GOODS, type Good, type Side } from "@/engine/types";
 const API = (process.env.NEXT_PUBLIC_PHOENIX_API_URL || "https://perp-api.phoenix.trade").replace(/\/$/, "");
 
 async function get<T>(url: string): Promise<T> {
-  const res = await (url.startsWith("/") ? fetch(url) : phoenixFetch(url));
+  const res = await (url.startsWith("/") ? fetch(url, { signal: AbortSignal.timeout(30_000) }) : phoenixFetch(url));
   if (!res.ok) throw new Error(`Could not read that right now (HTTP ${res.status}).`);
   return (await res.json()) as T;
 }
 
-export function getPage(q: WorldQuery): Promise<WorldPage> {
-  const p = new URLSearchParams({ sort: q.sort, offset: String(q.offset ?? 0) });
-  if (q.goods?.length) p.set("goods", q.goods.join(","));
-  if (q.side) p.set("side", q.side);
-  return get(`/api/world?${p}`);
-}
+export const getPage = (q: WorldQuery): Promise<WorldPage> => get(pageUrl(q));
 
 /** Every open plot of these traders (favourites, a copied trader). */
 export const getTraderPlots = async (authorities: string[]): Promise<WorldPlot[]> => (await get<WorldPage>(`/api/world?traders=${authorities.join(",")}`)).plots;

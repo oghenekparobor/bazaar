@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { GOODS } from "@/engine/types";
+import { pageUrl } from "@/world/url";
 import { WorldView } from "@/ui/world/WorldView";
 
 export const metadata: Metadata = {
@@ -7,5 +9,11 @@ export const metadata: Metadata = {
 };
 
 export default function WorldPage() {
-  return <WorldView />;
+  return (
+    <>
+      {/* The first page of the map, asked for before the code has loaded. Same address as getPage() builds. */}
+      <link rel="preload" as="fetch" crossOrigin="anonymous" href={pageUrl({ sort: "biggest", goods: [...GOODS] })} />
+      <WorldView />
+    </>
+  );
 }

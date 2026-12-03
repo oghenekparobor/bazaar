@@ -3,7 +3,7 @@
 // ?debug=1 only: shift the price of the good being traded, to rehearse endings and record the demo.
 // The HUD shows "Simulated price" whenever an offset is active.
 
-import { FARM_NAME } from "@/game/layout";
+import { FARM_NAME } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 
 const STEPS = [-0.01, -0.0025, 0.0025, 0.01];

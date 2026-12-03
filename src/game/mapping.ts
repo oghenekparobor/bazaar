@@ -1,7 +1,7 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
 // Three rules: buyer queue means price, cash stack means money, flood means danger.
 
-import { clamp01, flood } from "@/engine/math";
+import { clamp01, flood, floodRisk } from "@/engine/math";
 import type { Good, Position, Side } from "@/engine/types";
 
 export const MAX_BUYERS = 12;
@@ -47,22 +47,24 @@ export type CashTone = "profit" | "loss" | "even";
 export const cashTone = (unrealizedPnl: number): CashTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
 
-// --- crew size: 1 worker at 1x, 2 at up to 5x, 3 above (SPEC.md "Game mapping") ---
+// --- crew: a farmer at the farm, plus 1 farmhand carrying to the storefront below 5x, 2 from 5x (Market Day design) ---
 
-export type CrewSize = 1 | 2 | 3;
+export type CrewSize = 1 | 2;
 
-export const crewForLeverage = (leverage: number): CrewSize => (leverage <= 1 ? 1 : leverage <= 5 ? 2 : 3);
+export const crewForLeverage = (leverage: number): CrewSize => (leverage >= 5 ? 2 : 1);
 
 // --- everything the scene needs for an open farm, in one object ---
 
 export interface FarmView {
   good: Good;
   side: Side;
-  /** Workers in the harvest crew: 1, 2 or 3 (from leverage). Also the size of the produce pile. */
+  /** Farmhands carrying goods to the storefront: 1 or 2 (from leverage). */
   crew: CrewSize;
+  leverage: number;
   crowd: { count: number; mood: CrowdMood };
   cash: { step: number; tone: CashTone; pnl: number };
-  flood: { value: number; stage: FloodStage };
+  /** value: adverse move / move to liquidation. risk: 0 until the flood line is 30% away, 1 at it (drives the island's flood). */
+  flood: { value: number; stage: FloodStage; risk: number };
   /** Gutter: where the dug channel sits on the flood's path (0 = flood edge, 1 = farm), or null if none. Bell: hung or not. */
   guards: { gutter: number | null; bell: boolean };
 }
@@ -75,13 +77,14 @@ export function deriveFarmView(position: Position | null, change60s: number): Fa
     good: position.good,
     side: position.side,
     crew: crewForLeverage(position.leverage),
+    leverage: position.leverage,
     crowd: { count: crowdSize(change60s), mood: crowdMood(position.side, change60s) },
     cash: {
       step: cashStep(position.collateralUsdc, position.unrealizedPnl),
       tone: cashTone(position.unrealizedPnl),
       pnl: position.unrealizedPnl,
     },
-    flood: { value: f, stage: floodStage(f) },
+    flood: { value: f, stage: floodStage(f), risk: floodRisk(position.side, position.markPrice, position.liqPrice) },
     guards: {
       gutter:
         position.stopPrice == null
@@ -92,5 +95,5 @@ export function deriveFarmView(position: Position | null, change60s: number): Fa
   };
 }
 
-/** "1 worker", "2 workers", "3 workers". */
-export const crewLabel = (n: CrewSize) => `${n} worker${n === 1 ? "" : "s"}`;
+/** "1 farmhand", "2 farmhands". */
+export const crewLabel = (n: CrewSize) => `${n} farmhand${n === 1 ? "" : "s"}`;

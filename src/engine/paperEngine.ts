@@ -22,6 +22,7 @@ import {
   type PriceTick,
   type TradingEngine,
 } from "./types";
+import { checkGuards } from "./guards";
 
 export const PAPER_START_USDC = 1_000;
 export const PAPER_STORAGE_KEY = "bazaar.paper.v1";
@@ -162,23 +163,17 @@ export class PaperEngine implements TradingEngine {
   }
 
   async setGutter(price: number | null): Promise<void> {
-    const p = this.requirePosition();
-    if (price != null) {
-      this.check(price > 0, "Pick a gutter price above zero.");
-      const ok = p.side === "long" ? price < p.markPrice : price > p.markPrice;
-      this.check(ok, `The gutter must be ${p.side === "long" ? "below" : "above"} the current price (${fmt(p.markPrice)}).`);
-    }
-    this.set({ position: { ...p, stopPrice: price }, error: null });
+    return this.setGuards(price, this.requirePosition().takeProfitPrice);
   }
 
   async setBell(price: number | null): Promise<void> {
+    return this.setGuards(this.requirePosition().stopPrice, price);
+  }
+
+  async setGuards(stop: number | null, takeProfit: number | null): Promise<void> {
     const p = this.requirePosition();
-    if (price != null) {
-      this.check(price > 0, "Pick a bell price above zero.");
-      const ok = p.side === "long" ? price > p.markPrice : price < p.markPrice;
-      this.check(ok, `The bell must be ${p.side === "long" ? "above" : "below"} the current price (${fmt(p.markPrice)}).`);
-    }
-    this.set({ position: { ...p, takeProfitPrice: price }, error: null });
+    checkGuards(p, stop, takeProfit, (c, m) => this.check(c, m));
+    this.set({ position: { ...p, stopPrice: stop, takeProfitPrice: takeProfit }, error: null });
   }
 
   async close(): Promise<void> {
@@ -305,3 +300,4 @@ function defaultStorage(): Storage | null {
 }
 
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 2 });
+

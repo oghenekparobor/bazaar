@@ -1,25 +1,24 @@
 "use client";
 
-// Summary panel (SPEC.md "Panels" and "Endings a trade can have"):
+// Summary panel (SPEC.md "Panels" and "Endings a trade can have"), in the Market Day style:
 // shown on every ending once the crew is home. Reason, coins in, coins out, profit or loss.
 
-import { FARM_NAME, PRODUCE } from "@/game/layout";
+import { FARMS } from "@/game/farms";
 import { gameStore, useGameStore, type Ending } from "@/store/gameStore";
-import { money, signedMoney } from "./common";
+import { fu, sg } from "./market/format";
 
 const TITLE: Record<Ending["reason"], string> = {
   manual: "Packed up",
-  bell: "The bell rang",
-  gutter: "The gutter held",
-  liquidated: "Washed away",
+  bell: "Ding! The bell rang",
+  gutter: "The gutter caught it",
+  liquidated: "Flooded!",
 };
 
 const LINE: Record<Ending["reason"], string> = {
-  manual: "You packed up. The workers walked home and the cash stack went into the vault.",
-  bell: "The price reached your bell (take profit). The workers walked home with a full cash stack.",
-  gutter: "The price reached your gutter (stop loss). The water drained away at the gutter and the workers left with what was left.",
-  liquidated:
-    "The price moved far enough against you to reach the flood (liquidation). The farm and the sales desk were washed away, and the coins you loaded are gone.",
+  manual: "You packed up at the current price. The coins went back to the market chest.",
+  bell: "The price reached your bell (take-profit). The farm packed up and kept the profit.",
+  gutter: "The price reached your gutter (stop-loss). The farm packed up before the flood could reach it.",
+  liquidated: "The price reached the flood line (liquidation). The farm washed out and the coins you loaded are gone.",
 };
 
 export function Summary() {
@@ -27,33 +26,51 @@ export function Summary() {
   const home = useGameStore((s) => s.crew.phase === "home");
   if (!ending || !home) return null;
 
-  const washed = ending.reason === "liquidated";
+  const f = FARMS[ending.good];
+  const ink = ending.reason === "liquidated" ? "#1f5f7a" : ending.realizedPnl >= 0 ? "#1f6e3a" : "#a8322a";
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/30">
-      <section className="w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-stone-300 bg-amber-50 p-6 text-stone-900 shadow-2xl">
-        <h2 className={`text-2xl font-bold ${washed ? "text-red-700" : ""}`}>{TITLE[ending.reason]}</h2>
-        <p className="mb-4 mt-1 text-sm text-stone-600">
-          {FARM_NAME[ending.good]} · {ending.good}, {ending.side === "long" ? `selling ${PRODUCE[ending.good]} (long)` : "selling IOU pre-orders (short)"}.{" "}
-          {LINE[ending.reason]}
-        </p>
-        <dl className="grid grid-cols-2 gap-y-1 rounded bg-white/80 p-3 text-sm">
-          <dt className="text-stone-500">Coins in</dt>
-          <dd className="text-right">{money(ending.coinsIn)}</dd>
-          <dt className="text-stone-500">Coins out</dt>
-          <dd className="text-right">{money(ending.coinsOut)}</dd>
-          <dt className="self-center font-bold">Profit or loss</dt>
-          <dd
-            className={`whitespace-nowrap text-right text-2xl font-bold ${ending.realizedPnl > 0 ? "text-green-700" : ending.realizedPnl < 0 ? "text-red-700" : ""}`}
+    <div className="absolute inset-0 z-[8] flex items-center justify-center p-3.5" style={{ background: "rgba(22,28,46,.5)" }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="summary-title" className="md-panel w-full max-w-sm overflow-hidden">
+        <div className="flex flex-col gap-1 bg-[#161c2e] px-4 pb-3 pt-4 text-[#fff6e3]">
+          <span className="md-label text-[11px] text-[#b8c4d6]">
+            {f.name} · {ending.good} · {ending.side === "long" ? "full crates (long)" : "empty crates (short)"}
+          </span>
+          <h2
+            id="summary-title"
+            className="text-[26px] font-bold leading-none"
+            style={{ color: ending.reason === "liquidated" ? "#7fcde6" : ending.realizedPnl >= 0 ? "#6fe08a" : "#ff7b6b" }}
           >
-            {signedMoney(ending.realizedPnl)}
-          </dd>
-        </dl>
-        <button
-          className="mt-4 w-full rounded bg-stone-800 py-2 font-bold text-white hover:bg-stone-700"
-          onClick={gameStore.getState().dismissEnding}
-        >
-          Back to the farms
-        </button>
+            {TITLE[ending.reason]}
+          </h2>
+        </div>
+        <div className="flex flex-col gap-3 p-4">
+          <p className="text-sm leading-snug">{LINE[ending.reason]}</p>
+          <div className="flex flex-col gap-1 border-[3px] border-dashed border-[#161c2e] px-3 py-2 text-sm">
+            <div className="flex justify-between">
+              <span>
+                Coins in <span className="text-xs text-[#5f5140]">load · margin</span>
+              </span>
+              <span className="font-semibold">{fu(ending.coinsIn)} USDC</span>
+            </div>
+            <div className="flex justify-between">
+              <span>
+                Coins out <span className="text-xs text-[#5f5140]">back in the chest</span>
+              </span>
+              <span className="font-semibold">{fu(ending.coinsOut)} USDC</span>
+            </div>
+            <div className="mt-1 flex items-baseline justify-between border-t-2 border-[#c9b48a] pt-1">
+              <span className="font-bold">
+                Takings <span className="text-xs font-normal text-[#5f5140]">profit / loss</span>
+              </span>
+              <span className="whitespace-nowrap text-2xl font-bold" style={{ color: ink }}>
+                {sg(ending.realizedPnl)} USDC
+              </span>
+            </div>
+          </div>
+          <button className="md-btn-gold min-h-[52px] text-lg font-bold" onClick={gameStore.getState().dismissEnding}>
+            Back to the farms
+          </button>
+        </div>
       </section>
     </div>
   );

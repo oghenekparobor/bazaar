@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Pixelify_Sans, Silkscreen } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -12,16 +12,20 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Market Day: Pixelify Sans for text, Silkscreen for small labels.
+const pixelify = Pixelify_Sans({ variable: "--font-pixel", subsets: ["latin"] });
+const silkscreen = Silkscreen({ variable: "--font-label", subsets: ["latin"], weight: "400" });
+
 export const metadata: Metadata = {
-  title: "Bazaar",
-  description: "A market stall that is a real perp position.",
+  title: "Bazaar · Market Day",
+  description: "Trade real Phoenix perps from a village of farms and one storefront.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${pixelify.variable} ${silkscreen.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>
     </html>

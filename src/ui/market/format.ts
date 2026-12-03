@@ -1,0 +1,22 @@
+// Number formats from the Market Day design.
+
+/** Price: "$59,604", "$1,669.5", "$72.33". */
+export const fp = (p: number) =>
+  p >= 1000 ? "$" + p.toLocaleString("en-US", { maximumFractionDigits: p >= 10000 ? 0 : 1 }) : "$" + p.toFixed(p < 10 ? 4 : 2);
+
+/** Coins, two decimals. */
+export const fu = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Signed coins: "+1.20" / "−0.40". */
+export const sg = (n: number) => (n >= 0 ? "+" : "−") + fu(Math.abs(n));
+
+/** Signed percent of a ratio: 0.0123 → "+1.23%". */
+export const pc = (x: number) => (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(2) + "%";
+
+/** Light colour on the dark ledger. */
+export const lite = (x: number) => (x >= 0 ? "#6fe08a" : "#ff7b6b");
+/** Dark colour on cream panels. */
+export const dark = (x: number) => (x >= 0 ? "#1f8a47" : "#c4372b");
+
+export const INK = "#161c2e";
+export const CREAM = "#f4ead0";

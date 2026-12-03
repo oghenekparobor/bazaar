@@ -49,6 +49,8 @@ export interface TradingEngine {
   open(params: OpenParams): Promise<void>;
   setGutter(price: number | null): Promise<void>;
   setBell(price: number | null): Promise<void>;
+  /** Gutter and bell together, in one step (one wallet approval in Live). */
+  setGuards(stop: number | null, takeProfit: number | null): Promise<void>;
   close(): Promise<void>;
   dispose(): void;
 }

@@ -1,0 +1,214 @@
+"use client";
+
+// Screen chrome around the island (Market Day design): Paper/Live switch, purse, wallet button,
+// camera buttons on the left, the red Live frame, busy and error lines, and the toast.
+
+import { useWallet } from "@solana/wallet-adapter-react";
+import { useWalletModal } from "@solana/wallet-adapter-react-ui";
+import { useSyncExternalStore } from "react";
+import { gameStore, useGameStore } from "@/store/gameStore";
+import { uiStore, useUi } from "@/store/uiStore";
+import { openLoad } from "./actions";
+import { fu, INK, CREAM } from "./format";
+import { islandRef } from "./islandRef";
+
+export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+export function TopBar() {
+  const mode = useGameStore((s) => s.mode);
+  const engine = useGameStore((s) => s.engine);
+  const address = useGameStore((s) => s.walletAddress);
+  const locked = useGameStore((s) => s.crew.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
+  const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
+  const { setVisible } = useWalletModal();
+  const live = mode === "live";
+
+  const goLive = () => {
+    const s = gameStore.getState();
+    s.setMode("live");
+    // Already warned and no wallet yet: straight to the wallet picker.
+    if (!gameStore.getState().liveWarning && !address) setVisible(true);
+  };
+  const seg = (on: boolean, bg: string) => ({ background: on ? bg : "transparent", color: on ? (bg === INK ? CREAM : "#fff6e3") : INK });
+
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] flex flex-wrap items-start justify-between gap-2.5 px-3 py-2.5">
+      <div className="md-panel pointer-events-auto flex overflow-hidden" title={locked ? "Pack up before switching" : undefined}>
+        <button
+          aria-pressed={!live}
+          disabled={locked && live}
+          onClick={() => gameStore.getState().setMode("paper")}
+          className="flex min-h-11 flex-col items-center justify-center px-3 py-1.5 leading-none disabled:cursor-not-allowed"
+          style={seg(!live, INK)}
+          title="Paper: practice with pretend coins"
+        >
+          <span className="md-label text-xs">Paper</span>
+          <span className="text-[10px] opacity-80">demo</span>
+        </button>
+        <button
+          aria-pressed={live}
+          disabled={locked && !live}
+          onClick={goLive}
+          className="flex min-h-11 flex-col items-center justify-center px-3 py-1.5 leading-none disabled:cursor-not-allowed"
+          style={seg(live, "#d42a1f")}
+          title="Live: real USDC"
+        >
+          <span className="md-label text-xs">Live</span>
+          <span className="text-[10px] opacity-80">real</span>
+        </button>
+      </div>
+
+      <div className="md-panel pointer-events-auto order-3 flex min-w-0 flex-[1_1_100%] items-center justify-between gap-3 py-1 pl-3 pr-1 min-[720px]:order-none min-[720px]:flex-[0_1_auto]">
+        {engine ? (
+          <>
+            <div className="flex min-w-0 gap-4">
+              <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("out")}>
+                <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36]">Coins at home</span>
+                <span className="whitespace-nowrap text-lg font-bold leading-tight">
+                  {fu(engine.walletUsdc)} <span className="text-[11px] font-medium">USDC</span>
+                </span>
+                <span className="text-[11px] text-[#5f5140]">wallet</span>
+              </button>
+              <div className="w-[3px] bg-[#161c2e] opacity-15" />
+              <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad("in")}>
+                <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36]">Coins at market</span>
+                <span className="whitespace-nowrap text-lg font-bold leading-tight">
+                  {fu(engine.marketUsdc)} <span className="text-[11px] font-medium">USDC</span>
+                </span>
+                <span className="text-[11px] text-[#5f5140]">trading balance</span>
+              </button>
+            </div>
+            <button
+              className="md-btn-gold flex min-h-11 flex-none flex-col items-center justify-center px-3 py-1 leading-tight"
+              disabled={!!engine.busy || (live && !engine.ready)}
+              onClick={() => openLoad("in")}
+            >
+              <span className="text-[15px] font-bold">Load coins</span>
+              <span className="text-[10px]">deposit</span>
+            </button>
+          </>
+        ) : (
+          <div className="py-2 pr-3 text-sm font-semibold text-[#a8322a]">{live && !address ? "Connect a wallet to trade with real USDC." : "Loading the market…"}</div>
+        )}
+      </div>
+
+      <div className="pointer-events-auto flex items-center gap-2">
+        {simulated && <span className="md-label bg-fuchsia-700 px-2 py-1 text-[10px] text-white">Simulated price</span>}
+        <button
+          onClick={() => (address ? uiStore.getState().open("wallet") : setVisible(true))}
+          className="flex min-h-[50px] items-center gap-2 py-1 pl-1.5 pr-3 text-[#fff6e3]"
+          style={{ background: address ? INK : "#c88176", border: "3px solid #161c2e", boxShadow: "3px 3px 0 rgba(0,0,0,.35)" }}
+        >
+          <span className="h-7 w-7 flex-none" style={{ background: address ? "#4f8fd6" : "#fff6e3", border: "3px solid #fff6e3" }} />
+          <span className="flex flex-col items-start leading-tight">
+            <span className="text-[15px] font-bold">{address ? short(address) : "Connect"}</span>
+            <span className="text-[10px] opacity-75">{address ? "Solana wallet" : "wallet"}</span>
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function CameraButtons() {
+  const b = "md-btn flex h-11 w-11 items-center justify-center text-2xl font-bold leading-none";
+  return (
+    <div className="absolute left-3 top-1/2 z-[2] flex -translate-y-1/2 flex-col gap-2">
+      <button className={b} title="Zoom in (+)" onClick={() => islandRef.current?.zoomBy(1.35)}>
+        +
+      </button>
+      <button className={b} title="Zoom out (−)" onClick={() => islandRef.current?.zoomBy(1 / 1.35)}>
+        −
+      </button>
+      <button className={b} title="Show whole market (0)" onClick={() => islandRef.current?.fitView(true)}>
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#161c2e" strokeWidth="3">
+          <path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5" />
+        </svg>
+      </button>
+      <button className={`${b} text-[22px]`} title="Rotate left (Q)" onClick={() => islandRef.current?.rotBy(-0.35)}>
+        ⟲
+      </button>
+      <button className={`${b} text-[22px]`} title="Rotate right (E)" onClick={() => islandRef.current?.rotBy(0.35)}>
+        ⟳
+      </button>
+      <button className={`${b} text-xl`} title="How it works" onClick={() => uiStore.getState().open("help")}>
+        ?
+      </button>
+    </div>
+  );
+}
+
+export function LiveFrame() {
+  const live = useGameStore((s) => s.mode === "live");
+  return live ? <div className="pointer-events-none absolute inset-0 z-[6]" style={{ border: "5px solid #d42a1f" }} aria-hidden /> : null;
+}
+
+/** Wallet or chain working, and plain-language errors from the engine. */
+export function StatusLines() {
+  const busy = useGameStore((s) => s.engine?.busy ?? null);
+  const error = useGameStore((s) => s.engine?.error ?? null);
+  const narrow = useNarrow();
+  const top = narrow ? 132 : 80;
+  return (
+    <>
+      {busy && (
+        <div role="status" className="md-panel absolute left-1/2 z-[7] max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold" style={{ top }}>
+          {busy}…
+        </div>
+      )}
+      {error && (
+        <div
+          className="absolute left-1/2 z-[7] flex max-w-[90vw] -translate-x-1/2 items-center gap-3 px-4 py-2 text-sm text-[#fff6e3]"
+          style={{ top: busy ? top + 52 : top, background: "#a8322a", border: "3px solid #161c2e", borderRadius: 12 }}
+        >
+          <span>{error}</span>
+          <button className="font-bold opacity-80 hover:opacity-100" onClick={gameStore.getState().dismissError} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ToastLine() {
+  const t = useUi((s) => s.toast);
+  const sheet = useUi((s) => s.sheet);
+  const wide = !useNarrow();
+  if (!t) return null;
+  return (
+    <div
+      key={t.id}
+      className="md-panel pointer-events-none absolute z-[7] flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center px-3.5 py-2 text-center"
+      style={{ left: wide && sheet ? "calc((100% - 400px) / 2)" : "50%", top: wide ? 80 : 132 }}
+    >
+      <span className="text-xl font-bold" style={{ color: t.ink }}>
+        {t.title}
+      </span>
+      <span className="text-[13px]">{t.sub}</span>
+    </div>
+  );
+}
+
+/** The connected wallet's address helper for the wallet sheet. */
+export function useDisconnect() {
+  const { disconnect } = useWallet();
+  return () => {
+    void disconnect();
+    gameStore.getState().setMode("paper");
+    uiStore.getState().close();
+  };
+}
+
+const subscribeResize = (cb: () => void) => {
+  window.addEventListener("resize", cb);
+  return () => window.removeEventListener("resize", cb);
+};
+
+/** Phone layout: narrower than 720 px. */
+export const useNarrow = () =>
+  useSyncExternalStore(
+    subscribeResize,
+    () => window.innerWidth < 720,
+    () => false,
+  );

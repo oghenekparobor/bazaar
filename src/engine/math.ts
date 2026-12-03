@@ -10,7 +10,34 @@ export const MAINTENANCE_MARGIN = 0.01;
 export const LOAD_SIZES = { backpack: 1, cart: 5, caravan: 20 } as const;
 export type LoadSize = keyof typeof LOAD_SIZES;
 
-/** Share of loaded coins the player accepts losing (gutter) or wants to gain (bell). */
+/** Stack choices (leverage) on the trade sheet, Market Day design. */
+export const STACKS = [1, 2, 5, 10] as const;
+
+/** Gutter and bell presets: a move of this share of the entry price, against (gutter) or with (bell) the position. */
+export const GUARD_STEPS = [0.02, 0.05, 0.1] as const;
+
+/** Gutter (stop loss) price a share `pct` of the entry price against the position. */
+export const gutterAt = (side: Side, entry: number, pct: number) => (side === "long" ? entry * (1 - pct) : entry * (1 + pct));
+
+/** Bell (take profit) price a share `pct` of the entry price in the position's favour. */
+export const bellAt = (side: Side, entry: number, pct: number) => (side === "long" ? entry * (1 + pct) : entry * (1 - pct));
+
+/** Distance to the flood (liquidation) at which the flood starts to rise: 30% of the price. */
+export const FLOOD_RISE = 0.3;
+
+/**
+ * Flood risk for the island and the HUD bar, 0..1: 0 while the liquidation price is 30% or more away, 1 at it.
+ * 0 when there is no liquidation price (e.g. 1x long).
+ */
+export const floodRisk = (side: Side, mark: number, liq: number) => {
+  const d = distanceToFloodPct(side, mark, liq);
+  return d == null ? 0 : clamp01(1 - d / 100 / FLOOD_RISE);
+};
+
+/** True when a gutter price sits at or past the flood line, so the flood would reach the farm first. */
+export const gutterPastFlood = (side: Side, stop: number, liq: number) => liq > 0 && (side === "long" ? stop <= liq : stop >= liq);
+
+/** (Debug page) share of loaded coins the player accepts losing (gutter) or wants to gain (bell). */
 export const GUTTER_PRESETS = [0.25, 0.5, 0.75] as const;
 export const BELL_PRESETS = [0.25, 0.5, 1.0] as const;
 

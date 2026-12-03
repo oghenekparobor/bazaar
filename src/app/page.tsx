@@ -3,12 +3,13 @@
 import { useEffect } from "react";
 import { startGame } from "@/store/gameStore";
 import { DebugNudge } from "@/ui/DebugNudge";
-import { GameCanvas } from "@/ui/GameCanvas";
-import { Hud } from "@/ui/Hud";
 import { LiveWarning } from "@/ui/LiveWarning";
-import { LoadCoinsDialog } from "@/ui/LoadCoinsDialog";
+import { CameraButtons, LiveFrame, StatusLines, ToastLine, TopBar } from "@/ui/market/Chrome";
+import { Intro } from "@/ui/market/Intro";
+import { IslandView } from "@/ui/market/IslandView";
+import { BottomHud } from "@/ui/market/Ledger";
+import { SheetHost } from "@/ui/market/Sheets";
 import { Summary } from "@/ui/Summary";
-import { TripPanel } from "@/ui/TripPanel";
 import { WalletBridge } from "@/ui/WalletBridge";
 import { WalletProviders } from "@/ui/WalletProviders";
 import { Watchtower } from "@/ui/Watchtower";
@@ -19,15 +20,20 @@ export default function Home() {
   return (
     <WalletProviders>
       <WalletBridge />
-      <main className="relative h-dvh w-screen overflow-hidden bg-[#9cc46b]">
-        <GameCanvas />
-        <Hud />
-        <TripPanel />
+      <main className="md relative h-dvh w-screen select-none overflow-hidden bg-[#47aba9]">
+        <IslandView />
+        <LiveFrame />
+        <TopBar />
+        <CameraButtons />
+        <BottomHud />
+        <ToastLine />
+        <StatusLines />
+        <SheetHost />
         <DebugNudge />
         <Summary />
-        <LoadCoinsDialog />
         <Watchtower />
         <LiveWarning />
+        <Intro />
       </main>
     </WalletProviders>
   );

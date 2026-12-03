@@ -6,7 +6,7 @@
 
 import { ColorType, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { FARM_NAME } from "@/game/layout";
+import { FARM_NAME } from "@/game/farms";
 import { GOODS, type Good } from "@/engine/types";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { price } from "./common";
@@ -46,12 +46,12 @@ export function Watchtower() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="watchtower-title"
-        className="w-[720px] max-w-[calc(100vw-1rem)] rounded-lg bg-amber-50 p-3 text-stone-900 shadow-xl sm:p-4"
+        className="md-panel w-[720px] max-w-[calc(100vw-1rem)] p-3 sm:p-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 id="watchtower-title" className="text-base font-bold sm:text-lg">
-            From the watchtower · last 60 minutes
+            From the lookout · last 60 minutes
           </h2>
           <div className="flex items-center gap-1">
             {GOODS.map((g) => (
@@ -206,7 +206,7 @@ function Chart({ good }: { good: Good }) {
             </span>
           ))
         ) : (
-          <span>Start a harvest at the {FARM_NAME[good]} to see entry, gutter, bell and flood lines here.</span>
+          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, gutter, bell and flood lines here.</span>
         )}
       </div>
     </div>

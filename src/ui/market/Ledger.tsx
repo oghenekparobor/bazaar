@@ -1,0 +1,259 @@
+"use client";
+
+// Bottom HUD (Market Day design, layout A "Ledger"): the open trade's numbers with Gutter, Bell and Pack up;
+// with no trade, the "Pick a farm" board.
+
+import { distanceToFloodPct } from "@/engine/math";
+import { FARMS, FARM_ORDER } from "@/game/farms";
+import { gameStore, useGameStore } from "@/store/gameStore";
+import { uiStore, useUi } from "@/store/uiStore";
+import { openGuard, pickFarm } from "./actions";
+import { useNarrow } from "./Chrome";
+import { dark, fp, fu, lite, pc, sg } from "./format";
+
+function usePositionView() {
+  const engine = useGameStore((s) => s.engine);
+  const risk = useGameStore((s) => s.farm?.flood.risk ?? 0);
+  const phase = useGameStore((s) => s.crew.phase);
+  const p = engine?.position;
+  if (!engine || !p) return null;
+  const f = FARMS[p.good];
+  const d = distanceToFloodPct(p.side, p.markPrice, p.liqPrice);
+  return {
+    p,
+    f,
+    crates: p.side === "long" ? "Full" : "Empty",
+    load: `${fu(p.collateralUsdc)} × ${p.leverage}`,
+    pnl: `${sg(p.unrealizedPnl)} USDC`,
+    pnlPct: pc(p.unrealizedPnl / p.collateralUsdc),
+    flood: d == null ? "No flood" : `${d.toFixed(1)}% away`,
+    floodSub: d == null ? "· safe at ×1 long" : `at ${fp(p.liqPrice)}`,
+    riskW: `${Math.round(Math.max(3, risk * 100))}%`,
+    riskColor: risk > 0.66 ? "#ff6b5c" : risk > 0.33 ? "#f2c14e" : "#7fcde6",
+    gutter: p.stopPrice != null ? fp(p.stopPrice) : "not set",
+    bell: p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "not set",
+    locked: phase !== "at-farm" || !!engine.busy,
+  };
+}
+
+const label = "md-label text-[10px] text-[#b8c4d6]";
+const sub = "text-[11px] text-[#a3afc4]";
+
+export function BottomHud() {
+  const v = usePositionView();
+  const narrow = useNarrow();
+  const hasEngine = useGameStore((s) => !!s.engine);
+  if (!v) return hasEngine ? <FarmBoard /> : null;
+  return narrow ? <LedgerNarrow v={v} /> : <LedgerWide v={v} />;
+}
+
+type V = NonNullable<ReturnType<typeof usePositionView>>;
+
+function Tabs({ v }: { v: V }) {
+  return (
+    <>
+      <div className="flex min-h-11 flex-none items-center gap-2 px-3 py-1" style={{ background: "#f4ead0", color: "#161c2e" }}>
+        <span className="h-2.5 w-2.5 flex-none border-2 border-[#161c2e]" style={{ background: v.f.colour }} />
+        <span className="flex flex-col items-start leading-tight">
+          <span className="whitespace-nowrap text-sm font-bold">
+            {v.f.produce} · {v.p.good}
+          </span>
+          <span className="whitespace-nowrap text-xs font-semibold" style={{ color: dark(v.p.unrealizedPnl) }}>
+            {v.pnl}
+          </span>
+        </span>
+      </div>
+      <button
+        onClick={() => uiStore.getState().open("shop")}
+        className="ml-auto flex min-h-11 flex-none flex-col items-end justify-center px-2.5 py-1 leading-tight text-[#fff6e3]"
+      >
+        <span className="md-label whitespace-nowrap text-[10px] text-[#b8c4d6]">Storefront total</span>
+        <span className="whitespace-nowrap text-[15px] font-bold" style={{ color: lite(v.p.unrealizedPnl) }}>
+          {v.pnl}
+        </span>
+      </button>
+    </>
+  );
+}
+
+function GuardButtons({ v, className }: { v: V; className: string }) {
+  return (
+    <>
+      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("stop")}>
+        <span className="text-base font-bold">Gutter</span>
+        <span className="text-[11px]">{v.gutter}</span>
+        <span className="text-[10px] opacity-75">stop-loss</span>
+      </button>
+      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("tp")}>
+        <span className="text-base font-bold">Bell</span>
+        <span className="text-[11px]">{v.bell}</span>
+        <span className="text-[10px] opacity-75">take-profit</span>
+      </button>
+    </>
+  );
+}
+
+function PackUp({ v, className }: { v: V; className: string }) {
+  return (
+    <button className={`md-btn-red ${className}`} disabled={v.locked} onClick={() => void gameStore.getState().packUp()}>
+      <span className="text-lg font-bold">Pack up</span>
+      <span className="text-[10px]">close position</span>
+    </button>
+  );
+}
+
+function LedgerWide({ v }: { v: V }) {
+  const col = "flex flex-col gap-px";
+  return (
+    <div className="pointer-events-none absolute bottom-3 left-[68px] right-3 z-[2] flex justify-center">
+      <div data-hudb="1" className="pointer-events-auto flex w-full max-w-[1160px] flex-wrap items-center text-[#fff6e3]" style={{ background: "#161c2e", border: "3px solid #161c2e", borderRadius: 14, boxShadow: "0 6px 0 rgba(0,0,0,.25)" }}>
+        <div className="flex flex-[1_1_100%] items-stretch gap-1 overflow-x-auto border-b-2 border-[#26304a] p-1.5">
+          <Tabs v={v} />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-[22px] gap-y-1.5 px-4 py-2.5">
+          <div className={col}>
+            <span className={label}>Farm</span>
+            <span className="flex items-center gap-1.5 text-[17px] font-semibold">
+              <span className="h-2.5 w-2.5" style={{ background: v.f.colour }} />
+              {v.f.produce} · {v.p.good}
+            </span>
+            <span className={sub}>market</span>
+          </div>
+          <div className={col}>
+            <span className={label}>Crates</span>
+            <span className="text-[17px] font-semibold">{v.crates}</span>
+            <span className={sub}>{v.p.side}</span>
+          </div>
+          <div className={col}>
+            <span className={label}>Load × stack</span>
+            <span className="text-[17px] font-semibold">{v.load}</span>
+            <span className={sub}>margin × leverage</span>
+          </div>
+          <div className={col}>
+            <span className={label}>Entry → now</span>
+            <span className="whitespace-nowrap text-[17px] font-semibold">
+              {fp(v.p.entryPrice)} → {fp(v.p.markPrice)}
+            </span>
+            <span className={sub}>entry → mark price</span>
+          </div>
+          <div className={col}>
+            <span className={label}>Takings</span>
+            <span className="text-[26px] font-bold leading-none" style={{ color: lite(v.p.unrealizedPnl) }}>
+              {v.pnl}
+            </span>
+            <span className={sub}>profit / loss · {v.pnlPct}</span>
+          </div>
+          <div className="flex min-w-[130px] flex-col gap-[3px]">
+            <span className={label}>Flood in</span>
+            <span className="text-base font-semibold">{v.flood}</span>
+            <RiskBar v={v} />
+            <span className={sub}>liquidation {v.floodSub}</span>
+          </div>
+        </div>
+        <div className="flex items-stretch gap-2 p-2.5">
+          <GuardButtons v={v} className="flex min-h-14 min-w-[92px] flex-col items-center justify-center leading-tight" />
+          <PackUp v={v} className="flex min-h-14 min-w-28 flex-col items-center justify-center leading-tight" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RiskBar({ v }: { v: V }) {
+  return (
+    <div className="relative h-2 bg-[#33405e]">
+      <div className="absolute inset-y-0 left-0" style={{ width: v.riskW, background: v.riskColor }} />
+    </div>
+  );
+}
+
+function LedgerNarrow({ v }: { v: V }) {
+  const expanded = useUi((s) => s.expanded);
+  const toggle = () => uiStore.setState({ expanded: !expanded });
+  return (
+    <div data-hudb="1" className="absolute inset-x-0 bottom-0 z-[2] px-3.5 pt-1 text-[#fff6e3]" style={{ background: "#161c2e", paddingBottom: "calc(12px + env(safe-area-inset-bottom))", boxShadow: "0 -4px 0 rgba(0,0,0,.2)" }}>
+      <div onClick={toggle} className="flex cursor-pointer justify-center pb-2 pt-1.5">
+        <div className="h-[5px] w-11 bg-[#3d4a6b]" />
+      </div>
+      <div className="-mx-3.5 mb-2.5 flex items-stretch gap-1 overflow-x-auto border-b-2 border-[#26304a] px-3.5 pb-2">
+        <Tabs v={v} />
+      </div>
+      <div className="flex items-center gap-3">
+        <div onClick={toggle} className="min-w-0 flex-1 cursor-pointer">
+          <div className="md-label truncate text-[10px] text-[#b8c4d6]">
+            {v.f.produce} · {v.p.good} · {v.crates} ({v.p.side}) ×{v.p.leverage}
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[28px] font-bold leading-tight" style={{ color: lite(v.p.unrealizedPnl) }}>
+              {v.pnl}
+            </span>
+            <span className="text-[13px]" style={{ color: lite(v.p.unrealizedPnl) }}>
+              {v.pnlPct}
+            </span>
+          </div>
+          <div className="text-[11px] text-[#a3afc4]">profit / loss · {expanded ? "tap to fold" : "tap for details"}</div>
+        </div>
+        <PackUp v={v} className="flex min-h-[54px] min-w-24 flex-none flex-col items-center justify-center leading-tight" />
+      </div>
+      {expanded && (
+        <>
+          <div className="mt-3 grid grid-cols-3 gap-2.5 border-t-2 border-[#26304a] pt-3">
+            {[
+              ["Load × stack", v.load, "margin × lev."],
+              ["Entry", fp(v.p.entryPrice), "entry price"],
+              ["Now", fp(v.p.markPrice), "mark price"],
+            ].map(([a, b, c]) => (
+              <div key={a} className="flex flex-col">
+                <span className="md-label text-[9px] text-[#b8c4d6]">{a}</span>
+                <span className="text-[15px] font-semibold">{b}</span>
+                <span className="text-[10px] text-[#a3afc4]">{c}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-col gap-1">
+            <div className="flex justify-between">
+              <span className={label}>Flood in · liquidation</span>
+              <span className="text-[13px]">
+                {v.flood} · {v.floodSub}
+              </span>
+            </div>
+            <RiskBar v={v} />
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <GuardButtons v={v} className="flex min-h-[52px] flex-col items-center justify-center leading-tight" />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function FarmBoard() {
+  const prices = useGameStore((s) => s.prices);
+  return (
+    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[2] flex justify-center">
+      <div data-hudb="1" className="pointer-events-auto flex max-w-full items-center gap-2 overflow-x-auto p-2" style={{ background: "#161c2e", border: "3px solid #161c2e", borderRadius: 14, boxShadow: "0 6px 0 rgba(0,0,0,.25)" }}>
+        <div className="flex flex-none flex-col px-2 text-[#fff6e3]">
+          <span className="md-label text-[11px]">Pick a farm</span>
+          <span className="text-xs text-[#b8c4d6]">to open a trade</span>
+        </div>
+        {FARM_ORDER.map((g) => {
+          const f = FARMS[g], t = prices[g];
+          return (
+            <button key={g} onClick={() => pickFarm(g)} className="md-btn flex min-h-[50px] flex-none items-center gap-2 py-1 pl-2 pr-3 text-left">
+              <span className="h-3.5 w-3.5 flex-none border-2 border-[#161c2e]" style={{ background: f.colour }} />
+              <span className="flex flex-col leading-tight">
+                <span className="text-[15px] font-bold">
+                  {f.produce} <span className="text-[11px] font-medium text-[#5b4a36]">{g}</span>
+                </span>
+                <span className="text-[13px]">
+                  {t ? fp(t.mark) : "…"} <span style={{ color: dark(t?.change60s ?? 0) }}>{t ? pc(t.change60s) : ""}</span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -36,3 +36,74 @@ body {
     margin-right: 6px;
   }
 }
+
+/* ---------- Market Day (pixel UI) ---------- */
+.md {
+  font-family: var(--font-pixel), system-ui, sans-serif;
+  color: #161c2e;
+  -webkit-tap-highlight-color: transparent;
+}
+.md-label {
+  font-family: var(--font-label), monospace;
+}
+.md-btn,
+.md-btn-gold,
+.md-btn-red {
+  color: #161c2e;
+  border: 3px solid #161c2e;
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: filter 0.1s;
+}
+.md-btn {
+  background: #8cc3c4;
+  box-shadow: inset 0 0 0 3px #e1d4bd, inset 0 -6px 0 3px #6fa3a4, 0 3px 0 #161c2e;
+}
+.md-btn-gold {
+  background: #e0c46a;
+  box-shadow: inset 0 0 0 3px #faee6d, inset 0 -6px 0 3px #c49a3c, 0 3px 0 #161c2e;
+}
+.md-btn-red {
+  background: #c88176;
+  box-shadow: inset 0 0 0 3px #e15454, inset 0 -6px 0 3px #a8625a, 0 3px 0 #161c2e;
+}
+.md-btn:active,
+.md-btn-gold:active,
+.md-btn-red:active {
+  transform: translateY(2px);
+  filter: brightness(0.92);
+}
+.md-btn:disabled,
+.md-btn-gold:disabled,
+.md-btn-red:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+.md-panel {
+  background: #e6d3a6;
+  border: 3px solid #161c2e;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 3px #f4e6bf, 0 4px 0 rgba(22, 28, 46, 0.35);
+}
+.md-seg {
+  border: 3px solid #161c2e;
+  cursor: pointer;
+  font-family: inherit;
+  background: #f4ead0;
+  color: #161c2e;
+}
+.md-seg[aria-pressed="true"] {
+  background: #161c2e;
+  color: #f4ead0;
+}
+.md-seg:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.md-range {
+  width: 100%;
+  accent-color: #e8730c;
+  height: 28px;
+}

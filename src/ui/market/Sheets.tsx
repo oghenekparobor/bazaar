@@ -1,0 +1,585 @@
+"use client";
+
+// Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
+
+import { useEffect, useState, type ReactNode } from "react";
+import { GUARD_STEPS, STACKS, bellAt, effectiveLeverage, gutterAt, gutterPastFlood, liqPrice } from "@/engine/math";
+import { FARMS, FARM_ORDER } from "@/game/farms";
+import { gameStore, useGameStore } from "@/store/gameStore";
+import { showToast, uiStore, useUi } from "@/store/uiStore";
+import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
+import { short, useDisconnect, useNarrow } from "./Chrome";
+import { dark, fp, fu, pc, sg } from "./format";
+import { islandRef } from "./islandRef";
+
+const seg = (on: boolean) => ({ "aria-pressed": on });
+
+export function SheetHost() {
+  const sheet = useUi((s) => s.sheet);
+  const narrow = useNarrow();
+  const close = uiStore.getState().close;
+  useEffect(() => {
+    if (!sheet) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sheet, close]);
+  if (!sheet) return null;
+  const style = narrow
+    ? { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "80%", borderTop: "4px solid #161c2e", borderRadius: "16px 16px 0 0", boxShadow: "0 -4px 0 rgba(0,0,0,.2)", paddingBottom: "env(safe-area-inset-bottom)" }
+    : { position: "absolute", top: 76, right: 12, width: 384, maxHeight: "calc(100% - 92px)", border: "4px solid #161c2e", borderRadius: 14, boxShadow: "0 8px 0 rgba(0,0,0,.25)" };
+  return (
+    <>
+      {narrow && <div onClick={close} className="absolute inset-0 z-[4]" style={{ background: "rgba(22,28,46,.45)" }} />}
+      <div className="z-[5] overflow-y-auto" style={{ ...(style as React.CSSProperties), background: "#e6d3a6" }}>
+        {sheet === "trade" && <TradeSheet />}
+        {sheet === "load" && <LoadSheet />}
+        {sheet === "guard" && <GuardSheet />}
+        {sheet === "stalls" && <StallsSheet />}
+        {sheet === "shop" && <ShopSheet />}
+        {sheet === "help" && <HelpSheet />}
+        {sheet === "wallet" && <WalletSheet />}
+      </div>
+    </>
+  );
+}
+
+function Head({ title, sub, swatch }: { title: ReactNode; sub: ReactNode; swatch?: string }) {
+  return (
+    <div className="sticky top-0 z-[1] flex items-center gap-3 border-b-[3px] border-[#161c2e] bg-[#fff6e3] py-3 pl-3.5 pr-3">
+      {swatch && <div className="h-10 w-10 flex-none border-[3px] border-[#161c2e]" style={{ background: swatch }} />}
+      <div className="min-w-0 flex-1">
+        <div className="text-[22px] font-bold leading-none">{title}</div>
+        <div className="text-[13px] text-[#5b4a36]">{sub}</div>
+      </div>
+      <button className="md-btn h-11 w-11 text-xl font-bold" onClick={uiStore.getState().close} aria-label="Close">
+        ×
+      </button>
+    </div>
+  );
+}
+
+function Field({ name, term, children }: { name: string; term: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between">
+        <span className="md-label text-[11px]">{name}</span>
+        <span className="text-xs text-[#5f5140]">{term}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ---------- trade ----------
+
+function TradeSheet() {
+  const good = useGameStore((s) => s.selectedGood);
+  const trip = useGameStore((s) => s.trip);
+  const tick = useGameStore((s) => (good ? s.prices[good] : undefined));
+  const history = useGameStore((s) => (good ? s.history[good] : undefined));
+  const maxLev = useGameStore((s) => (good ? s.maxLeverage[good] : undefined));
+  const engine = useGameStore((s) => s.engine);
+  const phase = useGameStore((s) => s.crew.phase);
+  if (!good) return null;
+  const f = FARMS[good];
+  const { setTrip } = gameStore.getState();
+  const mark = tick?.mark;
+  const paper = engine?.mode === "paper";
+  const avail = availableCoins();
+  const coins = Math.min(trip.coins, avail);
+  const lev = effectiveLeverage(trip.lev, maxLev ?? trip.lev);
+  const open = engine?.position;
+  const blocked = open ? `One farm at a time: pack up the ${FARMS[open.good].name.toLowerCase()} first.` : phase !== "home" ? "The crew is still on its way. One moment." : null;
+  const liq = mark && !(trip.side === "long" && lev <= 1) ? liqPrice(trip.side, mark, lev) : null;
+  const stopAt = mark && trip.stop != null ? gutterAt(trip.side, mark, trip.stop) : null;
+  const tpAt = mark && trip.tp != null ? bellAt(trip.side, mark, trip.tp) : null;
+  const pastFlood = stopAt != null && liq != null && gutterPastFlood(trip.side, stopAt, liq);
+  const can = !!engine && !!mark && !blocked && coins > 0 && !engine.busy;
+  const needCoins = !!engine && !paper && avail < 0.01;
+  const guards = (trip.stop != null ? 1 : 0) + (trip.tp != null ? 1 : 0);
+
+  return (
+    <>
+      <Head swatch={f.colour} title={f.name} sub={<>{good} market · {mark ? fp(mark) : "…"} <span style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span></>} />
+      <div className="flex flex-col gap-3.5 px-3.5 pb-4 pt-3">
+        <div className="border-[3px] border-[#161c2e] bg-[#fff6e3] p-1.5">
+          <Spark points={history ?? []} />
+          <div className="mt-0.5 flex justify-between text-[11px] text-[#5f5140]">
+            <span>Last 60 seconds</span>
+            <button className="underline" onClick={() => gameStore.getState().setWatchtower(true)}>
+              60-minute chart
+            </button>
+          </div>
+        </div>
+        {blocked && <div className="bg-[#161c2e] px-3 py-2.5 text-sm text-[#fff6e3]">{blocked}</div>}
+        <Field name="Crates" term="position side">
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ["long", "Fill crates", "long · wins if price rises"],
+                ["short", "Empty crates", "short · wins if price falls"],
+              ] as const
+            ).map(([side, a, b]) => (
+              <button key={side} {...seg(trip.side === side)} onClick={() => setTrip({ side })} className="md-seg flex min-h-14 flex-col items-start justify-center px-2.5 py-1 text-left leading-tight">
+                <span className="text-base font-bold">{a}</span>
+                <span className="text-[11px] opacity-80">{b}</span>
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field name="Load" term="margin">
+          <div className="flex items-baseline justify-between">
+            <span className="text-[26px] font-bold">
+              {fu(coins)} <span className="text-[13px] font-medium">USDC</span>
+            </span>
+            <span className="text-xs text-[#5f5140]">of {fu(avail)} {paper ? "available" : "at market"}</span>
+          </div>
+          <input type="range" className="md-range" min={0} max={avail} step={0.01} value={coins} disabled={avail <= 0} onChange={(e) => setTrip({ coins: +e.target.value })} />
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                [0.25, "25%"],
+                [0.5, "50%"],
+                [1, "Max"],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={l} className="md-btn min-h-10 text-sm font-semibold" onClick={() => setTrip({ coins: Math.floor(avail * k * 100) / 100 })}>
+                {l}
+              </button>
+            ))}
+          </div>
+          {needCoins && (
+            <button className="md-btn min-h-11 text-sm font-semibold" onClick={() => openLoad("in")}>
+              No coins at market · Load coins
+            </button>
+          )}
+        </Field>
+        <Field name="Stack" term="leverage">
+          <div className="grid grid-cols-4 gap-1.5">
+            {STACKS.map((v) => (
+              <button key={v} {...seg(trip.lev === v)} disabled={maxLev != null && v > maxLev} onClick={() => setTrip({ lev: v })} className="md-seg min-h-11 text-[17px] font-bold">
+                ×{v}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-[#5f5140]">Bigger stacks move faster and flood sooner.{lev >= 5 ? " Two farmhands carry the goods." : ""}</span>
+        </Field>
+        <Field name="Gutter" term="stop-loss">
+          <Steps value={trip.stop} sign="−" onPick={(stop) => setTrip({ stop })} />
+        </Field>
+        <Field name="Bell" term="take-profit">
+          <Steps value={trip.tp} sign="+" onPick={(tp) => setTrip({ tp })} />
+        </Field>
+        <div className="flex flex-col gap-1 border-[3px] border-dashed border-[#161c2e] px-2.5 py-2 text-sm">
+          <Row a="Shop size" b="position size" c={`${fu(coins * lev)} USDC`} />
+          <Row a="Flood line" b="liquidation" c={liq != null ? fp(liq) : "none at ×1 long"} />
+          <Row a="Gutter at" b="stop" c={stopAt != null ? fp(stopAt) : "off"} />
+          <Row a="Bell at" b="target" c={tpAt != null ? fp(tpAt) : "off"} />
+        </div>
+        {pastFlood && <div className="border-[3px] border-[#161c2e] bg-[#4aa8cc] px-2.5 py-2 text-[13px]">This gutter sits past the flood line, so the flood would reach you first. Pick a tighter gutter or a smaller stack.</div>}
+        {!paper && engine && (
+          <p className="text-xs text-[#a8322a]">
+            Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "gutter and bell" : trip.stop != null ? "gutter" : "bell") : ""}.
+          </p>
+        )}
+        <button
+          onClick={() => {
+            if (coins !== trip.coins) setTrip({ coins });
+            void startTrade();
+          }}
+          disabled={!can}
+          className="flex min-h-[58px] flex-col items-center justify-center leading-tight text-[#fff6e3] disabled:cursor-not-allowed"
+          style={{ background: can ? "#e8730c" : "#b5a587", border: "3px solid #161c2e", boxShadow: "4px 4px 0 #161c2e" }}
+        >
+          <span className="text-xl font-bold">Start harvest · {fu(coins)}</span>
+          <span className="text-[11px] opacity-90">open position</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Steps({ value, sign, onPick }: { value: number | null; sign: string; onPick: (v: number | null) => void }) {
+  return (
+    <div className="grid grid-cols-4 gap-1.5">
+      {[null, ...GUARD_STEPS].map((v) => (
+        <button key={String(v)} {...seg(value === v)} onClick={() => onPick(v)} className="md-seg min-h-10 text-sm font-semibold">
+          {v == null ? "Off" : `${sign}${Math.round(v * 100)}%`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Row({ a, b, c }: { a: string; b: string; c: string }) {
+  return (
+    <div className="flex justify-between">
+      <span>
+        {a} <span className="text-xs text-[#5f5140]">{b}</span>
+      </span>
+      <span className="font-semibold">{c}</span>
+    </div>
+  );
+}
+
+function Spark({ points }: { points: { at: number; mark: number }[] }) {
+  if (points.length < 2) return <div className="h-[70px]" />;
+  const vs = points.map((p) => p.mark), mn = Math.min(...vs), mx = Math.max(...vs);
+  const sp = vs.map((v, i) => `${((i / (vs.length - 1)) * 300).toFixed(1)},${(64 - ((v - mn) / (mx - mn || 1)) * 58).toFixed(1)}`).join(" ");
+  const up = vs[vs.length - 1] >= vs[0];
+  return (
+    <svg width="100%" height="70" viewBox="0 0 300 70" preserveAspectRatio="none" className="block" aria-label="Price over the last 60 seconds">
+      <polygon points={`0,70 ${sp} 300,70`} fill={up ? "rgba(111,224,138,.35)" : "rgba(255,123,107,.3)"} />
+      <polyline points={sp} fill="none" stroke="#161c2e" style={{ strokeWidth: 2, vectorEffect: "non-scaling-stroke" }} />
+    </svg>
+  );
+}
+
+// ---------- load coins ----------
+
+function LoadSheet() {
+  const dir = useUi((s) => s.loadDir);
+  const engine = useGameStore((s) => s.engine);
+  const needsSetup = useGameStore((s) => s.needsSetup);
+  const [amt, setAmt] = useState<number | null>(null);
+  if (!engine) {
+    return (
+      <>
+        <Head title="Load coins" sub="deposit or withdraw USDC" />
+        <p className="p-4 text-sm">Connect a wallet first: Live moves real USDC between your wallet and Phoenix.</p>
+      </>
+    );
+  }
+  const live = engine.mode === "live";
+  const avail = Math.floor((dir === "in" ? engine.walletUsdc : engine.marketUsdc) * 100) / 100;
+  const a = Math.min(amt ?? Math.floor(avail * 50) / 100, avail);
+  const busy = !!engine.busy;
+  const run = async () => {
+    const s = gameStore.getState();
+    const ok = await (dir === "in" ? s.loadCoins(a) : s.takeCoinsHome(a));
+    if (ok) {
+      uiStore.getState().close();
+      showToast(dir === "in" ? "Coins loaded" : "Coins sent home", `${fu(a)} USDC ${dir === "in" ? "deposited to the market" : "withdrawn to your wallet"}`, "#f2c14e");
+    }
+  };
+  const tile = (name: string, v: number, sub: string) => (
+    <div className="md-panel p-2">
+      <div className="md-label text-[10px] text-[#5b4a36]">{name}</div>
+      <div className="text-lg font-bold">{fu(v)}</div>
+      <div className="text-[11px] text-[#5f5140]">{sub}</div>
+    </div>
+  );
+  return (
+    <>
+      <Head title="Load coins" sub="deposit or withdraw USDC" />
+      <div className="flex flex-col gap-3.5 px-3.5 pb-4 pt-3">
+        <div className="grid grid-cols-2 gap-1.5">
+          {(
+            [
+              ["in", "Home → Market", "deposit"],
+              ["out", "Market → Home", "withdraw"],
+            ] as const
+          ).map(([d, l, s]) => (
+            <button key={d} {...seg(dir === d)} disabled={busy} onClick={() => (setAmt(null), uiStore.setState({ loadDir: d }))} className="md-seg flex min-h-14 flex-col items-start justify-center px-2.5 py-1 text-left leading-tight">
+              <span className="text-base font-bold">{l}</span>
+              <span className="text-[11px] opacity-80">{s}</span>
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {tile("Home", engine.walletUsdc, live ? "your wallet" : "pretend wallet")}
+          {tile("Market", engine.marketUsdc, live ? "Phoenix · trading balance" : "trading balance")}
+        </div>
+        <div className="flex items-baseline justify-between">
+          <span className="text-[28px] font-bold">
+            {fu(a)} <span className="text-[13px] font-medium">USDC</span>
+          </span>
+          <span className="text-xs text-[#5f5140]">
+            {fu(avail)} available at {dir === "in" ? "home" : "market"}
+          </span>
+        </div>
+        <input type="range" className="md-range" min={0} max={avail} step={0.01} value={a} disabled={busy || avail <= 0} onChange={(e) => setAmt(+e.target.value)} />
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              [0.25, "25%"],
+              [0.5, "50%"],
+              [1, "All"],
+            ] as const
+          ).map(([k, l]) => (
+            <button key={l} disabled={busy} className="md-btn min-h-10 text-sm font-semibold" onClick={() => setAmt(Math.floor(avail * k * 100) / 100)}>
+              {l}
+            </button>
+          ))}
+        </div>
+        {live && needsSetup && dir === "in" && (
+          <p className="text-[13px]">First time only: your wallet also opens your own Phoenix trading account, so this load asks for two approvals and a small SOL fee.</p>
+        )}
+        {live && !(needsSetup && dir === "in") && <p className="text-[13px]">Each move is one approval in your wallet and a tiny SOL network fee.</p>}
+        {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
+        <button className="md-btn-gold flex min-h-[58px] flex-col items-center justify-center leading-tight" disabled={busy || !(a > 0)} onClick={() => void run()}>
+          <span className="text-xl font-bold">Move {fu(a)} USDC</span>
+          <span className="text-[11px]">{dir === "in" ? "home → market · deposit" : "market → home · withdraw"}</span>
+        </button>
+        {!live && !engine.position && (
+          <button className="text-sm underline" onClick={() => gameStore.getState().resetPaper()}>
+            Reset paper coins to 1,000
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ---------- guards ----------
+
+function GuardSheet() {
+  const kind = useUi((s) => s.guard);
+  const p = useGameStore((s) => s.engine?.position);
+  const busy = useGameStore((s) => !!s.engine?.busy);
+  if (!p) return null;
+  const f = FARMS[p.good];
+  const stop = kind === "stop";
+  const cur = stop ? p.stopPrice : p.takeProfitPrice;
+  const opts = [null, ...GUARD_STEPS].map((x) => {
+    const price = x == null ? null : stop ? gutterAt(p.side, p.entryPrice, x) : bellAt(p.side, p.entryPrice, x);
+    const est = price == null ? null : p.size * (price - p.entryPrice) * (p.side === "long" ? 1 : -1);
+    const on = (cur == null && price == null) || (cur != null && price != null && Math.abs(cur - price) / price < 1e-6);
+    const wrongSide = price != null && (stop === (p.side === "long") ? price >= p.markPrice : price <= p.markPrice);
+    return { x, price, est, on, wrongSide };
+  });
+  const warn = stop && p.stopPrice != null && gutterPastFlood(p.side, p.stopPrice, p.liqPrice);
+  const apply = (x: number | null) => void (stop ? gameStore.getState().setGutter(x) : gameStore.getState().setBell(x));
+  return (
+    <>
+      <Head title="Guards" sub={`${f.produce} · ${p.good} · entry ${fp(p.entryPrice)}`} />
+      <div className="flex flex-col gap-3 px-3.5 pb-4 pt-3">
+        <div className="grid grid-cols-2 gap-1.5">
+          {(
+            [
+              ["stop", "Gutter", "stop-loss"],
+              ["tp", "Bell", "take-profit"],
+            ] as const
+          ).map(([k, l, s]) => (
+            <button key={k} {...seg(kind === k)} onClick={() => uiStore.setState({ guard: k })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
+              <span className="text-[17px] font-bold">{l}</span>
+              <span className="text-[11px] opacity-80">{s}</span>
+            </button>
+          ))}
+        </div>
+        <div className="text-sm leading-snug">
+          {stop
+            ? "The gutter catches your crates if the price moves against you. This farm packs up automatically at that price (stop-loss)."
+            : "The bell rings when the price hits your target. This farm packs up automatically and keeps the profit (take-profit)."}
+        </div>
+        {opts.map((o) => (
+          <button
+            key={String(o.x)}
+            {...seg(o.on)}
+            disabled={busy || o.wrongSide}
+            onClick={() => apply(o.x)}
+            className="md-seg flex min-h-[52px] items-center justify-between gap-2.5 px-3 py-1.5 text-left"
+          >
+            <span className="flex flex-col leading-tight">
+              <span className="text-[17px] font-bold">{o.x == null ? "Off" : `${stop ? "−" : "+"}${Math.round(o.x * 100)}% from entry`}</span>
+              <span className="text-xs opacity-85">{o.price == null ? "never packs up on its own" : o.wrongSide ? `at ${fp(o.price)} · price already past it` : `at ${fp(o.price)}`}</span>
+            </span>
+            <span className="text-sm font-semibold">{o.est == null ? "" : `${sg(o.est)} USDC`}</span>
+          </button>
+        ))}
+        {warn && <div className="border-[3px] border-[#161c2e] bg-[#4aa8cc] px-2.5 py-2 text-[13px]">This gutter sits past the flood line, so the flood would reach you first. Pick a tighter gutter.</div>}
+        {busy && <p className="text-sm font-semibold text-[#a8322a]">Waiting for your wallet…</p>}
+        <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
+          Done
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ---------- farms list ----------
+
+function StallsSheet() {
+  const prices = useGameStore((s) => s.prices);
+  const open = useGameStore((s) => s.engine?.position?.good);
+  return (
+    <>
+      <Head title="Farms" sub="markets · live prices" />
+      <div className="flex flex-col gap-2 px-3.5 pb-4 pt-3">
+        {FARM_ORDER.map((g) => {
+          const f = FARMS[g], t = prices[g];
+          return (
+            <button key={g} className="md-btn flex min-h-[60px] items-center gap-3 px-3 py-1.5 text-left" onClick={() => pickFarm(g)}>
+              <span className="h-7 w-7 flex-none border-[3px] border-[#161c2e]" style={{ background: f.colour }} />
+              <span className="flex flex-1 flex-col leading-tight">
+                <span className="text-lg font-bold">{f.name}</span>
+                <span className="text-xs text-[#5b4a36]">
+                  {g} market {open === g ? "· harvesting" : ""}
+                </span>
+              </span>
+              <span className="flex flex-col items-end leading-tight">
+                <span className="text-[17px] font-semibold">{t ? fp(t.mark) : "…"}</span>
+                <span className="text-xs" style={{ color: dark(t?.change60s ?? 0) }}>
+                  {t ? pc(t.change60s) : ""}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+// ---------- storefront ----------
+
+function ShopSheet() {
+  const p = useGameStore((s) => s.engine?.position);
+  const locked = useGameStore((s) => s.crew.phase !== "at-farm" || !!s.engine?.busy);
+  const tot = p?.unrealizedPnl ?? 0;
+  return (
+    <>
+      <Head swatch="#e8730c" title="Storefront" sub="every farm sells here" />
+      <div className="flex flex-col gap-2.5 px-3.5 pb-4 pt-3">
+        <div className="flex flex-wrap items-end justify-between gap-2.5 bg-[#161c2e] p-3 text-[#fff6e3]">
+          <div className="flex flex-col">
+            <span className="md-label text-[10px] text-[#b8c4d6]">Total takings</span>
+            <span className="text-[28px] font-bold leading-tight" style={{ color: tot >= 0 ? "#6fe08a" : "#ff7b6b" }}>
+              {sg(tot)} USDC
+            </span>
+            <span className="text-[11px] text-[#a3afc4]">profit / loss · {p ? pc(tot / p.collateralUsdc) : "—"}</span>
+          </div>
+          <div className="flex flex-col items-end">
+            <span className="text-base font-bold">{fu(p?.collateralUsdc ?? 0)} USDC</span>
+            <span className="text-[11px] text-[#a3afc4]">load in use · margin</span>
+          </div>
+        </div>
+        {!p && <div className="text-sm leading-snug">No farm is supplying the store yet. Start a harvest at any farm and its goods are carried here and sold.</div>}
+        {p && (
+          <div className="md-panel flex items-center gap-2.5 py-2 pl-2.5 pr-2">
+            <span className="h-6 w-6 flex-none border-[3px] border-[#161c2e]" style={{ background: FARMS[p.good].colour }} />
+            <div className="flex min-w-0 flex-1 flex-col leading-tight">
+              <span className="text-base font-bold">
+                {FARMS[p.good].name} · {p.good}
+              </span>
+              <span className="text-xs text-[#5b4a36]">
+                {p.side === "long" ? "Full crates" : "Empty crates"} ({p.side}) ×{p.leverage}
+              </span>
+              <span className="text-[15px] font-bold" style={{ color: dark(tot) }}>
+                {sg(tot)} USDC <span className="text-[11px] font-medium">{pc(tot / p.collateralUsdc)}</span>
+              </span>
+            </div>
+            <button className="md-btn min-h-11 px-2.5 text-sm font-semibold" onClick={() => pickFarm(p.good)}>
+              View
+            </button>
+            <button className="md-btn-red min-h-11 px-2.5 text-sm font-bold" disabled={locked} onClick={() => void gameStore.getState().packUp()}>
+              Pack up
+            </button>
+          </div>
+        )}
+        {!p && (
+          <button className="md-btn flex min-h-[52px] flex-col items-center justify-center leading-tight" onClick={() => uiStore.getState().open("stalls")}>
+            <span className="text-base font-bold">Open a farm</span>
+            <span className="text-[11px]">new trade</span>
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ---------- help ----------
+
+const GLOSS: [string, string, string][] = [
+  ["Coins at home", "Wallet balance", "USDC in your connected wallet (pretend coins in Paper). Not trading."],
+  ["Coins at market", "Trading balance", "USDC deposited to Phoenix, ready for trades."],
+  ["Load coins", "Deposit / withdraw", "Move USDC between home and the market chest."],
+  ["Farm", "Market", "The gold mine is SOL, the tree park (lumber) is BTC, the meat farm is ETH. The tag shows the live Phoenix price."],
+  ["Fill crates", "Long", "You profit when the price goes up."],
+  ["Empty crates", "Short", "You profit when the price goes down."],
+  ["Load", "Margin", "Coins you put into one trade."],
+  ["Stack", "Leverage", "Multiplies your load. ×5 means five times the gains and the losses."],
+  ["Takings", "Profit / loss", "What you would get back over your load if you packed up now."],
+  ["Gutter", "Stop-loss", "Packs up automatically if the price moves against you to this level."],
+  ["Bell", "Take-profit", "Packs up automatically when the price reaches your target."],
+  ["Flood", "Liquidation", "If the price reaches the flood line, the farm washes out and the load is lost."],
+  ["Storefront", "Your position", "Farmhands carry goods from the open farm here. Customers buy faster while you are in profit."],
+  ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest."],
+  ["Paper / Live", "Demo / real", "Paper uses pretend coins on live prices. Live places real orders on Phoenix with USDC from your wallet."],
+];
+
+function HelpSheet() {
+  return (
+    <>
+      <Head title="How the market works" sub="game words · trading words" />
+      <div className="flex flex-col px-3.5 pb-4 pt-2">
+        {GLOSS.map(([a, b, c]) => (
+          <div key={a} className="grid grid-cols-[112px_minmax(0,1fr)] gap-2.5 border-b-2 border-[#c9b48a] py-2">
+            <div className="flex flex-col leading-tight">
+              <span className="text-[15px] font-bold">{a}</span>
+              <span className="text-xs text-[#c0432f]">{b}</span>
+            </div>
+            <div className="text-[13px] leading-snug">{c}</div>
+          </div>
+        ))}
+        <div className="mt-3 bg-[#161c2e] px-3 py-2.5 text-[13px] leading-relaxed text-[#fff6e3]">
+          Drag to move around. Pinch, scroll or use + / − to zoom. Q and E rotate. Double-tap to zoom in. Tap the lookout to see everything.
+        </div>
+        <button className="md-btn mt-2.5 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.setState({ onboard: true, sheet: null })}>
+          Replay intro
+        </button>
+        <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => (uiStore.getState().close(), islandRef.current?.fitView(true))}>
+          Show the whole market
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ---------- wallet ----------
+
+function WalletSheet() {
+  const address = useGameStore((s) => s.walletAddress);
+  const engine = useGameStore((s) => s.engine);
+  const mode = useGameStore((s) => s.mode);
+  const disconnect = useDisconnect();
+  if (!address) return null;
+  const live = mode === "live" && engine;
+  return (
+    <>
+      <Head title="Your wallet" sub={mode === "live" ? "connected · Live mode" : "connected · switch to Live to trade real USDC"} />
+      <div className="flex flex-col gap-3 px-3.5 pb-4 pt-3">
+        <div className="flex items-center gap-2.5 bg-[#161c2e] p-3 text-[#fff6e3]">
+          <span className="h-9 w-9 border-[3px] border-[#fff6e3] bg-[#4f8fd6]" />
+          <span className="flex flex-col">
+            <span className="text-xl font-bold">{short(address)}</span>
+            <span className="text-xs text-[#b8c4d6]">Solana · USDC</span>
+          </span>
+        </div>
+        {live && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="md-panel p-2">
+              <div className="md-label text-[10px] text-[#5b4a36]">Home</div>
+              <div className="text-lg font-bold">{fu(engine.walletUsdc)}</div>
+              <div className="text-[11px] text-[#5f5140]">wallet</div>
+            </div>
+            <div className="md-panel p-2">
+              <div className="md-label text-[10px] text-[#5b4a36]">Market</div>
+              <div className="text-lg font-bold">{fu(engine.marketUsdc)}</div>
+              <div className="text-[11px] text-[#5f5140]">trading balance</div>
+            </div>
+          </div>
+        )}
+        {mode !== "live" && (
+          <button className="md-btn-gold min-h-[50px] text-base font-bold" onClick={() => (uiStore.getState().close(), gameStore.getState().setMode("live"))}>
+            Switch to Live
+          </button>
+        )}
+        <button className="md-btn min-h-[50px] text-base font-semibold" onClick={disconnect}>
+          Disconnect · back to Paper
+        </button>
+      </div>
+    </>
+  );
+}

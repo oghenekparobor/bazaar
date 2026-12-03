@@ -1,0 +1,78 @@
+// Screen state for the Market Day UI: which sheet is open, the toast, the intro. Not game state.
+
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+
+export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | null;
+
+export interface Toast {
+  title: string;
+  sub: string;
+  ink: string;
+  id: number;
+}
+
+export interface UiStore {
+  sheet: Sheet;
+  /** Load sheet direction: home → market (in) or market → home (out). */
+  loadDir: "in" | "out";
+  /** Guard sheet tab. */
+  guard: "stop" | "tp";
+  /** Phones: ledger folded out. */
+  expanded: boolean;
+  toast: Toast | null;
+  /** First visit: the Market Day intro. */
+  onboard: boolean;
+  open(sheet: Sheet): void;
+  close(): void;
+}
+
+const INTRO_KEY = "bazaar.introSeen";
+
+export const uiStore = createStore<UiStore>()((set) => ({
+  sheet: null,
+  loadDir: "in",
+  guard: "stop",
+  expanded: false,
+  toast: null,
+  onboard: false,
+  open: (sheet) => set({ sheet }),
+  close: () => set({ sheet: null }),
+}));
+
+export const useUi = <T,>(selector: (s: UiStore) => T) => useStore(uiStore, selector);
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Show a toast for 2.6 s. The tone colour picks the title ink, as in the design. */
+export function showToast(title: string, sub: string, tone: string) {
+  const ink =
+    tone === "#7fd88f" || tone === "#f2c14e"
+      ? "#1f6e3a"
+      : tone === "#ff9a8a" || tone === "#d42a1f"
+        ? "#a8322a"
+        : tone === "#4aa8cc"
+          ? "#1f5f7a"
+          : "#161c2e";
+  uiStore.setState({ toast: { title, sub, ink, id: Date.now() + Math.random() } });
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => uiStore.setState({ toast: null }), 2600);
+}
+
+/** The intro shows once per browser. */
+export function initIntro() {
+  try {
+    if (window.localStorage.getItem(INTRO_KEY) !== "1") uiStore.setState({ onboard: true });
+  } catch {
+    /* no storage: skip the intro */
+  }
+}
+
+export function finishIntro() {
+  try {
+    window.localStorage.setItem(INTRO_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+  uiStore.setState({ onboard: false });
+}

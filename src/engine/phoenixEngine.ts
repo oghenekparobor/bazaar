@@ -50,6 +50,7 @@ import {
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
+import { checkGuards } from "./guards";
 import { GOODS, type CloseReason, type EngineState, type Good, type OpenParams, type Position, type PriceFeed, type TradingEngine } from "./types";
 
 /** What the engine needs from the connected wallet. The React layer adapts wallet-adapter to this. */
@@ -209,26 +210,18 @@ export class PhoenixEngine implements TradingEngine {
   }
 
   async setGutter(price: number | null): Promise<void> {
-    return this.action("Digging the gutter", async () => {
-      const p = this.requirePosition();
-      if (price != null) {
-        this.check(price > 0, "Pick a gutter price above zero.");
-        const ok = p.side === "long" ? price < p.markPrice : price > p.markPrice;
-        this.check(ok, `The gutter must be ${p.side === "long" ? "below" : "above"} the current price (${fmt(p.markPrice)}).`);
-      }
-      await this.replaceTriggers(price, p.takeProfitPrice);
-    });
+    return this.setGuards(price, this.state.position?.takeProfitPrice ?? null);
   }
 
   async setBell(price: number | null): Promise<void> {
-    return this.action("Hanging the bell", async () => {
+    return this.setGuards(this.state.position?.stopPrice ?? null, price);
+  }
+
+  async setGuards(stop: number | null, takeProfit: number | null): Promise<void> {
+    return this.action(stop != null && takeProfit != null ? "Setting the gutter and bell" : stop != null ? "Digging the gutter" : takeProfit != null ? "Hanging the bell" : "Removing the guards", async () => {
       const p = this.requirePosition();
-      if (price != null) {
-        this.check(price > 0, "Pick a bell price above zero.");
-        const ok = p.side === "long" ? price > p.markPrice : price < p.markPrice;
-        this.check(ok, `The bell must be ${p.side === "long" ? "above" : "below"} the current price (${fmt(p.markPrice)}).`);
-      }
-      await this.replaceTriggers(p.stopPrice, price);
+      checkGuards(p, stop, takeProfit, (c, m) => this.check(c, m));
+      await this.replaceTriggers(stop, takeProfit);
     });
   }
 

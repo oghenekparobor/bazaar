@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  bellAt,
   bellHit,
+  floodRisk,
+  gutterAt,
+  gutterPastFlood,
   distanceToFloodPct,
   effectiveLeverage,
   flood,
@@ -133,5 +137,27 @@ describe("helpers", () => {
     expect(distanceToFloodPct("long", 200, 192)).toBeCloseTo(4, 10);
     expect(distanceToFloodPct("short", 200, 208)).toBeCloseTo(4, 10);
     expect(distanceToFloodPct("long", 190, 192)).toBe(0);
+  });
+});
+
+describe("Market Day presets", () => {
+  it("gutter and bell sit a share of the entry price away", () => {
+    expect(gutterAt("long", 200, 0.05)).toBeCloseTo(190, 10);
+    expect(bellAt("long", 200, 0.05)).toBeCloseTo(210, 10);
+    expect(gutterAt("short", 200, 0.02)).toBeCloseTo(204, 10);
+    expect(bellAt("short", 200, 0.1)).toBeCloseTo(180, 10);
+  });
+
+  it("flood risk rises over the last 30% before liquidation", () => {
+    expect(floodRisk("long", 200, 100)).toBe(0); // 50% away
+    expect(floodRisk("long", 200, 170)).toBeCloseTo(0.5, 10); // 15% away
+    expect(floodRisk("short", 200, 200)).toBe(1);
+    expect(floodRisk("long", 200, -1)).toBe(0);
+  });
+
+  it("a 10% gutter at 10x sits past the flood", () => {
+    const liq = liqPrice("long", 200, 10); // 182
+    expect(gutterPastFlood("long", gutterAt("long", 200, 0.1), liq)).toBe(true);
+    expect(gutterPastFlood("long", gutterAt("long", 200, 0.05), liq)).toBe(false);
   });
 });

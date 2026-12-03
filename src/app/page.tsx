@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 import { startGame } from "@/store/gameStore";
 import { DebugNudge } from "@/ui/DebugNudge";
 import { LiveWarning } from "@/ui/LiveWarning";
@@ -21,6 +22,12 @@ export default function Home() {
     <WalletProviders>
       <WalletBridge />
       <main className="md relative h-dvh w-screen select-none overflow-hidden bg-[#47aba9]">
+        {/* The game is a canvas: this text is for screen readers and search engines. */}
+        <h1 className="sr-only">{SITE_NAME}</h1>
+        <p className="sr-only">{SITE_DESCRIPTION}</p>
+        <noscript>
+          <p className="md-panel absolute inset-x-4 top-24 z-10 p-4 text-center">{SITE_NAME} is a browser game and needs JavaScript to run.</p>
+        </noscript>
         <IslandView />
         <LiveFrame />
         <TopBar />

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useSyncExternalStore } from "react";
+import { track } from "@/analytics/product";
 import { FARMS } from "@/game/farms";
 import { burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
@@ -279,7 +280,11 @@ export function ToastLine() {
 /** Connect: the choice between an own wallet and Privy, or straight to the wallet list when Privy is not set up. */
 export function useConnect() {
   const { setVisible } = useWalletModal();
-  return () => (PRIVY_APP_ID ? walletStore.setState({ step: "choose" }) : setVisible(true));
+  return () => {
+    track("connect_shown");
+    if (PRIVY_APP_ID) walletStore.setState({ step: "choose" });
+    else setVisible(true);
+  };
 }
 
 /** Use a wallet app or extension: the one already connected, or the list. */

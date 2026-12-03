@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { track } from "@/analytics/product";
 import { gameStore, useGameStore, warnedLive } from "@/store/gameStore";
 import { showToast } from "@/store/uiStore";
 
@@ -55,6 +56,8 @@ export function holdReason(act: Act, g: Pick<GuardState, "limits" | "paused" | "
   if (act.risk > g.limits.big) return `over your ${g.limits.big} USDC limit`;
   return act.risk > atMarket / 2 + 1e-9 ? "more than half your coins at market" : null;
 }
+
+const guardName = (why: string) => (why.startsWith("today") ? "daily_loss" : why.startsWith("no taps") ? "idle" : "big_action");
 
 /** Mount once: watches for idle time and for the day's loss. */
 export function OneTapWatch() {
@@ -184,7 +187,7 @@ export function TapButton({ risk, onAct, children, className = "", disabled, ...
       setFiring(false);
     });
   };
-  const hold = useHold(fire, !!why, () => (why ? showToast("Press and hold", `For one second: ${why}.`, "#fff6e3") : fire()));
+  const hold = useHold(fire, !!why, () => (why ? (track("guard_triggered", { which: guardName(why) }), showToast("Press and hold", `For one second: ${why}.`, "#fff6e3")) : fire()));
   return (
     <button
       type="button"

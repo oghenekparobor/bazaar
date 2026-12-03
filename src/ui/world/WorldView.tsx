@@ -6,9 +6,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { GOODS, type Good, type Side } from "@/engine/types";
+import { track } from "@/analytics/product";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { crewForLeverage, crewLabel, dangerStage, stageText } from "@/game/mapping";
-import { useGameStore } from "@/store/gameStore";
+import { gameStore, useGameStore } from "@/store/gameStore";
 import { useWorld, worldStore } from "@/store/worldStore";
 import { getClosedTrades, getOpenTrades, getPage, getTraderPlots, recordOf } from "@/world/client";
 import { STALE_MS, type OpenTrade, type TraderView, type WorldPlot, type WorldSort } from "@/world/types";
@@ -28,7 +29,18 @@ const dangerInk = (d: number) => ({ quiet: "#1f6e3a", prowling: "#7d5410", attac
 
 export function WorldView() {
   const [tab, setTab] = useState<"map" | "favs">("map");
-  const [visit, setVisit] = useState<string | null>(null);
+  const [visit, setVisitor] = useState<string | null>(null);
+  const setVisit = useCallback((who: string | null) => {
+    setVisitor(who);
+    if (who) track("trader_visited");
+  }, []);
+  useEffect(() => {
+    track("world_opened");
+    const farm = new URLSearchParams(window.location.search).get("farm"); // a link to one trader
+    if (!farm || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(farm)) return;
+    const t = setTimeout(() => setVisitor(farm), 0);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <main className="md min-h-dvh bg-[#47aba9]" style={{ backgroundImage: "url(/assets/ts/wbg.webp)" }}>
       <header className="sticky top-0 z-[5] flex flex-wrap items-center gap-x-3.5 gap-y-2 bg-[#161c2e] px-3.5 py-2.5 text-[#fff6e3]">
@@ -284,6 +296,7 @@ function Visit({ authority, onClose }: { authority: string; onClose: () => void 
 
   const copy = (p: OpenTrade) => {
     worldStore.setState({ draft: draftOf({ ...p, authority }, p.stopPrice, p.takeProfitPrice) });
+    track("copy_started", { mode: gameStore.getState().mode });
     router.push("/");
   };
 

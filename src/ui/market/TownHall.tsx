@@ -3,6 +3,7 @@
 // The Town hall (SPEC-TOWNHALL-PRIVY.md): the player's whole trading record, read-only, as a ledger.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { track } from "@/analytics/product";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { crewForLeverage, defenderOf, herd } from "@/game/mapping";
 import { PaperRecords } from "@/records/paper";
@@ -181,7 +182,7 @@ export default function TownHall() {
         </header>
         <nav className="flex flex-none gap-1 overflow-x-auto border-b-[3px] border-[#161c2e] bg-[#e6d3a6] px-2.5 pt-2">
           {TABS.map(([id, label]) => (
-            <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)} className={`min-h-[42px] flex-none rounded-t-lg border-[3px] border-b-0 border-[#161c2e] px-3.5 text-[15px] font-bold ${tab === id ? "bg-[#f4ead0]" : "bg-[#c9b48a]"}`}>
+            <button key={id} aria-pressed={tab === id} onClick={() => (setTab(id), track("town_hall_opened", { tab: id }))} className={`min-h-[42px] flex-none rounded-t-lg border-[3px] border-b-0 border-[#161c2e] px-3.5 text-[15px] font-bold ${tab === id ? "bg-[#f4ead0]" : "bg-[#c9b48a]"}`}>
               {label}
             </button>
           ))}

@@ -7,6 +7,7 @@ import type { Good, Position } from "@/engine/types";
 import { BUILDER, MAX_BUILDER_BPS } from "@/engine/builder";
 import { ADD_STEPS, PART_STEPS, grown, shrunk } from "@/engine/resize";
 import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
+import { setSharing, sharing } from "@/analytics/product";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { attackerOf, defenderOf, herd } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
@@ -50,6 +51,7 @@ export function SheetHost() {
         {sheet === "help" && <HelpSheet />}
         {sheet === "wallet" && <WalletSheet />}
         {sheet === "toll" && <TollSheet />}
+        {sheet === "settings" && <SettingsSheet />}
       </div>
     </>
   );
@@ -705,9 +707,50 @@ function HelpSheet() {
         <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.getState().open("toll")}>
           What the troll collects
         </button>
+        <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => uiStore.getState().open("settings")}>
+          Settings and privacy
+        </button>
         <button className="md-btn mt-2 min-h-12 text-[15px] font-semibold" onClick={() => (uiStore.getState().close(), islandRef.current?.fitView(true))}>
           Show the whole market
         </button>
+      </div>
+    </>
+  );
+}
+
+// ---------- settings ----------
+
+/** What Bazaar records, and the switch for usage data (SPEC-ANALYTICS.md). */
+function SettingsSheet() {
+  const [on, setOn] = useState(sharing);
+  const flip = () => {
+    setSharing(!on);
+    setOn(!on);
+  };
+  const lines = [
+    "Live trades made in the game are recorded: the wallet, the trade and the fees. These are already public on Solana.",
+    "Usage data shows which parts of the game work. It holds no wallet address and no exact amounts, and you can switch it off above.",
+    "Bazaar never has access to your funds or your keys.",
+    "If you sign in with email or Google, that sign-in is handled by Privy. Bazaar's records do not hold your email.",
+    "Bazaar does not sell data. The World shows open positions that are public on Phoenix, yours included, wherever they were made.",
+  ];
+  return (
+    <>
+      <Head title="Settings and privacy" sub="what Bazaar records" />
+      <div className="flex flex-col px-3.5 pb-4 pt-3">
+        <button role="switch" aria-checked={on} onClick={flip} className="md-btn flex min-h-[52px] items-center justify-between gap-3 px-3 text-left text-[15px] font-semibold">
+          Share usage data
+          <span className="md-label border-[3px] border-[#161c2e] px-2 py-0.5 text-xs" style={{ background: on ? "#7fd88f" : "#fff6e3" }}>
+            {on ? "On" : "Off"}
+          </span>
+        </button>
+        <ul className="mt-3 flex flex-col gap-3 text-[15px] leading-snug">
+          {lines.map((l) => (
+            <li key={l} className="border-b-2 border-[#c9b48a] pb-3 last:border-0">
+              {l}
+            </li>
+          ))}
+        </ul>
       </div>
     </>
   );

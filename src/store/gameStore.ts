@@ -17,6 +17,7 @@ import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type 
 import { noteMargin, saveNote, startNotes } from "@/records/notes";
 import { writeEvent } from "@/records/paper";
 import type { WalletSource } from "@/wallet/types";
+import { amountBucket, track } from "@/analytics/product";
 import { report, reportsFor, startReporter } from "@/analytics/report";
 import { showToast } from "./uiStore";
 import { worldStore } from "./worldStore";
@@ -212,8 +213,10 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
   loadCoins: async (usdc) => {
     if (!engine) return false;
+    const first = !!engine.needsSetup, live = get().mode === "live";
     try {
       await engine.loadCoins(usdc);
+      if (live) track("coins_loaded", { amount_bucket: amountBucket(usdc), is_first: first });
       return true;
     } catch {
       return false; // message is in state.error
@@ -226,6 +229,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     if (!engine) return false;
     try {
       await engine.takeCoinsHome(usdc);
+      if (get().mode === "live") track("coins_taken_home", { amount_bucket: amountBucket(usdc) });
       return true;
     } catch {
       return false;

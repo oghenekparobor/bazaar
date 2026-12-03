@@ -4,6 +4,7 @@
 
 import { useEffect } from "react";
 import { gameStore, useGameStore } from "@/store/gameStore";
+import { uiStore } from "@/store/uiStore";
 
 export function LiveWarning() {
   const open = useGameStore((s) => s.liveWarning);
@@ -28,6 +29,12 @@ export function LiveWarning() {
           <li>Stacks are real leverage: at ×10 a move of about 9% against you loses everything you loaded.</li>
           {oneTap && <li>One-tap is on: your tap in the game is the approval. No wallet popup follows.</li>}
           <li>The farm can be burned down (liquidated). Coins lost that way do not come back.</li>
+          <li>
+            Bazaar records Live trades made here.{" "}
+            <button className="font-semibold underline" onClick={() => (dismissLiveWarning(), uiStore.getState().open("settings"))}>
+              What Bazaar records
+            </button>
+          </li>
         </ul>
         <div className="flex gap-2">
           <button className="md-btn min-h-12 flex-1 font-semibold" onClick={dismissLiveWarning}>

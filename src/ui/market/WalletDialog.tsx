@@ -7,7 +7,7 @@ import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import QRCode from "qrcode";
 import { useEffect, useState, type ReactNode } from "react";
 import { gameStore, useGameStore } from "@/store/gameStore";
-import { showToast } from "@/store/uiStore";
+import { showToast, uiStore } from "@/store/uiStore";
 import { setKind, signInStarted, useWalletStore, walletStore } from "@/store/walletStore";
 import { LOW_SOL, useBalances } from "@/wallet/balances";
 import { externalWallet } from "@/wallet/external";
@@ -108,7 +108,12 @@ function Choose() {
           <span className="text-sm">For one-tap trades. Sign in with email or Google.</span>
         </button>
       </div>
-      <p className="text-sm">Either way, your funds stay under your control, and Bazaar never holds them.</p>
+      <p className="text-sm">
+        Either way, your funds stay under your control, and Bazaar never holds them.{" "}
+        <button className="font-semibold underline" onClick={() => (close(), uiStore.getState().open("settings"))}>
+          What Bazaar records
+        </button>
+      </p>
       <button className="min-h-10 self-start text-sm font-semibold underline" aria-expanded={open} onClick={() => setOpen(!open)}>
         How is this different?
       </button>

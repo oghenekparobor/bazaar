@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
+import { watchGame } from "@/analytics/events";
 import { startGame } from "@/store/gameStore";
 import { DebugNudge } from "@/ui/DebugNudge";
 import { LiveWarning } from "@/ui/LiveWarning";
@@ -27,10 +28,11 @@ const TownHall = dynamic(() => import("@/ui/market/TownHall"), { ssr: false });
 export default function Home() {
   const hall = useUi((s) => s.hall);
   useEffect(() => {
-    const stop = startGame(), cancel = landCopyWhenReady(), chart = setTimeout(preloadChart, 4000);
+    const stop = startGame(), unwatch = watchGame(), cancel = landCopyWhenReady(), chart = setTimeout(preloadChart, 4000);
     return () => {
       clearTimeout(chart);
       cancel();
+      unwatch();
       stop();
     };
   }, []);

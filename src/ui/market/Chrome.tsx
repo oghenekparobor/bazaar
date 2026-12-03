@@ -7,7 +7,8 @@ import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useSyncExternalStore } from "react";
-import { gameStore, useGameStore } from "@/store/gameStore";
+import { FARMS } from "@/game/farms";
+import { burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { openLoad } from "./actions";
 import { fu, INK, CREAM, short } from "./format";
@@ -182,6 +183,25 @@ export function StatusLines() {
         </div>
       )}
     </>
+  );
+}
+
+/** "Stampede: gold up 0.9% in a minute". Green when it helps the open farm, red when it hurts. */
+export function StampedeBanner() {
+  const good = useGameStore(focusGood);
+  const burst = useGameStore((s) => (good ? burstOf(s, good) : null));
+  const side = useGameStore((s) => s.engine?.position?.side);
+  const narrow = useNarrow();
+  if (!good || !burst) return null;
+  const helps = side && (side === "long") === (burst.direction === "up");
+  return (
+    <div
+      role="status"
+      className="pointer-events-none absolute left-1/2 z-[6] w-max max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-base font-bold text-[#fff6e3]"
+      style={{ top: narrow ? 190 : 138, border: "3px solid #161c2e", background: !side ? "#161c2e" : helps ? "#1f6e3a" : "#a8322a" }}
+    >
+      Stampede: {FARMS[good].produce.toLowerCase()} {burst.direction} {(burst.movePct * 100).toFixed(1)}% in a minute
+    </div>
   );
 }
 

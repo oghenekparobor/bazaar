@@ -6,16 +6,23 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import type { Good } from "@/engine/types";
+import { crowdOf } from "@/engine/volatility";
 import { FARMS, FARM_ORDER } from "@/game/farms";
+import { RIVALS } from "@/game/mapping";
 import { Island, type IslandView as View } from "@/game/island/Island";
 import { SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
-import { gameStore, levelOf, useGameStore } from "@/store/gameStore";
+import { burstOf, focusGood, gameStore, levelOf, useGameStore, windOf, type GameStore } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
 import { fp, fu, lite, pc, dark, sg } from "./format";
 import { openLoad, pickFarm } from "./actions";
 import { islandRef } from "./islandRef";
 
 const FARM_LIST = FARM_ORDER.map((g) => ({ id: FARMS[g].id, x: FARMS[g].x, y: FARMS[g].y, colour: FARMS[g].colour }));
+
+const rivals = (s: GameStore, g: Good) => {
+  const r = s.rates[g], c = r && crowdOf(r.funding, r.intervalSec);
+  return c?.side ? { side: c.side, n: RIVALS[c.level] } : null;
+};
 
 function viewOf(): View {
   const s = gameStore.getState(), u = uiStore.getState(), e = s.engine, p = e?.position;
@@ -24,7 +31,7 @@ function viewOf(): View {
     const span = pp.takeProfitPrice - pp.entryPrice;
     return span ? Math.max(0, Math.min(1, (pp.markPrice - pp.entryPrice) / span)) : 0;
   };
-  const fill = e?.lastFill;
+  const fill = e?.lastFill, focus = focusGood(s), burst = focus ? burstOf(s, focus) : null;
   return {
     farms: FARM_LIST,
     position: p
@@ -42,6 +49,10 @@ function viewOf(): View {
         }
       : null,
     liquidity: { gold: levelOf(s, "SOL"), lumber: levelOf(s, "BTC"), meat: levelOf(s, "ETH") },
+    wind: { gold: windOf(s, "SOL"), lumber: windOf(s, "BTC"), meat: windOf(s, "ETH") },
+    rivals: { gold: rivals(s, "SOL"), lumber: rivals(s, "BTC"), meat: rivals(s, "ETH") },
+    focus: focus ? FARMS[focus].id : null,
+    stampede: burst ? { up: burst.direction === "up", since: burst.since } : null,
     ash: s.ending?.reason === "liquidated" ? FARMS[s.ending.good].id : null,
     selected: u.sheet === "trade" && s.selectedGood ? FARMS[s.selectedGood].id : null,
     opening: s.opening ? { farm: FARMS[s.opening.good].id, leverage: s.opening.leverage, at: s.opening.at } : null,
@@ -91,6 +102,16 @@ export function IslandView() {
     if (!islandRef.current?.wasDrag()) fn();
   };
 
+  // One short shake when a stampede starts.
+  const shaking = useGameStore((s) => {
+    const g = focusGood(s);
+    return g ? (burstOf(s, g)?.since ?? 0) : 0;
+  });
+  useEffect(() => {
+    if (!shaking || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    vp.current?.animate([0, 7, -6, 5, -4, 3, 0].map((x) => ({ transform: `translate(${x}px, ${-x / 2}px)` })), { duration: 1000 });
+  }, [shaking]);
+
   return (
     <>
       <div ref={vp} className="absolute inset-0" style={{ touchAction: "none", cursor: "grab", background: "#47aba9" }}>
@@ -102,7 +123,7 @@ export function IslandView() {
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
           <Hit {...SPOTS.chest} title="Market chest · trading balance" onClick={tap(() => openLoad("in"))} />
           <Hit {...SPOTS.shop} title="Storefront · all positions" onClick={tap(() => uiStore.getState().open("shop"))} />
-          <Hit {...SPOTS.tower} title="Lookout · see the whole market" onClick={tap(() => gameStore.getState().setWatchtower(true))} />
+          <Hit {...SPOTS.tower} title="Lookout · price charts" onClick={tap(() => gameStore.getState().setWatchtower(true))} />
         </div>
       </div>
       <div ref={overlay} className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -143,10 +164,17 @@ function Labels() {
         <span className="text-[13px] font-semibold">{engine ? fu(engine.marketUsdc) : "—"}</span>
         <span className="text-[11px] text-[#b8c4d6]">trading balance</span>
       </div>
-      <div data-wx="-160" data-wy="215" data-oy="8" className={`${dot} flex flex-col items-center`} style={darkTag}>
+      <button
+        data-wx="-160"
+        data-wy="215"
+        data-oy="8"
+        className={`${dot} pointer-events-auto flex cursor-pointer flex-col items-center`}
+        style={darkTag}
+        onClick={() => gameStore.getState().setWatchtower(true)}
+      >
         <span className="md-label text-[11px]">Lookout</span>
-        <span className="whitespace-nowrap text-[11px]">tap for all markets</span>
-      </div>
+        <span className="whitespace-nowrap text-[11px]">tap for price charts</span>
+      </button>
       <Link
         href="/world"
         data-wx="-195"
@@ -188,8 +216,11 @@ function Labels() {
   );
 }
 
+const big = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
 function PriceTag({ good }: { good: Good }) {
   const tick = useGameStore((s) => s.prices[good]);
+  const oi = useGameStore((s) => s.rates[good]?.openInterest ?? 0);
   const f = FARMS[good];
   return (
     <div data-wx={f.x} data-wy={f.y} data-oy="110" className={`${dot} md-panel flex min-w-[78px] flex-col items-center`} style={{ padding: "3px 8px 4px" }}>
@@ -200,6 +231,7 @@ function PriceTag({ good }: { good: Good }) {
       <div className="text-xs font-semibold" style={{ color: dark(tick?.change60s ?? 0) }}>
         {tick ? `${pc(tick.change60s)} · 60s` : " "}
       </div>
+      {tick && oi > 0 && <div className="whitespace-nowrap text-[11px] text-[#5b4a36]">Market size: {big(oi * tick.mark)}</div>}
     </div>
   );
 }

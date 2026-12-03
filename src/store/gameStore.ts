@@ -8,7 +8,8 @@ import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type Candle, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type PriceFeed, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
+import { VolatilityTracker, baselineOf, type Volatility, type VolatilityLevel } from "@/engine/volatility";
 import { RPC_URL } from "@/ui/rpc";
 import { FARMS } from "@/game/farms";
 import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type FarmView } from "@/game/mapping";
@@ -45,17 +46,19 @@ export interface GameStore {
   liveWarning: boolean;
   /** The watchtower chart is open. */
   watchtower: boolean;
+  /** Market it was opened for (null: the open farm). */
+  chartGood: Good | null;
   /** Live, first load: the wallet has no Phoenix account yet, so loading also sets it up. */
   needsSetup: boolean;
   /** Live marks per good. */
   prices: Partial<Record<Good, PriceTick>>;
-  /** Last 60 s of marks per good, for the trip panel's sparkline. */
-  history: Partial<Record<Good, { at: number; mark: number }[]>>;
   maxLeverage: Partial<Record<Good, number>>;
   /** Per market: taker fee rate (the toll) and the funding rate per interval (the rent), for the trade sheet's estimates. */
-  rates: Partial<Record<Good, { fee: number; funding: number; intervalSec: number }>>;
+  rates: Partial<Record<Good, { fee: number; funding: number; intervalSec: number; openInterest: number }>>;
   /** How deep each market is right now: rain on its farm. */
   liquidity: Partial<Record<Good, Liquidity>>;
+  /** How jumpy each market is against its own normal: wind on its farm, a stampede for a burst. Never moves the danger. */
+  volatility: Partial<Record<Good, Volatility>>;
   engine: EngineState | null;
 
   selectedGood: Good | null;
@@ -69,7 +72,7 @@ export interface GameStore {
   /** The last finished trade, for the summary. */
   ending: Ending | null;
   /** ?debug=1 only: price offsets per good. Any non-zero offset means the HUD says "simulated price". */
-  debug: { enabled: boolean; offsets: Partial<Record<Good, number>>; liquidity: Partial<Record<Good, LiquidityLevel>> };
+  debug: { enabled: boolean; offsets: Partial<Record<Good, number>>; liquidity: Partial<Record<Good, LiquidityLevel>>; wind: Partial<Record<Good, VolatilityLevel>>; burst: Partial<Record<Good, Volatility["burst"]>> };
 
   /** Flip Paper/Live. Blocked while the crew is out. The first switch to Live shows the warning. */
   setMode(mode: Mode): void;
@@ -78,9 +81,9 @@ export interface GameStore {
   dismissLiveWarning(): void;
   /** From the React wallet bridge: the connected wallet, or null. */
   setWallet(wallet: WalletPort | null): void;
-  setWatchtower(open: boolean): void;
-  /** One-minute closes for the watchtower chart (always the real Phoenix mark, never nudged). */
-  getCandles(good: Good, minutes: number): Promise<Candle[]>;
+  setWatchtower(open: boolean, good?: Good): void;
+  /** Candles for the lookout's chart (always the real Phoenix mark, never nudged). */
+  getCandles(good: Good, timeframe: Timeframe, count: number): Promise<Ohlc[]>;
   loadCoins(usdc: number): Promise<boolean>;
   takeCoinsHome(usdc: number): Promise<boolean>;
   selectGood(good: Good | null): void;
@@ -102,6 +105,9 @@ export interface GameStore {
   nudge(good: Good, delta: number | null): void;
   /** ?debug=1 only: force a market's liquidity level in the scene (null = real). */
   forceLiquidity(good: Good, level: LiquidityLevel | null): void;
+  /** ?debug=1 only: force the wind (null = real), or play a five-second stampede. */
+  forceWind(good: Good, level: VolatilityLevel | null): void;
+  forceBurst(good: Good, direction: "up" | "down"): void;
   /** What a market order of `size` units would lose to slippage right now, in USDC. null when the book cannot be read. */
   slippageCost(good: Good, side: Side, size: number): Promise<number | null>;
 }
@@ -124,17 +130,21 @@ const local = () => {
 };
 const outAtMarket = () => gameStore.getState().crew.phase !== "home" || !!engine?.getState().position;
 
+/** Candles just loaded, so enlarging a chart does not load them again. */
+const candleReads = new Map<string, { at: number; rows: Promise<Ohlc[]> }>();
+
 export const gameStore = createStore<GameStore>()((set, get) => ({
   mode: "paper",
   walletAddress: null,
   liveWarning: false,
   watchtower: false,
+  chartGood: null,
   needsSetup: false,
   prices: {},
-  history: {},
   maxLeverage: {},
   rates: {},
   liquidity: {},
+  volatility: {},
   engine: null,
   selectedGood: null,
   trip: { side: "long", coins: 25, lev: 5, stop: 0.5, tp: null },
@@ -142,7 +152,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   opening: null,
   farm: null,
   ending: null,
-  debug: { enabled: false, offsets: {}, liquidity: {} },
+  debug: { enabled: false, offsets: {}, liquidity: {}, wind: {}, burst: {} },
 
   setMode: (mode) => {
     if (mode === get().mode || outAtMarket()) return;
@@ -169,9 +179,16 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     if (get().mode === "live") buildEngine();
   },
 
-  setWatchtower: (open) => set({ watchtower: open }),
+  setWatchtower: (open, good) => set({ watchtower: open, chartGood: good ?? null }),
 
-  getCandles: async (good, minutes) => (liveFeed ? liveFeed.getCandles(good, minutes) : []),
+  getCandles: (good, timeframe, count) => {
+    const key = `${good}-${timeframe}-${count}`, hit = candleReads.get(key);
+    if (hit && Date.now() - hit.at < 20_000) return hit.rows;
+    const rows = liveFeed?.getOhlc?.(good, timeframe, count, true) ?? Promise.reject(new Error("Prices are not connected yet."));
+    candleReads.set(key, { at: Date.now(), rows });
+    rows.catch(() => candleReads.delete(key));
+    return rows;
+  },
 
   loadCoins: async (usdc) => {
     if (!engine) return false;
@@ -292,6 +309,14 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 
   forceLiquidity: (good, level) => set((s) => ({ debug: { ...s.debug, liquidity: { ...s.debug.liquidity, [good]: level ?? undefined } } })),
 
+  forceWind: (good, level) => set((s) => ({ debug: { ...s.debug, wind: { ...s.debug.wind, [good]: level ?? undefined } } })),
+
+  forceBurst: (good, direction) => {
+    const play = (b: Volatility["burst"]) => set((s) => ({ debug: { ...s.debug, burst: { ...s.debug.burst, [good]: b } } }));
+    play({ direction, movePct: 0.009, since: Date.now() });
+    setTimeout(() => play(null), 5000);
+  },
+
   slippageCost: async (good, side, size) => {
     const mark = get().prices[good]?.mark;
     const fill = await (nudgeFeed ?? liveFeed)?.estimateFill?.(good, side, size).catch(() => null);
@@ -309,11 +334,17 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
 /** The level the scene and panels show for a market. */
 export const levelOf = (s: GameStore, good: Good): LiquidityLevel => s.debug.liquidity[good] ?? s.liquidity[good]?.level ?? "unknown";
 
+/** Volatility as shown: debug may force it. null until the market's normal day is known. */
+export const windOf = (s: GameStore, good: Good): VolatilityLevel | null => s.debug.wind[good] ?? s.volatility[good]?.level ?? null;
+export const burstOf = (s: GameStore, good: Good) => s.debug.burst[good] ?? s.volatility[good]?.burst ?? null;
+
+/** The market the island's weather follows: the open farm, or the one being looked at. */
+export const focusGood = (s: GameStore): Good | null => s.engine?.position?.good ?? s.selectedGood;
+
 export const useGameStore = <T>(selector: (s: GameStore) => T) => useStore(gameStore, selector);
 
 // --- wiring: price feed + engine -> store ---
 
-const HISTORY_MS = 60_000;
 
 function onEngineState(next: EngineState) {
   const s = gameStore.getState();
@@ -369,11 +400,11 @@ function endingToast(e: Ending) {
     );
 }
 
+const trackers = new Map<Good, VolatilityTracker>();
+
 function onTick(t: PriceTick) {
-  gameStore.setState((s) => {
-    const h = [...(s.history[t.good] ?? []), { at: t.at, mark: t.mark }].filter((p) => t.at - p.at <= HISTORY_MS);
-    return { prices: { ...s.prices, [t.good]: t }, history: { ...s.history, [t.good]: h } };
-  });
+  const v = trackers.get(t.good)?.push(t.at, t.mark);
+  gameStore.setState((s) => ({ prices: { ...s.prices, [t.good]: t }, ...(v && { volatility: { ...s.volatility, [t.good]: v } }) }));
 }
 
 /** Point the store at the engine for the current mode and wallet. Live without a wallet has none. */
@@ -419,7 +450,7 @@ function applyMode(mode: Mode) {
   // Live never uses simulated prices.
   if (mode === "live" && nudgeFeed) {
     for (const g of GOODS) nudgeFeed.setOffset(g, 0);
-    gameStore.setState((s) => ({ debug: { ...s.debug, offsets: {}, liquidity: {} } }));
+    gameStore.setState((s) => ({ debug: { ...s.debug, offsets: {}, liquidity: {}, wind: {}, burst: {} } }));
   }
   gameStore.setState({ mode });
   buildEngine();
@@ -436,7 +467,7 @@ export function startGame(): () => void {
     const debug = new URLSearchParams(window.location.search).get("debug") === "1";
     nudgeFeed = debug ? new NudgeFeed(live) : null;
     const feed = nudgeFeed ?? live;
-    gameStore.setState({ debug: { enabled: debug, offsets: {}, liquidity: {} } });
+    gameStore.setState({ debug: { enabled: debug, offsets: {}, liquidity: {}, wind: {}, burst: {} } });
     const offs = GOODS.map((g) => feed.subscribe(g, onTick));
     GOODS.forEach((g) =>
       feed.getMaxLeverage(g).then(
@@ -448,7 +479,7 @@ export function startGame(): () => void {
     const loadRates = () =>
       GOODS.forEach((g) =>
         Promise.all([live.getTakerFeeRate?.(g) ?? null, live.getFunding?.(g) ?? null]).then(
-          ([fee, f]) => gameStore.setState((s) => ({ rates: { ...s.rates, [g]: { fee: fee ?? PAPER_TAKER_FEE, funding: f?.rate ?? 0, intervalSec: f?.intervalSec ?? 3600 } } })),
+          ([fee, f]) => gameStore.setState((s) => ({ rates: { ...s.rates, [g]: { fee: fee ?? PAPER_TAKER_FEE, funding: f?.rate ?? 0, intervalSec: f?.intervalSec ?? 3600, openInterest: f?.openInterest ?? 0 } } })),
           () => {},
         ),
       );
@@ -456,6 +487,19 @@ export function startGame(): () => void {
     // Started one by one, after the first burst of requests, so Phoenix does not refuse them.
     GOODS.forEach((g, i) => {
       const start = setTimeout(() => offs.push(live.subscribeLiquidity(g, (l) => gameStore.setState((s) => ({ liquidity: { ...s.liquidity, [g]: l } })))), 1500 + i * 500);
+      offs.push(() => clearTimeout(start));
+    });
+    // A normal day for each market (one request each, after the rest): what wind and stampedes are measured against.
+    const loadDay = (g: Good) =>
+      live.getOhlc(g, "1m", 1440).then(
+        (cs) => {
+          const base = baselineOf(cs);
+          if (base && !trackers.has(g)) trackers.set(g, new VolatilityTracker(base, cs.slice(-5)));
+        },
+        () => {}, // no wind shown: never guess
+      );
+    GOODS.forEach((g, i) => {
+      const start = setTimeout(() => void loadDay(g), 3500 + i * 700);
       offs.push(() => clearTimeout(start));
     });
     const ratesTimer = setInterval(loadRates, 60_000);
@@ -466,6 +510,7 @@ export function startGame(): () => void {
     buildEngine();
     teardown = () => {
       clearInterval(ratesTimer);
+      trackers.clear();
       offs.forEach((off) => off());
       engineOff?.();
       engineOff = null;

@@ -32,7 +32,7 @@ export function useRainLine(good: Good | undefined, side: Side, size: number, cl
   const level = useGameStore((s) => (good ? levelOf(s, good) : "unknown"));
   const mark = useGameStore((s) => (good ? s.prices[good]?.mark : undefined));
   const cost = useSlipCost(good, side, size);
-  if (!good || level === "unknown") return RAIN.unknown;
+  if (!good || level === "unknown") return `${RAIN.unknown}.`;
   const head = closing ? RAIN[level] : `${RAIN[level]} on ${FARMS[good].produce.toLowerCase()}`;
   if (cost == null || !mark) return `${head}.`;
   if (banditCount((cost / (size * mark)) * 1e4) === 0) return closing ? `${head}: the road home is clear.` : `${head}: the road is clear for this crew.`;

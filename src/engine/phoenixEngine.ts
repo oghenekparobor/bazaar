@@ -10,6 +10,7 @@
 // slippage come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
 // State comes from the Phoenix trader snapshot (polled) plus the live mark from the price feed.
 
+import { phoenixFetch } from "@/lib/phoenixFetch";
 import { VersionedTransaction } from "@solana/web3.js";
 import { legacyMargin } from "./legacy";
 import {
@@ -425,7 +426,7 @@ export class PhoenixEngine implements TradingEngine {
   private market(good: Good): Promise<MarketParams> {
     let m = this.markets.get(good);
     if (!m) {
-      m = fetch(`${this.apiUrl}/v1/view/exchange/market/${good}`)
+      m = phoenixFetch(`${this.apiUrl}/v1/view/exchange/market/${good}`)
         .then((r) => {
           if (!r.ok) throw new Error(`Market ${good}: HTTP ${r.status}`);
           return r.json();
@@ -561,7 +562,7 @@ export class PhoenixEngine implements TradingEngine {
   private assetIds: Partial<Record<Good, number>> = {};
   private async assetId(good: Good): Promise<number> {
     if (this.assetIds[good] == null) {
-      const j = await fetch(`${this.apiUrl}/v1/view/exchange/market/${good}`).then((r) => r.json());
+      const j = await phoenixFetch(`${this.apiUrl}/v1/view/exchange/market/${good}`).then((r) => r.json());
       this.assetIds[good] = Number(j.assetId);
     }
     return this.assetIds[good]!;

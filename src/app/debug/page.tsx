@@ -26,6 +26,7 @@ import { GOODS, type EngineState, type Good, type Mode, type PriceTick, type Sid
 import { cashStep, cashTone, crowdMood, crowdSize, dangerStage, ATTACKERS, attackerOf } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { RPC_URL, WalletProviders } from "@/ui/WalletProviders";
+import { Weather } from "./Weather";
 
 const API_URL = process.env.NEXT_PUBLIC_PHOENIX_API_URL;
 const NUDGES = [-0.05, -0.01, -0.0025, 0.0025, 0.01, 0.05];
@@ -189,6 +190,8 @@ function Debug() {
           </tbody>
         </table>
       </section>
+
+      <Weather feed={feed} />
 
       <section>
         <h2 className="mb-2 font-bold">Coins</h2>

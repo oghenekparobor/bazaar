@@ -3,7 +3,7 @@
 // The game only uses it when the page is opened with ?debug=1, and the HUD says so.
 
 import { PriceWindow } from "./priceFeed";
-import type { Candle, Good, PriceFeed, PriceTick, Side } from "./types";
+import type { Candle, Good, PriceFeed, PriceTick, Side, Timeframe } from "./types";
 
 export class NudgeFeed implements PriceFeed {
   private readonly offsets = new Map<Good, number>();
@@ -34,6 +34,10 @@ export class NudgeFeed implements PriceFeed {
 
   getCandles(good: Good, minutes: number): Promise<Candle[]> {
     return this.inner.getCandles(good, minutes);
+  }
+
+  async getOhlc(good: Good, timeframe: Timeframe, count: number) {
+    return (await this.inner.getOhlc?.(good, timeframe, count)) ?? [];
   }
 
   getMaxLeverage(good: Good): Promise<number> {

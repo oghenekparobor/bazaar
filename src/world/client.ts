@@ -1,18 +1,15 @@
 // Browser side of the World: map pages from /api/world, one trader straight from Phoenix's public API. Reads only.
+import { phoenixFetch } from "@/lib/phoenixFetch";
 import { accountDanger } from "./danger";
 import type { ClosedTrade, OpenTrade, TraderView, WorldPage, WorldPlot, WorldQuery } from "./types";
 import { GOODS, type Good, type Side } from "@/engine/types";
 
 const API = (process.env.NEXT_PUBLIC_PHOENIX_API_URL || "https://perp-api.phoenix.trade").replace(/\/$/, "");
 
-/** Phoenix refuses bursts (429): wait and ask again, twice at most. */
 async function get<T>(url: string): Promise<T> {
-  for (let i = 1; ; i++) {
-    const res = await fetch(url);
-    if (res.ok) return (await res.json()) as T;
-    if (res.status !== 429 || i > 2) throw new Error(`Could not read that right now (HTTP ${res.status}).`);
-    await new Promise((r) => setTimeout(r, i * 1000));
-  }
+  const res = await (url.startsWith("/") ? fetch(url) : phoenixFetch(url));
+  if (!res.ok) throw new Error(`Could not read that right now (HTTP ${res.status}).`);
+  return (await res.json()) as T;
 }
 
 export function getPage(q: WorldQuery): Promise<WorldPage> {

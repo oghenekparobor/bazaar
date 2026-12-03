@@ -2,8 +2,9 @@
 // One WebSocket for all goods (channel marketStatsV2, ~1 msg/s), REST for candles and max leverage.
 // Verified in Spike A (step 2): symbols "SOL" | "BTC" | "ETH", CORS open.
 
+import { phoenixFetch } from "@/lib/phoenixFetch";
 import { LIQUIDITY_REF_USDC, change, liquidityLevel, refSlipBps } from "./math";
-import { GOODS, type Candle, type Good, type Liquidity, type LiquidityLevel, type PriceFeed, type PriceTick, type Side } from "./types";
+import { GOODS, TIMEFRAME_MS, type Candle, type Good, type Liquidity, type LiquidityLevel, type Ohlc, type PriceFeed, type PriceTick, type Side, type Timeframe } from "./types";
 
 export const DEFAULT_API_URL = "https://perp-api.phoenix.trade";
 const WINDOW_MS = 60_000;
@@ -52,11 +53,12 @@ export class PhoenixPriceFeed implements PriceFeed {
   private readonly windows = new Map<Good, PriceWindow>();
   private readonly latestTicks = new Map<Good, PriceTick>();
   private readonly markets = new Map<Good, Promise<MarketJson>>();
+  private statsRead: { at: number; rows: Promise<StatsRow[]> } | null = null;
 
   constructor(opts: PhoenixPriceFeedOptions = {}) {
     this.apiUrl = (opts.apiUrl ?? DEFAULT_API_URL).replace(/\/$/, "");
     this.createSocket = opts.createSocket ?? ((url) => new WebSocket(url));
-    this.fetchFn = opts.fetchFn ?? ((...args) => fetch(...args));
+    this.fetchFn = opts.fetchFn ?? phoenixFetch;
     this.now = opts.now ?? Date.now;
     for (const g of GOODS) {
       this.listeners.set(g, new Set());
@@ -93,6 +95,17 @@ export class PhoenixPriceFeed implements PriceFeed {
       .sort((a, b) => a.time - b.time);
   }
 
+  async getOhlc(good: Good, timeframe: Timeframe, count: number, urgent = false): Promise<Ohlc[]> {
+    const end = this.now();
+    const res = await this.get(`${this.apiUrl}/v1/candles/${good}?timeframe=${timeframe}&startTime=${end - count * TIMEFRAME_MS[timeframe]}&endTime=${end}`, urgent ? { priority: "high" } : undefined);
+    if (!res.ok) throw new Error(`Could not load the ${good} price history (HTTP ${res.status}).`);
+    const rows = (await res.json()) as { time: number; markOpen: number; markHigh: number; markLow: number; markClose: number }[];
+    return rows
+      .map((r) => ({ time: r.time, open: r.markOpen, high: r.markHigh, low: r.markLow, close: r.markClose }))
+      .filter((c) => c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0)
+      .sort((x, y) => x.time - y.time);
+  }
+
   /** Market settings (leverage tiers, fees, funding interval), cached; failures are not cached. */
   private market(good: Good): Promise<MarketJson> {
     let p = this.markets.get(good);
@@ -122,15 +135,26 @@ export class PhoenixPriceFeed implements PriceFeed {
 
   /**
    * Funding per hour as a fraction of notional (positive: longs pay shorts).
-   * Phoenix settles hourly; /stats/latest reports current_funding_rate in percent per hour.
+   * Phoenix settles hourly; /markets/stats/latest reports current_funding_rate in percent per hour.
    */
-  async getFunding(good: Good): Promise<{ rate: number; intervalSec: number }> {
-    const res = await this.get(`${this.apiUrl}/v1/market/${good}/stats/latest`);
-    if (!res.ok) throw new Error(`Could not load the ${good} funding rate (HTTP ${res.status}).`);
-    const j = (await res.json()) as { current_funding_rate?: number | string };
-    const pct = Number(j.current_funding_rate);
+  async getFunding(good: Good): Promise<{ rate: number; intervalSec: number; openInterest: number }> {
+    const row = (await this.stats()).find((m) => m.symbol === good), pct = Number(row?.current_funding_rate ?? NaN);
     if (!Number.isFinite(pct)) throw new Error(`The ${good} market did not report a funding rate.`);
-    return { rate: pct / 100, intervalSec: 3600 };
+    return { rate: pct / 100, intervalSec: 3600, openInterest: Number(row?.open_interest) || 0 };
+  }
+
+  /** Latest stats of every market in one request, shared for 20 s. */
+  private stats(): Promise<StatsRow[]> {
+    const now = this.now();
+    if (this.statsRead && now - this.statsRead.at < 20_000) return this.statsRead.rows;
+    const rows = (async () => {
+      const res = await this.get(`${this.apiUrl}/v1/markets/stats/latest`);
+      if (!res.ok) throw new Error(`Could not load the funding rates (HTTP ${res.status}).`);
+      return ((await res.json()) as { markets: StatsRow[] }).markets;
+    })();
+    rows.catch(() => (this.statsRead = null));
+    this.statsRead = { at: now, rows };
+    return rows;
   }
 
   /** Average fill price for a market order of `size` units: walk the public book (asks to buy, bids to sell). */
@@ -140,14 +164,8 @@ export class PhoenixPriceFeed implements PriceFeed {
     return book && walkBook(side === "long" ? book.asks : book.bids, size);
   }
 
-  /** Phoenix refuses bursts of requests (429), e.g. while the page loads. Wait and ask again, twice at most. */
-  private async get(url: string): Promise<Response> {
-    let res = await this.fetchFn(url);
-    for (let i = 1; i <= 2 && res.status === 429; i++) {
-      await new Promise((r) => setTimeout(r, i * 1000));
-      res = await this.fetchFn(url);
-    }
-    return res;
+  private get(url: string, init?: RequestInit): Promise<Response> {
+    return this.fetchFn(url, init);
   }
 
   private async book(good: Good): Promise<Book | null> {
@@ -246,6 +264,12 @@ export class PhoenixPriceFeed implements PriceFeed {
 interface Book {
   bids?: [number, number][];
   asks?: [number, number][];
+}
+
+interface StatsRow {
+  symbol: string;
+  current_funding_rate?: number | string;
+  open_interest?: number | string;
 }
 
 interface MarketJson {

@@ -6,7 +6,7 @@ import { startGame } from "@/store/gameStore";
 import { DebugNudge } from "@/ui/DebugNudge";
 import { LiveWarning } from "@/ui/LiveWarning";
 import { landCopyWhenReady } from "@/ui/market/actions";
-import { CameraButtons, LiveFrame, StatusLines, ToastLine, TopBar } from "@/ui/market/Chrome";
+import { CameraButtons, LiveFrame, StampedeBanner, StatusLines, ToastLine, TopBar } from "@/ui/market/Chrome";
 import { Intro } from "@/ui/market/Intro";
 import { IslandView } from "@/ui/market/IslandView";
 import { BottomHud } from "@/ui/market/Ledger";
@@ -41,6 +41,7 @@ export default function Home() {
         <TopBar />
         <CameraButtons />
         <BottomHud />
+        <StampedeBanner />
         <ToastLine />
         <StatusLines />
         <SheetHost />

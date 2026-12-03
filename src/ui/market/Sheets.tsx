@@ -11,10 +11,12 @@ import { gameStore, useGameStore } from "@/store/gameStore";
 import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
+import { PriceChart, TimeframePicker } from "../PriceChart";
 import { short, useDisconnect, useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, pc, sg } from "./format";
 import { islandRef } from "./islandRef";
 import { useRainLine } from "./liquidity";
+import { crowdLine, useWindLine } from "./weather";
 
 const seg = (on: boolean) => ({ "aria-pressed": on });
 
@@ -81,13 +83,14 @@ function TradeSheet() {
   const good = useGameStore((s) => s.selectedGood);
   const trip = useGameStore((s) => s.trip);
   const tick = useGameStore((s) => (good ? s.prices[good] : undefined));
-  const history = useGameStore((s) => (good ? s.history[good] : undefined));
   const maxLev = useGameStore((s) => (good ? s.maxLeverage[good] : undefined));
   const rate = useGameStore((s) => (good ? s.rates[good] : undefined));
   const engine = useGameStore((s) => s.engine);
   const phase = useGameStore((s) => s.crew.phase);
   const draftLev = effectiveLeverage(trip.lev, maxLev ?? trip.lev);
   const rain = useRainLine(good ?? undefined, trip.side, tick ? +((Math.min(trip.coins, availableCoins()) * draftLev) / tick.mark).toPrecision(3) : 0);
+  const draftLiq = tick && !(trip.side === "long" && draftLev <= 1) ? liqPrice(trip.side, tick.mark, draftLev) : null;
+  const wind = useWindLine(good ?? undefined, tick?.mark, draftLiq);
   if (!good) return null;
   const f = FARMS[good], guardsAre = herd(defenderOf(trip.side)), foes = herd(attackerOf(trip.side)).toLowerCase();
   const { setTrip } = gameStore.getState();
@@ -98,7 +101,7 @@ function TradeSheet() {
   const lev = draftLev;
   const open = engine?.position;
   const blocked = open ? `One farm at a time: pack up the ${FARMS[open.good].name.toLowerCase()} first.` : phase !== "home" ? "The crew is still on its way. One moment." : null;
-  const liq = mark && !(trip.side === "long" && lev <= 1) ? liqPrice(trip.side, mark, lev) : null;
+  const liq = draftLiq;
   const stopAt = mark && trip.stop != null ? stopPrice(trip.side, mark, lev, trip.stop) : null;
   const tpAt = mark && trip.tp != null ? bellAt(trip.side, mark, trip.tp) : null;
   const pastLiq = stopAt != null && liq != null && stopPastLiq(trip.side, stopAt, liq);
@@ -114,11 +117,11 @@ function TradeSheet() {
       <Head swatch={f.colour} title={f.name} sub={<>{good} market · {mark ? fp(mark) : "…"} <span style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span></>} />
       <div className="flex flex-col gap-3.5 px-3.5 pb-4 pt-3">
         <div className="border-[3px] border-[#161c2e] bg-[#fff6e3] p-1.5">
-          <Spark points={history ?? []} />
-          <div className="mt-0.5 flex justify-between text-[12px] text-[#5f5140]">
-            <span>Last 60 seconds</span>
-            <button className="underline" onClick={() => gameStore.getState().setWatchtower(true)}>
-              60-minute chart
+          <PriceChart good={good} compact />
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            <TimeframePicker compact />
+            <button className="md-btn min-h-10 text-sm font-semibold" onClick={() => gameStore.getState().setWatchtower(true, good)}>
+              Enlarge chart
             </button>
           </div>
         </div>
@@ -138,6 +141,7 @@ function TradeSheet() {
               </button>
             ))}
           </div>
+          {rate && rph != null && <span className="text-xs text-[#5f5140]">{crowdLine(trip.side, rate.funding, rate.intervalSec, rph)}</span>}
         </Field>
         <Field name="Load" term="margin">
           <div className="flex items-baseline justify-between">
@@ -197,6 +201,7 @@ function TradeSheet() {
           <Row a="Toll to enter" b="trading fee" c={toll != null ? `about ${fa(toll)}` : "…"} />
           <Row a={rph != null && rph < 0 ? "Rebate" : "Rent"} b="funding" c={rph != null ? `about ${fa(rph)} per hour` : "…"} />
           <span className="border-t-2 border-[#c9b48a] pt-1 text-[13px] leading-snug">{rain}</span>
+          <span className="text-[13px] leading-snug">{wind}</span>
         </div>
         {pastLiq && <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px]">This line sits past the burn-down price, so the {foes} would win first. Pick a tighter line or a smaller stack.</div>}
         {!paper && engine && (
@@ -266,19 +271,6 @@ function Row({ a, b, c }: { a: string; b: string; c: string }) {
       </span>
       <span className="font-semibold">{c}</span>
     </div>
-  );
-}
-
-function Spark({ points }: { points: { at: number; mark: number }[] }) {
-  if (points.length < 2) return <div className="h-[70px]" />;
-  const vs = points.map((p) => p.mark), mn = Math.min(...vs), mx = Math.max(...vs);
-  const sp = vs.map((v, i) => `${((i / (vs.length - 1)) * 300).toFixed(1)},${(64 - ((v - mn) / (mx - mn || 1)) * 58).toFixed(1)}`).join(" ");
-  const up = vs[vs.length - 1] >= vs[0];
-  return (
-    <svg width="100%" height="70" viewBox="0 0 300 70" preserveAspectRatio="none" className="block" aria-label="Price over the last 60 seconds">
-      <polygon points={`0,70 ${sp} 300,70`} fill={up ? "rgba(111,224,138,.35)" : "rgba(255,123,107,.3)"} />
-      <polyline points={sp} fill="none" stroke="#161c2e" style={{ strokeWidth: 2, vectorEffect: "non-scaling-stroke" }} />
-    </svg>
   );
 }
 

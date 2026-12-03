@@ -14,6 +14,7 @@ import { openGuard, pickFarm } from "./actions";
 import { useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, lite, pc, sg, sgs, short } from "./format";
 import { useRainLine } from "./liquidity";
+import { crowdReason, useWindLine } from "./weather";
 
 /** Clock for countdowns (the rent collector's next visit). */
 function useNow(ms = 1000) {
@@ -39,6 +40,8 @@ function usePositionView() {
   const phase = useGameStore((s) => s.crew.phase);
   const p = engine?.position;
   const rain = useRainLine(p?.good, p ? opposite(p.side) : "long", p?.size ?? 0, true);
+  const wind = useWindLine(p?.good, p?.markPrice, p && p.liqPrice > 0 ? p.liqPrice : null);
+  const rate = useGameStore((s) => (p ? s.rates[p.good] : undefined));
   if (!engine || !p) return null;
   const f = FARMS[p.good], who = herd(defenderOf(p.side)), liq = p.liqPrice > 0;
   return {
@@ -50,8 +53,9 @@ function usePositionView() {
     pnlPct: pc(p.netPnl / (p.collateralUsdc + p.addedMarginUsdc)),
     costs: `price ${sg(p.unrealizedPnl)} · costs ${sgs(-(p.feesPaid + p.fundingPaid))}`,
     rent: rentLine(engine.rent?.perHourUsdc ?? 0, engine.rent?.isEstimate ?? false),
-    rentSub: engine.rent && now ? `next visit ${mmss(engine.rent.nextVisitAt - now)}` : "",
+    rentSub: [rate && crowdReason(p.side, rate.funding, rate.intervalSec), engine.rent && now ? `next visit ${mmss(engine.rent.nextVisitAt - now)}` : ""].filter(Boolean).join(" · "),
     rain,
+    wind,
     fence: p.addedMarginUsdc > 0 ? `${fu(p.addedMarginUsdc)} added` : "add margin",
     danger: liq ? `${stageText(p.side, danger)}, ${Math.round(danger * 100)}% of the way to burn-down` : "No burn-down price",
     burn: liq ? `Farm burns down at ${fp(p.liqPrice)}` : "Safe at ×1 long",
@@ -98,6 +102,9 @@ function Tabs({ v, children }: { v: V; children?: ReactNode }) {
           </span>
         </span>
       </div>
+      <button className="md-btn min-h-11 flex-none px-3 text-sm font-bold" onClick={() => gameStore.getState().setWatchtower(true, v.p.good)}>
+        Chart
+      </button>
       {from && from.good === v.p.good && from.side === v.p.side && <span className="whitespace-nowrap px-1 text-xs text-[#f2c14e]">Copied from {short(from.authority)}</span>}
       {children}
       <button
@@ -222,10 +229,9 @@ function LedgerWide({ v }: { v: V }) {
                   {v.burn} · <Guarded v={v} />
                 </span>
               </div>
-              <div className="flex min-w-[150px] max-w-[260px] flex-1 flex-col gap-[3px]">
-                <span className={label}>Rain · liquidity</span>
-                <span className="text-[13px] leading-snug">{v.rain}</span>
-              </div>
+              <span className="flex-[1_1_100%] text-[13px] leading-snug">
+                {v.rain} {v.wind}
+              </span>
               </div>
             </div>
             <div className="flex items-stretch gap-2 p-2.5">
@@ -304,6 +310,7 @@ function LedgerNarrow({ v }: { v: V }) {
               {v.burn} · <Guarded v={v} />
             </span>
             <span className={sub}>{v.rain}</span>
+            <span className={sub}>{v.wind}</span>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2">
             <GuardButtons v={v} className="flex min-h-[64px] flex-col items-center justify-center pb-1.5 leading-tight" />

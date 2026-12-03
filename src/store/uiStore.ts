@@ -2,6 +2,7 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import type { Timeframe } from "@/engine/types";
 
 export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | null;
 
@@ -22,6 +23,8 @@ export interface UiStore {
   expanded: boolean;
   /** Desktop trade bar folded to one line. */
   folded: boolean;
+  /** Candle length on every price chart. */
+  timeframe: Timeframe;
   toast: Toast | null;
   /** First visit: the Market Day intro. */
   onboard: boolean;
@@ -37,6 +40,7 @@ export const uiStore = createStore<UiStore>()((set) => ({
   guard: "stop",
   expanded: false,
   folded: false,
+  timeframe: "5m",
   toast: null,
   onboard: false,
   open: (sheet) => set({ sheet }),

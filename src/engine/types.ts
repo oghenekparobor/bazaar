@@ -119,6 +119,19 @@ export interface Candle {
   close: number; // mark close
 }
 
+export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+export const TIMEFRAMES: readonly Timeframe[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
+export const TIMEFRAME_MS: Record<Timeframe, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
+
+/** One candle of the mark price. time is its start, in ms. */
+export interface Ohlc {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
 /** How much can be traded right now without moving the price (SPEC-CORRECTION-1.md, build step C6). */
 export type LiquidityLevel = "deep" | "normal" | "thin" | "unknown";
 
@@ -132,9 +145,11 @@ export interface Liquidity {
 export interface PriceFeed {
   subscribe(good: Good, listener: (t: PriceTick) => void): () => void;
   getCandles(good: Good, minutes: number): Promise<Candle[]>;
+  /** The last `count` candles, oldest first. urgent: someone is waiting for them. */
+  getOhlc?(good: Good, timeframe: Timeframe, count: number, urgent?: boolean): Promise<Ohlc[]>;
   getMaxLeverage(good: Good): Promise<number>;
   /** Funding rate per period (fraction of notional; positive = longs pay) and the period in seconds. */
-  getFunding?(good: Good): Promise<{ rate: number; intervalSec: number }>;
+  getFunding?(good: Good): Promise<{ rate: number; intervalSec: number; openInterest?: number }>;
   /** Taker fee rate as a fraction of notional, or null when it cannot be read. */
   getTakerFeeRate?(good: Good): Promise<number | null>;
   /** Average fill price for a market order of `size` units, walking the public book. null when the book cannot be read. */

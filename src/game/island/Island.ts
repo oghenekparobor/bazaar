@@ -12,6 +12,7 @@
 // The world is a 3000 x 2060 canvas inside a CSS-transformed div; the camera pans, zooms and rotates it.
 // Overlay labels in the DOM carry data-wx / data-wy (island units) and are placed here every frame.
 
+import type { VolatilityLevel } from "@/engine/volatility";
 import { crewOf } from "@/engine/math";
 import type { LiquidityLevel } from "@/engine/types";
 import type { FarmId } from "../farms";
@@ -79,6 +80,14 @@ export interface IslandView {
   } | null;
   /** How deep each market is: rain and ground on its farm. */
   liquidity: Record<FarmId, LiquidityLevel>;
+  /** Wind on each farm (null: not known yet). */
+  wind: Record<FarmId, VolatilityLevel | null>;
+  /** Rival crews on the crowded side of each farm: produce plots on the left, IOU plots on the right. */
+  rivals: Record<FarmId, { side: "long" | "short"; n: number } | null>;
+  /** The farm the weather over the whole island follows: the open one, or the selected one. */
+  focus: FarmId | null;
+  /** A sudden violent move on that farm: the herd runs. */
+  stampede: { up: boolean; since: number } | null;
   /** A liquidated farm, ash until the summary is closed. */
   ash: FarmId | null;
   /** A farm the trade sheet is open on. */
@@ -223,6 +232,7 @@ export class Island {
   private gateOpen = 0;
   private shHit: { t0: number; col: string } | null = null;
   private lastT = 0;
+  private windT = 0;
   private lastFrame = 0;
   private raf = 0;
   private clouds = [
@@ -1023,7 +1033,8 @@ export class Island {
     ];
     sl.slice(0, n).forEach(([dx, dy]) => this.good(c, id, x + dx, y + dy, 0.6));
   }
-  private tree(c: Ctx, x: number, y: number, o: number, t: number, v = 0) {
+  private tree(c: Ctx, x: number, y: number, o: number, _t: number, v = 0) {
+    const t = this.windT; // trees sway with the wind
     this.blit(c, ["tree", "treeY", "treeO"][v % 3], (Math.floor(t / 180 + o * 2) % 4) * 192, 0, 192, 192, x, y, 96, 170);
   }
   private gateDraw(c: Ctx, open: boolean) {
@@ -1159,6 +1170,85 @@ export class Island {
       c.stroke();
       c.restore();
     }
+  }
+
+  // ---------- wind, rival crews, stampede ----------
+  /** A flag per farm: limp, fluttering, straight out, or torn and snapping. */
+  private flags(add: Add, c: Ctx, view: IslandView, t: number) {
+    for (const f of view.farms) {
+      const w = view.wind[f.id];
+      if (!w) continue;
+      add(f.x * 4 - 150, f.y * 4 + 60, (x, y) => {
+        const lift = { low: 0.08, normal: 0.6, high: 1, extreme: 1 }[w], amp = { low: 1, normal: 5, high: 4, extreme: 9 }[w], sp = { low: 900, normal: 260, high: 130, extreme: 60 }[w];
+        c.fillStyle = "#2a2018";
+        c.fillRect(Math.round(x - 5), Math.round(y - 124), 10, 128);
+        c.fillStyle = "#935c33";
+        c.fillRect(Math.round(x - 2), Math.round(y - 121), 4, 122);
+        const n = 9, part = 8;
+        for (const grow of [3, 0]) {
+          c.fillStyle = grow ? "#161c2e" : f.colour;
+          for (let i = 0; i < n; i++) {
+            const torn = w === "extreme" && i >= n - 2, wave = Math.sin(t / sp - i * 0.8) * amp * (i / n);
+            const fx = x + 5 + i * part * lift, fy = y - 118 + i * part * (1 - lift) + wave, h = torn ? 10 + ((i * 7) % 9) : 34 - i;
+            c.fillRect(Math.round(fx - grow), Math.round(fy - grow), part + 1 + grow * 2, h + grow * 2);
+          }
+        }
+      });
+    }
+  }
+  private rivalCrews(add: Add, c: Ctx, view: IslandView, fr: number) {
+    for (const f of view.farms) {
+      const r = view.rivals[f.id];
+      if (!r) continue;
+      const way = r.side === "long" ? -1 : 1;
+      for (let k = 0; k < r.n; k++) {
+        const x0 = f.x * 4 + way * (210 + (k % 2) * 80), y0 = f.y * 4 - 40 + k * 46;
+        if (!okAt(x0, y0)) continue;
+        add(x0, y0, (x, y) => {
+          if (r.side === "long") this.good(c, f.id, x + way * 34, y, 0.45);
+          else {
+            c.fillStyle = "#2a2018";
+            c.fillRect(Math.round(x + 22), Math.round(y - 24), 26, 26);
+            c.fillStyle = "#c4844c";
+            c.fillRect(Math.round(x + 25), Math.round(y - 21), 20, 20);
+          }
+          this.pawn(c, ["pP", "pR", "pY"][k % 3], 3, fr + k * 2, x, y, way < 0 ? -1 : 1);
+        });
+      }
+    }
+  }
+  /** Buyers run to the storefront when the price jumped, away from it when it dropped. */
+  private stampede(add: Add, c: Ctx, view: IslandView, fr: number) {
+    const s = view.stampede;
+    if (!s) return;
+    const el = Date.now() - s.since;
+    for (let k = 0; k < 14; k++) {
+      const run = ((el * 0.22 + k * 67) % 760) / 760, x0 = s.up ? 1560 - run * 620 : 940 + run * 620, y0 = 1205 + ((k * 41) % 130);
+      if (!okAt(x0, y0)) continue;
+      add(x0, y0, (x, y) => {
+        c.fillStyle = "rgba(230,211,166,.75)";
+        for (let d = 0; d < 3; d++) {
+          const r = 6 + ((fr + d + k) % 4) * 3;
+          c.fillRect(Math.round(x + (s.up ? 1 : -1) * (22 + d * 15)), Math.round(y - r), r, r);
+        }
+        this.pawn(c, ["pY", "pR", "pP"][k % 3], 1, fr * 2 + k, x, y, s.up ? -1 : 1);
+      });
+    }
+  }
+  /** A gale blows streaks across the whole island. */
+  private gale(c: Ctx, view: IslandView, t: number) {
+    if (!view.focus || view.wind[view.focus] !== "extreme") return;
+    c.save();
+    c.strokeStyle = "rgba(255,255,255,.5)";
+    c.lineWidth = 4;
+    c.beginPath();
+    for (let i = 0; i < 26; i++) {
+      const x = ((t * (1.1 + (i % 4) * 0.2) + i * 397) % (WORLD_W + 400)) - 200, y = 120 + ((i * 271) % (WORLD_H - 240)), len = 120 + (i % 3) * 60;
+      c.moveTo(x, y);
+      c.lineTo(x + len, y + 6);
+    }
+    c.stroke();
+    c.restore();
   }
 
   // ---------- danger: attackers, guards, fire ----------
@@ -1545,6 +1635,8 @@ export class Island {
 
     const dt = Math.min(200, t - (this.lastT || t));
     this.lastT = t;
+    const gust = (view.focus && view.wind[view.focus]) || "normal";
+    this.windT += dt * { low: 0.45, normal: 1, high: 2, extreme: 3.4 }[gust];
     const pos = view.position;
     this.syncFlows(pos);
     const mood = pos && pos.margin ? Math.max(-0.6, Math.min(2.5, (pos.pnl / pos.margin) * 40)) : 0;
@@ -1605,6 +1697,9 @@ export class Island {
       else this.blit(c, "trollI", (fr % 12) * 384, 0, 384, 384, x, y, 192, 285, 0.5, true);
     });
     this.attack(add, c, view, fr, dt);
+    this.flags(add, c, view, t);
+    this.rivalCrews(add, c, view, fr);
+    this.stampede(add, c, view, fr);
     add(-560, 900, (x, y) => this.pawn(c, "war", 0, fr + 2, x, y, 1));
     add(-700, 880, (x, y) => this.pawn(c, "war", 0, fr + 4, x, y, -1));
     add(-570, 790, (x, y) => this.pawn(c, "war", 0, fr + 1, x, y, 1));
@@ -1692,6 +1787,7 @@ export class Island {
     this.rain(c, view, t);
     this.drawBandits(c, fr);
     this.drawClouds(c, t);
+    this.gale(c, view, t);
 
     const now = performance.now();
     this.fx = this.fx.filter((e) => {

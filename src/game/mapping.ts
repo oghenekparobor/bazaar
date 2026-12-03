@@ -3,6 +3,7 @@
 
 import { clamp01, crewOf, danger, slipTier, stopDanger } from "@/engine/math";
 import type { Good, LiquidityLevel, Position, Side } from "@/engine/types";
+import type { CrowdLevel, VolatilityLevel } from "@/engine/volatility";
 
 export const MAX_BUYERS = 12;
 /** change60s range mapped onto the crowd: -0.5% .. +0.5%. */
@@ -50,6 +51,12 @@ export const banditCount = slipTier;
 
 /** What a market's liquidity looks like on its farm. */
 export const RAIN: Record<LiquidityLevel, string> = { deep: "Steady rain", normal: "Light rain", thin: "Dry spell", unknown: "Liquidity unknown" };
+
+/** Volatility is wind: each farm flies a flag. A warning only, it never moves the danger. */
+export const WIND: Record<VolatilityLevel, string> = { low: "calm", normal: "a breeze", high: "strong", extreme: "a gale" };
+
+/** Rival crews drawn on the crowded side of a farm. */
+export const RIVALS: Record<CrowdLevel, number> = { quiet: 0, busy: 2, packed: 5 };
 
 export const CASH_STEPS = 5;
 

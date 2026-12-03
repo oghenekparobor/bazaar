@@ -205,6 +205,8 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | Charts | Lookout and farm panels show candles at 1m, 5m, 15m, 1h, 4h and 1d; any farm's chart can be enlarged. All Phoenix reads go through one paced queue (no more 429s on page load) |
+| 3 Dec | 29–30 | Weather: wind (volatility), stampede (sudden move) and crowded row (funding), with tests, readings and force buttons in debug, island scene and panel lines |
 | 3 Dec | 35–40 | The World: every open SOL, BTC and ETH position on Phoenix (about 750 farms) read straight from chain, no crawler or database. Map, visit, copy into the trip panel, favourites with notices. Checked 40 liquidation prices against Phoenix: 37 within 1%. Boards and town not built |
 | 3 Dec | Trade bar | Desktop trade bar: two separated rows, and folds to one line that keeps profit, danger, guards and Pack up |
 | 3 Dec | Fonts | Game UI uses Geist Sans everywhere instead of the pixel fonts (5 read as S in amounts); smallest text raised to 11–12 px |

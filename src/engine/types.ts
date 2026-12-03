@@ -21,6 +21,51 @@ export interface Position {
   stopPrice: number | null;
   takeProfitPrice: number | null;
   openedAt: number; // ms
+  // --- SPEC-ADDONS.md: costs and sandbags ---
+  sandbagsUsdc: number; // total added since open
+  feesPaid: number; // USDC, fees charged so far on this position
+  fundingPaid: number; // USDC, positive = paid, negative = received
+  netPnl: number; // unrealizedPnl - feesPaid - fundingPaid
+  slippageUsdc: number; // bees so far (open fill); already inside unrealizedPnl
+}
+
+/** One fill at the toll gate (SPEC-ADDONS.md "Interface additions"). The scene plays it once, keyed on `at`. */
+export interface FillReceipt {
+  kind: "open" | "close";
+  good: Good;
+  side: Side;
+  expectedPrice: number;
+  fillPrice: number;
+  size: number;
+  feeUsdc: number;
+  slippageUsdc: number;
+  slippageBps: number;
+  isEstimate: boolean; // true when the fee was computed, not reported
+  at: number; // ms
+}
+
+/** One rent collector visit (funding). The scene plays it once, keyed on `at`. */
+export interface RentVisit {
+  amountUsdc: number; // positive = paid, negative = received
+  at: number; // ms
+}
+
+export interface RentState {
+  perHourUsdc: number; // positive = paying
+  nextVisitAt: number; // ms
+  lastVisit: RentVisit | null;
+  isEstimate: boolean;
+}
+
+export interface LastClose {
+  reason: CloseReason;
+  realizedPnl: number; // price result, from entry and exit prices
+  at: number;
+  feesPaid: number; // open plus close
+  fundingPaid: number;
+  slippageUsdc: number; // open plus close
+  /** Coins put in: load plus sandbags. */
+  stakeUsdc: number;
 }
 
 export interface EngineState {
@@ -30,7 +75,9 @@ export interface EngineState {
   walletUsdc: number; // coins at home
   marketUsdc: number; // coins deposited and free to load
   position: Position | null;
-  lastClose: { reason: CloseReason; realizedPnl: number; at: number } | null;
+  lastClose: LastClose | null;
+  lastFill: FillReceipt | null;
+  rent: RentState | null; // null when no position is open
   error: string | null; // plain-language message for the HUD
 }
 
@@ -39,6 +86,8 @@ export interface OpenParams {
   side: Side;
   collateralUsdc: number;
   leverage: number;
+  /** Mark shown to the player at click time (for the bees: slippage). Defaults to the engine's mark. */
+  expectedPrice?: number;
 }
 
 export interface TradingEngine {
@@ -51,7 +100,10 @@ export interface TradingEngine {
   setBell(price: number | null): Promise<void>;
   /** Gutter and bell together, in one step (one wallet approval in Live). */
   setGuards(stop: number | null, takeProfit: number | null): Promise<void>;
-  close(): Promise<void>;
+  /** Pack up. expectedPrice: the mark the player saw when they clicked. */
+  close(expectedPrice?: number): Promise<void>;
+  /** Sandbags: add coins to the open position's margin. */
+  addSandbags(usdc: number): Promise<void>;
   dispose(): void;
 }
 
@@ -71,4 +123,10 @@ export interface PriceFeed {
   subscribe(good: Good, listener: (t: PriceTick) => void): () => void;
   getCandles(good: Good, minutes: number): Promise<Candle[]>;
   getMaxLeverage(good: Good): Promise<number>;
+  /** Funding rate per period (fraction of notional; positive = longs pay) and the period in seconds. */
+  getFunding?(good: Good): Promise<{ rate: number; intervalSec: number }>;
+  /** Taker fee rate as a fraction of notional, or null when it cannot be read. */
+  getTakerFeeRate?(good: Good): Promise<number | null>;
+  /** Average fill price for a market order of `size` units, walking the public book. null when the book cannot be read. */
+  estimateFill?(good: Good, side: Side, size: number): Promise<number | null>;
 }

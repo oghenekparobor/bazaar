@@ -1,25 +1,38 @@
-// Paper engine: an in-memory simulator on live Phoenix prices (SPEC.md "Paper engine").
-// 1,000 paper USDC, instant load/take-home, fills at mark, no fees, m = 0.01.
+// Paper engine: an in-memory simulator on live Phoenix prices (SPEC.md "Paper engine", SPEC-ADDONS.md).
+// 1,000 paper USDC, instant load/take-home, m = 0.01.
+// Costs are simulated from live Phoenix data: the toll (taker fee), bees (slippage from walking the public book)
+// and rent (funding, collected every RENT_VISIT_SEC). Sandbags add margin and move the flood line.
 // On every tick: update mark and PnL, then check bell, gutter, liquidation, in that order.
 
 import {
+  PAPER_TAKER_FEE,
+  RENT_VISIT_SEC,
   bellHit,
   effectiveLeverage,
+  feeOf,
+  fundingOf,
   gutterHit,
-  liqPrice,
+  liqFromMargin,
   liquidationHit,
+  marginOf,
+  netPnl,
   pnl,
-  positionSize,
+  rentPerHour,
+  slippageBps,
+  slippageUsdc,
 } from "./math";
 import {
   GOODS,
   type CloseReason,
   type EngineState,
+  type FillReceipt,
   type Good,
   type OpenParams,
   type Position,
   type PriceFeed,
   type PriceTick,
+  type RentState,
+  type Side,
   type TradingEngine,
 } from "./types";
 import { checkGuards } from "./guards";
@@ -27,6 +40,7 @@ import { checkGuards } from "./guards";
 export const PAPER_START_USDC = 1_000;
 export const PAPER_STORAGE_KEY = "bazaar.paper.v1";
 const HEARTBEAT_MS = 1_000;
+const FUNDING_REFRESH_MS = 60_000;
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -35,11 +49,16 @@ interface Saved {
   marketUsdc: number;
   position: Position | null;
   lastClose: EngineState["lastClose"];
+  /** Rent collector clock: when he last came and when he comes next (ms). */
+  rentLastAt?: number;
+  rentNextAt?: number;
 }
 
 export interface PaperEngineOptions {
   storage?: Storage | null;
   now?: () => number;
+  /** Seconds between rent visits (default RENT_VISIT_SEC). */
+  rentVisitSec?: number;
 }
 
 const initialState = (): EngineState => ({
@@ -50,20 +69,42 @@ const initialState = (): EngineState => ({
   marketUsdc: 0,
   position: null,
   lastClose: null,
+  lastFill: null,
+  rent: null,
   error: null,
 });
 
 /** Round money to 1e-6 USDC so float dust never shows up as "0.0000001". */
 const usdc = (x: number) => Math.round(x * 1e6) / 1e6;
 
+const opposite = (s: Side): Side => (s === "long" ? "short" : "long");
+
+/** A saved position from before the add-ons loads with the new fields at zero. */
+const withDefaults = (p: Position): Position => {
+  const fees = p.feesPaid ?? 0, funding = p.fundingPaid ?? 0;
+  return {
+    ...p,
+    sandbagsUsdc: p.sandbagsUsdc ?? 0,
+    feesPaid: fees,
+    fundingPaid: funding,
+    slippageUsdc: p.slippageUsdc ?? 0,
+    netPnl: netPnl(p.unrealizedPnl ?? 0, fees, funding),
+  };
+};
+
 export class PaperEngine implements TradingEngine {
   private state: EngineState = initialState();
   private readonly listeners = new Set<(s: EngineState) => void>();
   private readonly marks = new Map<Good, number>();
+  private readonly funding = new Map<Good, { rate: number; intervalSec: number; at: number }>();
+  private readonly feeRates = new Map<Good, number>();
   private readonly unsubs: (() => void)[] = [];
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private readonly storage: Storage | null;
   private readonly now: () => number;
+  private readonly visitMs: number;
+  private rentLastAt = 0;
+  private rentNextAt = 0;
 
   constructor(
     private readonly feed: PriceFeed,
@@ -71,9 +112,11 @@ export class PaperEngine implements TradingEngine {
   ) {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.now = opts.now ?? Date.now;
+    this.visitMs = (opts.rentVisitSec ?? RENT_VISIT_SEC) * 1000;
     this.restore();
     for (const good of GOODS) this.unsubs.push(feed.subscribe(good, (t) => this.onTick(t)));
     this.syncHeartbeat();
+    if (this.state.position) void this.refreshFunding(this.state.position.good);
 
     // Another tab of the game (or /debug) saved a change: adopt it, so tabs never overwrite each other.
     if (typeof window !== "undefined" && this.storage && this.storage === defaultStorage()) {
@@ -90,9 +133,7 @@ export class PaperEngine implements TradingEngine {
     this.restore();
     const p = this.state.position;
     const mark = p ? this.marks.get(p.good) : undefined;
-    if (p && mark != null) {
-      this.state = { ...this.state, position: { ...p, markPrice: mark, unrealizedPnl: pnl(p.side, p.size, p.entryPrice, mark) } };
-    }
+    if (p && mark != null) this.state = { ...this.state, position: this.revalue(p, mark) };
     this.syncHeartbeat();
     this.emit();
   }
@@ -122,6 +163,7 @@ export class PaperEngine implements TradingEngine {
   async open(params: OpenParams): Promise<void> {
     const { good, side, collateralUsdc } = params;
     this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
+    this.check(!this.state.busy, "A crew is already waiting at the toll gate.");
     this.check(collateralUsdc > 0, "Load some coins on the trader first.");
     this.check(
       collateralUsdc <= this.state.marketUsdc + 1e-9,
@@ -136,29 +178,65 @@ export class PaperEngine implements TradingEngine {
     } catch (e) {
       return this.fail((e as Error).message);
     }
-    this.check(
-      params.leverage <= maxLeverage,
-      `The ${good} market allows at most ${maxLeverage}x. Choose a smaller load.`,
-    );
+    this.check(params.leverage <= maxLeverage, `The ${good} market allows at most ${maxLeverage}x. Choose a smaller stack.`);
     this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
 
     const leverage = effectiveLeverage(params.leverage, maxLeverage);
-    const entry = this.marks.get(good)!;
-    const position: Position = {
+    const expected = params.expectedPrice ?? mark!;
+    const notional = collateralUsdc * leverage;
+    this.set({ busy: "Filling your order", error: null }, false);
+    let fill: number, feeRate: number;
+    try {
+      [fill, feeRate] = await Promise.all([this.fillFor(good, side, notional / expected, expected), this.feeRate(good), this.refreshFunding(good)]).then(
+        ([f, r]) => [f, r] as [number, number],
+      );
+    } finally {
+      this.set({ busy: null }, false);
+    }
+    this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
+    this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
+
+    const size = notional / fill;
+    const fee = usdc(feeOf(notional, feeRate));
+    const buy = side === "long";
+    const slip = usdc(slippageUsdc(buy, expected, fill, size));
+    const at = this.now();
+    const base: Position = {
       good,
       side,
       collateralUsdc,
       leverage,
-      size: positionSize(collateralUsdc, leverage, entry),
-      entryPrice: entry,
-      markPrice: entry,
-      liqPrice: liqPrice(side, entry, leverage),
+      size,
+      entryPrice: fill,
+      markPrice: this.marks.get(good) ?? fill,
+      liqPrice: 0,
       unrealizedPnl: 0,
       stopPrice: null,
       takeProfitPrice: null,
-      openedAt: this.now(),
+      openedAt: at,
+      sandbagsUsdc: 0,
+      feesPaid: fee,
+      fundingPaid: 0,
+      netPnl: 0,
+      slippageUsdc: slip,
     };
-    this.set({ position, marketUsdc: usdc(this.state.marketUsdc - collateralUsdc), lastClose: null, error: null });
+    const position = this.revalue(base, base.markPrice);
+    const lastFill: FillReceipt = {
+      kind: "open",
+      good,
+      side,
+      expectedPrice: expected,
+      fillPrice: fill,
+      size,
+      feeUsdc: fee,
+      slippageUsdc: slip,
+      slippageBps: slippageBps(buy, expected, fill),
+      isEstimate: false,
+      at,
+    };
+    this.rentLastAt = at;
+    this.rentNextAt = at + this.visitMs;
+    this.set({ position, marketUsdc: usdc(this.state.marketUsdc - collateralUsdc), lastClose: null, lastFill, rent: this.rentOf(position, null), error: null });
     this.syncHeartbeat();
   }
 
@@ -176,9 +254,29 @@ export class PaperEngine implements TradingEngine {
     this.set({ position: { ...p, stopPrice: stop, takeProfitPrice: takeProfit }, error: null });
   }
 
-  async close(): Promise<void> {
+  async addSandbags(amount: number): Promise<void> {
     const p = this.requirePosition();
-    this.settle(p, p.markPrice, "manual");
+    this.check(!this.state.busy, "Wait for the crew at the toll gate first.");
+    this.check(amount > 0, "Pick how many coins to add as sandbags.");
+    this.check(amount <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
+    const position = this.revalue({ ...p, sandbagsUsdc: usdc(p.sandbagsUsdc + amount) }, p.markPrice);
+    this.set({ position, marketUsdc: usdc(this.state.marketUsdc - amount), rent: this.rentOf(position, this.state.rent?.lastVisit ?? null), error: null });
+  }
+
+  async close(expectedPrice?: number): Promise<void> {
+    const p = this.requirePosition();
+    this.check(!this.state.busy, "Wait for the crew at the toll gate first.");
+    const expected = expectedPrice ?? p.markPrice;
+    this.set({ busy: "Filling your order", error: null }, false);
+    let fill: number;
+    try {
+      fill = await this.fillFor(p.good, opposite(p.side), p.size, expected);
+    } finally {
+      this.set({ busy: null }, false);
+    }
+    const now = this.state.position;
+    if (!now) return; // the bell, gutter or flood got there first
+    this.settle(now, fill, "manual", expected);
   }
 
   /** Paper only: restore 1,000 coins and clear everything. */
@@ -198,6 +296,89 @@ export class PaperEngine implements TradingEngine {
 
   // --- internals ---
 
+  /** Mark, PnL after costs and the flood line from the current margin. */
+  private revalue(p: Position, mark: number): Position {
+    const unrealized = pnl(p.side, p.size, p.entryPrice, mark);
+    const margin = marginOf(p.collateralUsdc, p.sandbagsUsdc, p.feesPaid, p.fundingPaid);
+    return {
+      ...p,
+      markPrice: mark,
+      unrealizedPnl: unrealized,
+      netPnl: netPnl(unrealized, p.feesPaid, p.fundingPaid),
+      liqPrice: liqFromMargin(p.side, p.entryPrice, p.size, margin),
+    };
+  }
+
+  private rentOf(p: Position, lastVisit: RentState["lastVisit"]): RentState {
+    const f = this.funding.get(p.good);
+    return {
+      perHourUsdc: f ? rentPerHour(p.side, p.size * p.entryPrice, f.rate, f.intervalSec) : 0,
+      nextVisitAt: this.rentNextAt,
+      lastVisit,
+      isEstimate: false,
+    };
+  }
+
+  /** Funding accrued since the collector's last visit. */
+  private accrued(p: Position, at: number) {
+    const f = this.funding.get(p.good);
+    if (!f) return 0;
+    return fundingOf(p.side, p.size * p.entryPrice, f.rate, (at - this.rentLastAt) / 1000, f.intervalSec);
+  }
+
+  /** The collector's visit: everything since the last one in one go (also after a sleep). */
+  private rentVisit() {
+    const p = this.state.position;
+    const at = this.now();
+    if (!p || at < this.rentNextAt) return;
+    const amount = this.accrued(p, at);
+    this.rentLastAt = at;
+    this.rentNextAt = at + this.visitMs;
+    const position = this.revalue({ ...p, fundingPaid: p.fundingPaid + amount }, p.markPrice);
+    this.set({ position, rent: this.rentOf(position, { amountUsdc: amount, at }) });
+    void this.refreshFunding(p.good);
+    if (liquidationHit(position.side, position.markPrice, position.liqPrice)) this.settle(position, position.liqPrice, "liquidated", position.liqPrice);
+  }
+
+  private async fillFor(good: Good, side: Side, size: number, expected: number): Promise<number> {
+    try {
+      const f = await this.feed.estimateFill?.(good, side, size);
+      return f != null && f > 0 ? f : expected;
+    } catch {
+      return expected; // book unreadable: fill at mark, no bees
+    }
+  }
+
+  private async feeRate(good: Good): Promise<number> {
+    const known = this.feeRates.get(good);
+    if (known != null) return known;
+    try {
+      const r = await this.feed.getTakerFeeRate?.(good);
+      if (r != null && r >= 0) {
+        this.feeRates.set(good, r);
+        return r;
+      }
+    } catch {
+      /* fall back below */
+    }
+    return PAPER_TAKER_FEE; // Phoenix rate unreadable: the constant 5 bps
+  }
+
+  private async refreshFunding(good: Good) {
+    const known = this.funding.get(good);
+    if (known && this.now() - known.at < FUNDING_REFRESH_MS) return;
+    try {
+      const f = await this.feed.getFunding?.(good);
+      if (f && Number.isFinite(f.rate) && f.intervalSec > 0) {
+        this.funding.set(good, { ...f, at: this.now() });
+        const p = this.state.position;
+        if (p && p.good === good) this.set({ rent: this.rentOf(p, this.state.rent?.lastVisit ?? null) }, false);
+      }
+    } catch {
+      /* keep the last rate (or none: rent 0) */
+    }
+  }
+
   private onTick(t: PriceTick) {
     this.marks.set(t.good, t.mark);
     const p = this.state.position;
@@ -206,20 +387,46 @@ export class PaperEngine implements TradingEngine {
       return;
     }
     const mark = t.mark;
-    const updated: Position = { ...p, markPrice: mark, unrealizedPnl: pnl(p.side, p.size, p.entryPrice, mark) };
-    if (bellHit(p.side, mark, p.takeProfitPrice)) return this.settle(updated, p.takeProfitPrice!, "bell");
-    if (gutterHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "gutter");
-    if (liquidationHit(p.side, mark, p.liqPrice)) return this.settle(updated, p.liqPrice, "liquidated");
+    const updated = this.revalue(p, mark);
+    if (bellHit(p.side, mark, p.takeProfitPrice)) return this.settle(updated, p.takeProfitPrice!, "bell", p.takeProfitPrice!);
+    if (gutterHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "gutter", p.stopPrice!);
+    if (liquidationHit(p.side, mark, updated.liqPrice)) return this.settle(updated, updated.liqPrice, "liquidated", updated.liqPrice);
     this.set({ position: updated, ready: true }, false); // ticks are not saved: the mark is live data
   }
 
-  private settle(p: Position, exitPrice: number, reason: CloseReason) {
-    const realizedPnl = reason === "liquidated" ? -p.collateralUsdc : usdc(pnl(p.side, p.size, p.entryPrice, exitPrice));
-    const back = reason === "liquidated" ? 0 : Math.max(0, p.collateralUsdc + realizedPnl);
+  private settle(p: Position, exitPrice: number, reason: CloseReason, expected: number) {
+    const at = this.now();
+    const funding = usdc(p.fundingPaid + this.accrued(p, at)); // the collector's last visit
+    const stake = p.collateralUsdc + p.sandbagsUsdc;
+    const buy = p.side === "short"; // closing a short buys
+    const closeFee = reason === "liquidated" ? 0 : usdc(feeOf(p.size * exitPrice, this.feeRates.get(p.good) ?? PAPER_TAKER_FEE));
+    const closeSlip = reason === "manual" ? usdc(slippageUsdc(buy, expected, exitPrice, p.size)) : 0;
+    const fees = usdc(p.feesPaid + closeFee);
+    // Liquidation: everything put in is lost. The price result is what makes the net equal −stake.
+    const realizedPnl = reason === "liquidated" ? usdc(-stake + fees + funding) : usdc(pnl(p.side, p.size, p.entryPrice, exitPrice));
+    const back = reason === "liquidated" ? 0 : Math.max(0, usdc(stake + realizedPnl - fees - funding));
+    const lastFill: FillReceipt | null =
+      reason === "liquidated"
+        ? this.state.lastFill
+        : {
+            kind: "close",
+            good: p.good,
+            side: p.side,
+            expectedPrice: expected,
+            fillPrice: exitPrice,
+            size: p.size,
+            feeUsdc: closeFee,
+            slippageUsdc: closeSlip,
+            slippageBps: reason === "manual" ? slippageBps(buy, expected, exitPrice) : 0,
+            isEstimate: false,
+            at,
+          };
     this.set({
       position: null,
+      rent: null,
+      lastFill,
       marketUsdc: usdc(this.state.marketUsdc + back),
-      lastClose: { reason, realizedPnl, at: this.now() },
+      lastClose: { reason, realizedPnl, at, feesPaid: fees, fundingPaid: funding, slippageUsdc: usdc(p.slippageUsdc + closeSlip), stakeUsdc: stake },
       error: null,
     });
     this.syncHeartbeat();
@@ -227,7 +434,7 @@ export class PaperEngine implements TradingEngine {
 
   private requirePosition(): Position {
     const p = this.state.position;
-    this.check(p != null, "Your trader is at home. Send them to market first.");
+    this.check(p != null, "No farm is running. Start a harvest first.");
     return p!;
   }
 
@@ -241,10 +448,13 @@ export class PaperEngine implements TradingEngine {
     throw new Error(message);
   }
 
-  /** Spec: state is emitted at least once per second while a position is open. */
+  /** Spec: state is emitted at least once per second while a position is open. The rent collector checks his clock too. */
   private syncHeartbeat() {
     if (this.state.position && !this.heartbeat) {
-      this.heartbeat = setInterval(() => this.emit(), HEARTBEAT_MS);
+      this.heartbeat = setInterval(() => {
+        if (this.state.position && this.now() >= this.rentNextAt) this.rentVisit();
+        else this.emit();
+      }, HEARTBEAT_MS);
     } else if (!this.state.position && this.heartbeat) {
       clearInterval(this.heartbeat);
       this.heartbeat = null;
@@ -265,7 +475,10 @@ export class PaperEngine implements TradingEngine {
     if (!this.storage) return;
     const { walletUsdc, marketUsdc, position, lastClose } = this.state;
     try {
-      this.storage.setItem(PAPER_STORAGE_KEY, JSON.stringify({ walletUsdc, marketUsdc, position, lastClose } satisfies Saved));
+      this.storage.setItem(
+        PAPER_STORAGE_KEY,
+        JSON.stringify({ walletUsdc, marketUsdc, position, lastClose, rentLastAt: this.rentLastAt, rentNextAt: this.rentNextAt } satisfies Saved),
+      );
     } catch {
       /* storage full or blocked: paper play still works, it just won't survive a reload */
     }
@@ -278,12 +491,18 @@ export class PaperEngine implements TradingEngine {
       if (!raw) return;
       const saved = JSON.parse(raw) as Partial<Saved>;
       if (typeof saved.walletUsdc !== "number" || typeof saved.marketUsdc !== "number") return;
+      const position = saved.position ? withDefaults(saved.position) : null;
+      const at = this.now();
+      this.rentLastAt = saved.rentLastAt ?? position?.openedAt ?? at;
+      this.rentNextAt = saved.rentNextAt ?? this.rentLastAt + this.visitMs;
+      const lc = saved.lastClose;
       this.state = {
         ...this.state,
         walletUsdc: saved.walletUsdc,
         marketUsdc: saved.marketUsdc,
-        position: saved.position ?? null,
-        lastClose: saved.lastClose ?? null,
+        position,
+        rent: position ? this.rentOf(position, null) : null,
+        lastClose: lc ? { feesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: lc.reason, realizedPnl: lc.realizedPnl, at: lc.at } : null,
       };
     } catch {
       /* corrupt save: start fresh */
@@ -300,4 +519,3 @@ function defaultStorage(): Storage | null {
 }
 
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 2 });
-

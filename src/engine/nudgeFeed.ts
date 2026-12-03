@@ -3,7 +3,7 @@
 // The game only uses it when the page is opened with ?debug=1, and the HUD says so.
 
 import { PriceWindow } from "./priceFeed";
-import type { Candle, Good, PriceFeed, PriceTick } from "./types";
+import type { Candle, Good, PriceFeed, PriceTick, Side } from "./types";
 
 export class NudgeFeed implements PriceFeed {
   private readonly offsets = new Map<Good, number>();
@@ -38,6 +38,20 @@ export class NudgeFeed implements PriceFeed {
 
   getMaxLeverage(good: Good): Promise<number> {
     return this.inner.getMaxLeverage(good);
+  }
+
+  getFunding(good: Good) {
+    return this.inner.getFunding ? this.inner.getFunding(good) : Promise.reject(new Error("no funding"));
+  }
+
+  getTakerFeeRate(good: Good) {
+    return this.inner.getTakerFeeRate ? this.inner.getTakerFeeRate(good) : Promise.resolve(null);
+  }
+
+  /** The real book, shifted by the same offset as the mark, so a nudged fill slips the same way. */
+  async estimateFill(good: Good, side: Side, size: number) {
+    const f = await this.inner.estimateFill?.(good, side, size);
+    return f == null ? null : f * (1 + this.offset(good));
   }
 
   /** Real (un-nudged) last mark. */

@@ -89,6 +89,11 @@ describe("deriveFarmView", () => {
     stopPrice: null,
     takeProfitPrice: null,
     openedAt: 0,
+    sandbagsUsdc: 0,
+    feesPaid: 0,
+    fundingPaid: 0,
+    netPnl: -40,
+    slippageUsdc: 0,
   };
 
   it("is null with no position", () => {

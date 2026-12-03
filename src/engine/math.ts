@@ -10,8 +10,8 @@ export const MAINTENANCE_MARGIN = 0.01;
 export const LOAD_SIZES = { backpack: 1, cart: 5, caravan: 20 } as const;
 export type LoadSize = keyof typeof LOAD_SIZES;
 
-/** Stack choices (leverage) on the trade sheet, Market Day design. */
-export const STACKS = [1, 2, 5, 10] as const;
+/** Stack choices (leverage) on the trade sheet, Market Day v11: ×1, ×5, ×20 send a crew of 1, 2 or 3. */
+export const STACKS = [1, 5, 20] as const;
 
 /** Gutter and bell presets: a move of this share of the entry price, against (gutter) or with (bell) the position. */
 export const GUARD_STEPS = [0.02, 0.05, 0.1] as const;
@@ -100,3 +100,55 @@ export const distanceToFloodPct = (side: Side, mark: number, liq: number) => {
 export const change = (now: number, then: number) => (then > 0 ? now / then - 1 : 0);
 
 export const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
+
+// --- SPEC-ADDONS.md: tolls (fees), bees (slippage), rent (funding), sandbags (added margin) ---
+
+/** PAPER_TAKER_FEE: used when the Phoenix taker rate cannot be read (5 bps). */
+export const PAPER_TAKER_FEE = 0.0005;
+/** Seconds between rent collector visits. */
+export const RENT_VISIT_SEC = 300;
+/** Sandbag presets: share of the coins first loaded. */
+export const SANDBAG_STEPS = [0.25, 0.5, 1] as const;
+
+/**
+ * Liquidation price from margin (SPEC-ADDONS.md "Formulas"):
+ *   long  = entry * (1 + m) - margin / size,  short = entry * (1 - m) + margin / size
+ * margin = collateral + sandbags - fees - funding. With none of those it equals liqPrice(side, entry, leverage).
+ * Returns 0 (no flood line) when a long's line would sit at or below 5% of entry.
+ */
+export const liqFromMargin = (side: Side, entry: number, size: number, margin: number, m = MAINTENANCE_MARGIN) => {
+  if (!(size > 0)) return 0;
+  const l = side === "long" ? entry * (1 + m) - margin / size : entry * (1 - m) + margin / size;
+  return l <= entry * 0.05 ? 0 : l;
+};
+
+/** Margin left behind the position: what moves the flood line. */
+export const marginOf = (collateral: number, sandbags: number, fees: number, funding: number) => collateral + sandbags - fees - funding;
+
+/** Profit after costs: price result minus tolls and rent. */
+export const netPnl = (unrealized: number, fees: number, funding: number) => unrealized - fees - funding;
+
+/** Toll: notional * takerFeeRate. */
+export const feeOf = (notionalUsdc: number, takerFeeRate: number) => notionalUsdc * takerFeeRate;
+
+/** Funding accrued over elapsedSec (positive rate: longs pay). Positive = the player pays. */
+export const fundingOf = (side: Side, notionalUsdc: number, rate: number, elapsedSec: number, intervalSec: number) =>
+  intervalSec > 0 ? (side === "long" ? 1 : -1) * notionalUsdc * rate * Math.max(0, elapsedSec) / intervalSec : 0;
+
+/** Rent per hour at the current rate. Positive = paying. */
+export const rentPerHour = (side: Side, notionalUsdc: number, rate: number, intervalSec: number) => fundingOf(side, notionalUsdc, rate, 3600, intervalSec);
+
+/** Adverse move of a fill against the quoted price: buy = fill - expected, sell = expected - fill. Negative is a better fill. */
+export const adverseMove = (buy: boolean, expected: number, fill: number) => (buy ? fill - expected : expected - fill);
+
+/** Slippage in basis points of the expected price (can be negative: price improvement). */
+export const slippageBps = (buy: boolean, expected: number, fill: number) => (expected > 0 ? (adverseMove(buy, expected, fill) / expected) * 10_000 : 0);
+
+/** Slippage cost in USDC: max(0, adverseMove) * size. */
+export const slippageUsdc = (buy: boolean, expected: number, fill: number, size: number) => Math.max(0, adverseMove(buy, expected, fill)) * size;
+
+/** Bees (bandits in the spec) for a slippage: under 1 bp none, 1–5 one, 5–20 two, over 20 three. */
+export const beeCount = (bps: number) => (bps < 1 ? 0 : bps < 5 ? 1 : bps < 20 ? 2 : 3);
+
+/** Crew for a stack: ×1 one worker, from ×5 two, from ×20 three. */
+export const crewOf = (leverage: number): 1 | 2 | 3 => (leverage >= 20 ? 3 : leverage >= 5 ? 2 : 1);

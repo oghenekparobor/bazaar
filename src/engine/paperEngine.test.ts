@@ -16,6 +16,19 @@ class FakeFeed implements PriceFeed {
   async getMaxLeverage(good: Good) {
     return this.maxLev[good];
   }
+  /** Costs off by default so the main-spec tests keep their numbers; the add-on tests switch them on. */
+  feeRate = 0;
+  fundingRate = 0;
+  fill: number | null = null;
+  async getTakerFeeRate() {
+    return this.feeRate;
+  }
+  async getFunding() {
+    return { rate: this.fundingRate, intervalSec: 3600 };
+  }
+  async estimateFill() {
+    return this.fill;
+  }
   tick(good: Good, mark: number) {
     for (const l of this.listeners.get(good) ?? []) l({ good, mark, change60s: 0, at: 0 });
   }
@@ -163,7 +176,7 @@ describe("endings", () => {
     const s = engine.getState();
     expect(s.position).toBeNull();
     expect(s.marketUsdc).toBe(0);
-    expect(s.lastClose).toEqual({ reason: "liquidated", realizedPnl: -100, at: 1234 });
+    expect(s.lastClose).toMatchObject({ reason: "liquidated", realizedPnl: -100, at: 1234, feesPaid: 0, stakeUsdc: 100 });
   });
 
   it("gutter at 195 closes at the trigger price, keeping 50", async () => {
@@ -229,8 +242,8 @@ describe("gutter and bell validation", () => {
   });
 
   it("needs an open position", async () => {
-    await expect(engine.setBell(1)).rejects.toThrow("Your trader is at home");
-    await expect(engine.close()).rejects.toThrow("Your trader is at home");
+    await expect(engine.setBell(1)).rejects.toThrow("No farm is running");
+    await expect(engine.close()).rejects.toThrow("No farm is running");
   });
 });
 
@@ -307,5 +320,124 @@ describe("persistence and reset", () => {
     await openWorkedExample();
     engine.reset();
     expect(engine.getState()).toMatchObject({ walletUsdc: 1000, marketUsdc: 0, position: null, lastClose: null });
+  });
+});
+
+describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", () => {
+  let clock = 0;
+  beforeEach(() => {
+    engine.dispose();
+    clock = 0;
+    engine = new PaperEngine(feed, { storage: null, now: () => clock });
+  });
+
+  it("toll: 2,000 notional at 5 bps costs 1.00 and moves the flood line to 192.10", async () => {
+    feed.feeRate = 0.0005;
+    await openWorkedExample();
+    const s = engine.getState();
+    expect(s.position!.feesPaid).toBeCloseTo(1, 10);
+    expect(s.position!.liqPrice).toBeCloseTo(192.1, 10);
+    expect(s.position!.netPnl).toBeCloseTo(-1, 10); // the stack starts red by the toll
+    expect(s.lastFill).toMatchObject({ kind: "open", feeUsdc: 1, slippageUsdc: 0, fillPrice: 200 });
+  });
+
+  it("bees: a buy quoted at 200.00 filling at 200.06 is 3 bps and 0.60 USDC (inside the price result)", async () => {
+    feed.fill = 200.06;
+    feed.tick("SOL", 200);
+    await engine.loadCoins(100);
+    await engine.open({ good: "SOL", side: "long", collateralUsdc: 100, leverage: 20, expectedPrice: 200 });
+    const r = engine.getState().lastFill!;
+    expect(r.slippageBps).toBeCloseTo(3, 6);
+    // size = 2000 / 200.06; slippage = 0.06 * size
+    expect(r.slippageUsdc).toBeCloseTo(0.06 * (2000 / 200.06), 5);
+    expect(engine.getState().position!.entryPrice).toBe(200.06);
+  });
+
+  it("no bees on a better fill", async () => {
+    feed.fill = 199.98;
+    feed.tick("SOL", 200);
+    await engine.loadCoins(100);
+    await engine.open({ good: "SOL", side: "long", collateralUsdc: 100, leverage: 20, expectedPrice: 200 });
+    expect(engine.getState().lastFill!.slippageUsdc).toBe(0);
+  });
+
+  it("sandbags: +50 moves the flood line from 192 to 187 and clears the clouds at 196", async () => {
+    await openWorkedExample();
+    await engine.loadCoins(50);
+    await engine.addSandbags(50);
+    const p = engine.getState().position!;
+    expect(p.liqPrice).toBeCloseTo(187, 10);
+    expect(p.sandbagsUsdc).toBe(50);
+    expect(engine.getState().marketUsdc).toBe(0);
+    await expect(engine.addSandbags(1)).rejects.toThrow("Only 0 coins are free");
+  });
+
+  it("rent: 0.0001 per hour, one 300 s visit collects 0.0167 from a long; 0.20 per hour", async () => {
+    feed.fundingRate = 0.0001;
+    await openWorkedExample();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.getState().rent!.perHourUsdc).toBeCloseTo(0.2, 10);
+    clock = 300_000;
+    vi.advanceTimersByTime(1000);
+    const s = engine.getState();
+    expect(s.rent!.lastVisit!.amountUsdc).toBeCloseTo(0.016667, 5);
+    expect(s.position!.fundingPaid).toBeCloseTo(0.016667, 5);
+    expect(s.rent!.nextVisitAt).toBe(600_000);
+  });
+
+  it("rebate: the same rate pays a short", async () => {
+    feed.fundingRate = 0.0001;
+    feed.tick("SOL", 200);
+    await engine.loadCoins(100);
+    await engine.open({ good: "SOL", side: "short", collateralUsdc: 100, leverage: 20 });
+    await vi.advanceTimersByTimeAsync(0);
+    clock = 300_000;
+    vi.advanceTimersByTime(1000);
+    expect(engine.getState().rent!.lastVisit!.amountUsdc).toBeCloseTo(-0.016667, 5);
+  });
+
+  it("pack up: price result, tolls and rent add up to the coins back", async () => {
+    feed.feeRate = 0.0005;
+    feed.fundingRate = 0.0001;
+    await openWorkedExample();
+    await vi.advanceTimersByTimeAsync(0);
+    feed.tick("SOL", 196);
+    clock = 300_000;
+    await engine.close(196);
+    const c = engine.getState().lastClose!;
+    expect(c.realizedPnl).toBeCloseTo(-40, 6);
+    expect(c.feesPaid).toBeCloseTo(1 + 10 * 196 * 0.0005, 6); // open + close toll
+    expect(c.fundingPaid).toBeCloseTo(0.016667, 5); // the collector's last visit at close
+    expect(engine.getState().marketUsdc).toBeCloseTo(100 - 40 - c.feesPaid - c.fundingPaid, 5);
+    expect(engine.getState().lastFill).toMatchObject({ kind: "close", fillPrice: 196 });
+  });
+
+  it("liquidation loses the load plus sandbags and shows no close toll", async () => {
+    feed.feeRate = 0.0005;
+    await openWorkedExample();
+    await engine.loadCoins(20);
+    await engine.addSandbags(20);
+    const open = engine.getState().lastFill;
+    feed.tick("SOL", 150);
+    const s = engine.getState();
+    expect(s.lastClose!.reason).toBe("liquidated");
+    expect(s.lastClose!.realizedPnl - s.lastClose!.feesPaid - s.lastClose!.fundingPaid).toBeCloseTo(-120, 6);
+    expect(s.lastFill).toBe(open); // no close receipt: no toll beat
+  });
+
+  it("loads a save from before the add-ons with the new fields at zero", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      PAPER_STORAGE_KEY,
+      JSON.stringify({
+        walletUsdc: 900,
+        marketUsdc: 0,
+        position: { good: "SOL", side: "long", collateralUsdc: 100, leverage: 20, size: 10, entryPrice: 200, markPrice: 200, liqPrice: 192, unrealizedPnl: 0, stopPrice: null, takeProfitPrice: null, openedAt: 0 },
+        lastClose: null,
+      }),
+    );
+    const e = new PaperEngine(feed, { storage });
+    expect(e.getState().position).toMatchObject({ sandbagsUsdc: 0, feesPaid: 0, fundingPaid: 0, netPnl: 0, slippageUsdc: 0 });
+    e.dispose();
   });
 });

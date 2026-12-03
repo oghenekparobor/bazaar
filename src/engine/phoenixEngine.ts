@@ -5,6 +5,9 @@
 //   setGutter  cancel the old trigger pair and place the new one (stop loss and take profit share one).
 //   setBell       same transaction shape as setGutter.
 //   close         cancel the trigger pair and send a reduce-only market order.
+//   addSandbags   a deposit from the wallet: the account is cross margin (subaccount 0), so every deposited coin backs the farm.
+// Costs (SPEC-ADDONS.md): the toll is read from Phoenix's fills (estimated from the taker rate until they show up),
+// bees come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
 // State comes from the Phoenix trader snapshot (polled) plus the live mark from the price feed.
 
 import { VersionedTransaction } from "@solana/web3.js";
@@ -46,12 +49,14 @@ import {
   sizeInLots,
   toPosition,
   uiNumber,
+  openingFill,
   type FillInput,
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
 import { checkGuards } from "./guards";
-import { GOODS, type CloseReason, type EngineState, type Good, type OpenParams, type Position, type PriceFeed, type TradingEngine } from "./types";
+import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
+import { GOODS, type CloseReason, type EngineState, type FillReceipt, type Good, type OpenParams, type Position, type PriceFeed, type RentState, type TradingEngine } from "./types";
 
 /** What the engine needs from the connected wallet. The React layer adapts wallet-adapter to this. */
 export interface WalletPort {
@@ -83,6 +88,8 @@ export class PhoenixEngine implements TradingEngine {
     marketUsdc: 0,
     position: null,
     lastClose: null,
+    lastFill: null,
+    rent: null,
     error: null,
   };
   private readonly listeners = new Set<(s: EngineState) => void>();
@@ -100,7 +107,9 @@ export class PhoenixEngine implements TradingEngine {
   private poll: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   /** Set while this engine closes the position itself, so the vanish is read as "manual". */
-  private closing: { collateralBefore: number } | null = null;
+  private closing: { collateralBefore: number; expected: number } | null = null;
+  private readonly funding = new Map<Good, { rate: number; intervalSec: number; at: number }>();
+  private lastVisit: RentState["lastVisit"] = null;
 
   constructor(
     private readonly feed: PriceFeed,
@@ -182,6 +191,7 @@ export class PhoenixEngine implements TradingEngine {
   async open(params: OpenParams): Promise<void> {
     return this.action("Sending the trader", async () => {
       const { good, side, collateralUsdc, leverage } = params;
+      void this.refreshFunding(good);
       this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
       this.check(collateralUsdc > 0, "Load some coins first.");
       this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} USDC is at the market. Load more coins first.`);
@@ -198,7 +208,10 @@ export class PhoenixEngine implements TradingEngine {
         baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
       });
       const ix = await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(good), orderPacket });
-      this.saveRecord({ good, side, collateralUsdc, leverage, openedAt: this.now() });
+      const at = this.now();
+      const expected = params.expectedPrice ?? mark!;
+      this.lastVisit = null;
+      this.saveRecord({ good, side, collateralUsdc, leverage, openedAt: at, expectedPrice: expected, rentLastAt: at, rentNextAt: at + RENT_VISIT_SEC * 1000 });
       try {
         await this.send([ix]);
       } catch (e) {
@@ -206,6 +219,7 @@ export class PhoenixEngine implements TradingEngine {
         throw e;
       }
       this.check(this.state.position != null, "The order did not fill. Nothing was traded; try again.");
+      await this.openReceipt(expected);
     });
   }
 
@@ -225,9 +239,10 @@ export class PhoenixEngine implements TradingEngine {
     });
   }
 
-  async close(): Promise<void> {
+  async close(expectedPrice?: number): Promise<void> {
     return this.action("Packing up", async () => {
       const p = this.requirePosition();
+      const expected = expectedPrice ?? p.markPrice;
       const m = await this.market(p.good);
       const lots = Math.round(p.size * 10 ** m.baseLotsDecimals);
       const orderPacket = await this.client.orderPackets.buildMarketOrderPacket({
@@ -240,12 +255,26 @@ export class PhoenixEngine implements TradingEngine {
         ...(await this.cancelTriggerIxs(p.good)), // no stray stop loss or take profit left behind
         await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket }),
       ];
-      this.closing = { collateralBefore: this.accountCollateral };
+      this.closing = { collateralBefore: this.accountCollateral, expected };
       try {
         await this.send(ixs);
       } finally {
         this.closing = null;
       }
+    });
+  }
+
+  /** Sandbags. Cross margin: coins already at market back the farm, so only a new deposit from home adds protection (1 approval). */
+  async addSandbags(usdc: number): Promise<void> {
+    return this.action("Carrying sandbags", async () => {
+      this.requirePosition();
+      this.check(usdc > 0, "Pick how many coins to add as sandbags.");
+      this.check(usdc <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc)} USDC at home.`);
+      const { instructions } = await this.client.ixs.buildDepositIxs({ authority: this.authority, amount: toMicro(usdc) });
+      await this.send(instructions);
+      const r = this.loadRecord();
+      if (r) this.saveRecord({ ...r, sandbagsUsdc: (r.sandbagsUsdc ?? 0) + usdc });
+      await this.refresh();
     });
   }
 
@@ -290,8 +319,44 @@ export class PhoenixEngine implements TradingEngine {
         marketUsdc: Number.isFinite(free) ? free : collateral,
         position,
       };
+      if (position) {
+        patch.position = this.rentClock(position);
+        patch.rent = this.rentOf(patch.position);
+      }
       if (before && !position) {
-        patch.lastClose = { ...(await this.howItEnded(before, collateral)), at: this.now() };
+        const record = this.loadRecord();
+        const ended = await this.howItEnded(before, collateral);
+        const at = this.now();
+        const funding = usdc6((record?.fundingPaid ?? before.fundingPaid) + this.accrued(before, record, at));
+        const expected = this.closing?.expected ?? before.markPrice;
+        const buy = before.side === "short";
+        const manual = ended.reason === "manual";
+        const closeSlip = manual && ended.exitPrice ? usdc6(slippageUsdc(buy, expected, ended.exitPrice, before.size)) : 0;
+        patch.lastClose = {
+          reason: ended.reason,
+          realizedPnl: ended.pricePnl,
+          at,
+          feesPaid: ended.fees,
+          fundingPaid: funding,
+          slippageUsdc: usdc6(before.slippageUsdc + closeSlip),
+          stakeUsdc: before.collateralUsdc + before.sandbagsUsdc,
+        };
+        if (ended.reason !== "liquidated")
+          patch.lastFill = {
+            kind: "close",
+            good: before.good,
+            side: before.side,
+            expectedPrice: manual ? expected : (ended.exitPrice ?? expected),
+            fillPrice: ended.exitPrice ?? expected,
+            size: before.size,
+            feeUsdc: ended.closeFee,
+            slippageUsdc: closeSlip,
+            slippageBps: manual && ended.exitPrice ? slippageBps(buy, expected, ended.exitPrice) : 0,
+            isEstimate: ended.estimate,
+            at,
+          };
+        patch.rent = null;
+        this.lastVisit = null;
         this.saveRecord(null);
       }
       this.accountCollateral = collateral;
@@ -307,27 +372,40 @@ export class PhoenixEngine implements TradingEngine {
    * The position is gone. Ask Phoenix's fill history how (a pack-up here or elsewhere, a trigger, or a liquidation)
    * and what it realized after fees. The history can lag a few seconds; until then, fall back to the last mark.
    */
-  private async howItEnded(before: Position, collateral: number): Promise<{ reason: CloseReason; realizedPnl: number }> {
+  private async howItEnded(
+    before: Position,
+    collateral: number,
+  ): Promise<{ reason: CloseReason; pricePnl: number; fees: number; closeFee: number; exitPrice: number | null; estimate: boolean }> {
     for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       try {
         const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: before.good, limit: 20 });
         const found = closeFromFills(res.data as unknown as FillInput[], before);
-        if (found) return { reason: this.closing ? "manual" : found.reason, realizedPnl: found.realizedPnl };
+        if (found)
+          return { reason: this.closing ? "manual" : found.reason, pricePnl: found.pricePnl, fees: found.fees, closeFee: found.closeFee, exitPrice: found.exitPrice, estimate: false };
       } catch {
         /* history unavailable: retry, then fall back */
       }
       await new Promise((r) => setTimeout(r, 1_500));
     }
-    if (this.closing) return { reason: "manual", realizedPnl: usdc6(collateral - this.closing.collateralBefore) };
-    const reason = inferCloseReason(before, this.marks.get(before.good) ?? before.markPrice);
-    return { reason, realizedPnl: reason === "liquidated" ? -before.collateralUsdc : usdc6(before.unrealizedPnl) };
+    // History not there yet: estimate. The close toll from the taker rate, the price result from the last mark.
+    const mark = this.marks.get(before.good) ?? before.markPrice;
+    const rate = (await this.feed.getTakerFeeRate?.(before.good).catch(() => null)) ?? PAPER_TAKER_FEE;
+    const closeFee = usdc6(feeOf(before.size * mark, rate));
+    const fees = usdc6(before.feesPaid + closeFee);
+    if (this.closing) {
+      // Collateral change = price result - close fee (the open fee was already taken).
+      return { reason: "manual", pricePnl: usdc6(collateral - this.closing.collateralBefore + closeFee), fees, closeFee, exitPrice: mark, estimate: true };
+    }
+    const reason = inferCloseReason(before, mark);
+    if (reason === "liquidated") return { reason, pricePnl: usdc6(-before.collateralUsdc - before.sandbagsUsdc + before.feesPaid + before.fundingPaid), fees: before.feesPaid, closeFee: 0, exitPrice: null, estimate: true };
+    return { reason, pricePnl: usdc6(before.unrealizedPnl), fees, closeFee, exitPrice: mark, estimate: true };
   }
 
   private onMark(good: Good, mark: number) {
     const p = this.state.position;
     if (!p || p.good !== good) return;
-    const unrealizedPnl = (p.side === "long" ? 1 : -1) * p.size * (mark - p.entryPrice);
-    this.set({ position: { ...p, markPrice: mark, unrealizedPnl } });
+    const unrealizedPnl = pnl(p.side, p.size, p.entryPrice, mark);
+    this.set({ position: { ...p, markPrice: mark, unrealizedPnl, netPnl: netPnl(unrealizedPnl, p.feesPaid, p.fundingPaid) } });
   }
 
   private async walletUsdcBalance(): Promise<number> {
@@ -356,6 +434,91 @@ export class PhoenixEngine implements TradingEngine {
       this.markets.set(good, m);
     }
     return m;
+  }
+
+  // --- costs: toll receipt, rent collector ---
+
+  /** After the opening fill: read the real toll and fill price from Phoenix's fills (estimate until they show up). */
+  private async openReceipt(expected: number) {
+    const p = this.state.position;
+    if (!p) return;
+    let fill: FillInput | null = null;
+    for (let attempt = 0; attempt < 3 && !fill && !this.disposed; attempt++) {
+      try {
+        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: p.good, limit: 10 });
+        fill = openingFill(res.data as unknown as FillInput[], p.good);
+      } catch {
+        /* retry */
+      }
+      if (!fill) await sleep(1_500);
+    }
+    const fillPrice = fill ? Number(fill.price) : p.entryPrice;
+    let fee = fill ? Number(fill.fees) : NaN;
+    const estimate = !Number.isFinite(fee);
+    if (estimate) fee = feeOf(p.size * p.entryPrice, (await this.feed.getTakerFeeRate?.(p.good).catch(() => null)) ?? PAPER_TAKER_FEE);
+    const buy = p.side === "long";
+    const slip = usdc6(slippageUsdc(buy, expected, fillPrice, p.size));
+    const r = this.loadRecord();
+    if (r) this.saveRecord({ ...r, feesPaid: usdc6(fee), feeEstimate: estimate, slippageUsdc: slip });
+    const receipt: FillReceipt = {
+      kind: "open",
+      good: p.good,
+      side: p.side,
+      expectedPrice: expected,
+      fillPrice,
+      size: p.size,
+      feeUsdc: usdc6(fee),
+      slippageUsdc: slip,
+      slippageBps: slippageBps(buy, expected, fillPrice),
+      isEstimate: estimate,
+      at: this.now(),
+    };
+    const cur = this.state.position;
+    const position = cur ? { ...cur, feesPaid: usdc6(fee), slippageUsdc: slip, netPnl: netPnl(cur.unrealizedPnl, usdc6(fee), cur.fundingPaid) } : null;
+    this.set({ lastFill: receipt, position, rent: position ? this.rentOf(position) : null });
+  }
+
+  private async refreshFunding(good: Good) {
+    const known = this.funding.get(good);
+    if (known && this.now() - known.at < 60_000) return;
+    try {
+      const f = await this.feed.getFunding?.(good);
+      if (f && Number.isFinite(f.rate) && f.intervalSec > 0) this.funding.set(good, { ...f, at: this.now() });
+    } catch {
+      /* keep the last rate */
+    }
+  }
+
+  /** Funding accrued since the collector's last visit, from the hourly rate (an estimate). */
+  private accrued(p: Position, r: LiveOpenRecord | null, at: number) {
+    const f = this.funding.get(p.good);
+    if (!f || !r) return 0;
+    return fundingOf(p.side, p.size * p.entryPrice, f.rate, (at - (r.rentLastAt ?? r.openedAt)) / 1000, f.intervalSec);
+  }
+
+  /** The collector's clock: on each visit, add what accrued to the record and to the position. */
+  private rentClock(p: Position): Position {
+    void this.refreshFunding(p.good);
+    const r = this.loadRecord();
+    const at = this.now();
+    if (r && r.good === p.good && at >= (r.rentNextAt ?? Infinity) && this.funding.has(p.good)) {
+      const amount = this.accrued(p, r, at);
+      const fundingPaid = usdc6((r.fundingPaid ?? 0) + amount);
+      this.saveRecord({ ...r, fundingPaid, rentLastAt: at, rentNextAt: at + RENT_VISIT_SEC * 1000 });
+      this.lastVisit = { amountUsdc: amount, at };
+      return { ...p, fundingPaid, netPnl: netPnl(p.unrealizedPnl, p.feesPaid, fundingPaid) };
+    }
+    return p;
+  }
+
+  private rentOf(p: Position): RentState {
+    const f = this.funding.get(p.good), r = this.loadRecord();
+    return {
+      perHourUsdc: f ? rentPerHour(p.side, p.size * p.entryPrice, f.rate, f.intervalSec) : 0,
+      nextVisitAt: r?.rentNextAt ?? this.now() + RENT_VISIT_SEC * 1000,
+      lastVisit: this.lastVisit,
+      isEstimate: true, // Phoenix exposes the rate; per-position funding here is computed from it
+    };
   }
 
   // --- gutter and bell: on-exchange conditional (trigger) orders ---

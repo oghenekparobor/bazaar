@@ -3,7 +3,7 @@
 // Verified in Spike A (step 2): symbols "SOL" | "BTC" | "ETH", CORS open.
 
 import { change } from "./math";
-import { GOODS, type Candle, type Good, type PriceFeed, type PriceTick } from "./types";
+import { GOODS, type Candle, type Good, type PriceFeed, type PriceTick, type Side } from "./types";
 
 export const DEFAULT_API_URL = "https://perp-api.phoenix.trade";
 const WINDOW_MS = 60_000;
@@ -50,7 +50,7 @@ export class PhoenixPriceFeed implements PriceFeed {
   private readonly listeners = new Map<Good, Set<(t: PriceTick) => void>>();
   private readonly windows = new Map<Good, PriceWindow>();
   private readonly latestTicks = new Map<Good, PriceTick>();
-  private readonly maxLeverage = new Map<Good, Promise<number>>();
+  private readonly markets = new Map<Good, Promise<MarketJson>>();
 
   constructor(opts: PhoenixPriceFeedOptions = {}) {
     this.apiUrl = (opts.apiUrl ?? DEFAULT_API_URL).replace(/\/$/, "");
@@ -92,22 +92,53 @@ export class PhoenixPriceFeed implements PriceFeed {
       .sort((a, b) => a.time - b.time);
   }
 
-  getMaxLeverage(good: Good): Promise<number> {
-    let p = this.maxLeverage.get(good);
+  /** Market settings (leverage tiers, fees, funding interval), cached; failures are not cached. */
+  private market(good: Good): Promise<MarketJson> {
+    let p = this.markets.get(good);
     if (!p) {
       p = (async () => {
         const res = await this.fetchFn(`${this.apiUrl}/v1/view/exchange/market/${good}`);
         if (!res.ok) throw new Error(`Could not load the ${good} market settings (HTTP ${res.status}).`);
-        const market = (await res.json()) as { leverageTiers?: { maxLeverage?: number }[] };
-        const max = market.leverageTiers?.[0]?.maxLeverage;
-        if (typeof max !== "number" || !(max > 0)) throw new Error(`The ${good} market did not report a maximum leverage.`);
-        return max;
+        return (await res.json()) as MarketJson;
       })();
-      // Don't cache failures: let the next call retry.
-      p.catch(() => this.maxLeverage.delete(good));
-      this.maxLeverage.set(good, p);
+      p.catch(() => this.markets.delete(good));
+      this.markets.set(good, p);
     }
     return p;
+  }
+
+  async getMaxLeverage(good: Good): Promise<number> {
+    const max = (await this.market(good)).leverageTiers?.[0]?.maxLeverage;
+    if (typeof max !== "number" || !(max > 0)) throw new Error(`The ${good} market did not report a maximum leverage.`);
+    return max;
+  }
+
+  /** Taker fee as a fraction of notional (the market JSON's takerFee, e.g. 0.00035 = 3.5 bps). */
+  async getTakerFeeRate(good: Good): Promise<number | null> {
+    const fee = (await this.market(good)).takerFee;
+    return typeof fee === "number" && fee >= 0 ? fee : null;
+  }
+
+  /**
+   * Funding per hour as a fraction of notional (positive: longs pay shorts).
+   * Phoenix settles hourly; /stats/latest reports current_funding_rate in percent per hour.
+   */
+  async getFunding(good: Good): Promise<{ rate: number; intervalSec: number }> {
+    const res = await this.fetchFn(`${this.apiUrl}/v1/market/${good}/stats/latest`);
+    if (!res.ok) throw new Error(`Could not load the ${good} funding rate (HTTP ${res.status}).`);
+    const j = (await res.json()) as { current_funding_rate?: number | string };
+    const pct = Number(j.current_funding_rate);
+    if (!Number.isFinite(pct)) throw new Error(`The ${good} market did not report a funding rate.`);
+    return { rate: pct / 100, intervalSec: 3600 };
+  }
+
+  /** Average fill price for a market order of `size` units: walk the public book (asks to buy, bids to sell). */
+  async estimateFill(good: Good, side: Side, size: number): Promise<number | null> {
+    if (!(size > 0)) return null;
+    const res = await this.fetchFn(`${this.apiUrl}/v1/view/orderbook/${good}`);
+    if (!res.ok) return null;
+    const book = (await res.json()) as { bids?: [number, number][]; asks?: [number, number][] };
+    return walkBook(side === "long" ? book.asks : book.bids, size);
   }
 
   dispose() {
@@ -170,4 +201,24 @@ export class PhoenixPriceFeed implements PriceFeed {
       for (const l of this.listeners.get(good)!) l(tick);
     }
   }
+}
+
+interface MarketJson {
+  leverageTiers?: { maxLeverage?: number }[];
+  takerFee?: number;
+}
+
+/** Size-weighted average price for `size` units from levels [price, size], best first. null if the book is too thin. */
+export function walkBook(levels: [number, number][] | undefined, size: number): number | null {
+  if (!levels?.length) return null;
+  let left = size, cost = 0;
+  for (const [price, qty] of levels) {
+    const p = Number(price), q = Number(qty);
+    if (!(p > 0) || !(q > 0)) continue;
+    const take = Math.min(left, q);
+    cost += take * p;
+    left -= take;
+    if (left <= 1e-12) return cost / size;
+  }
+  return null;
 }

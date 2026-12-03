@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { beeCount, crewOf, feeOf, fundingOf, liqFromMargin, liqPrice as liqP, netPnl as net, rentPerHour as rph, slippageBps as sbps, slippageUsdc as susd } from "./math";
 import {
   bellAt,
   bellHit,
@@ -159,5 +160,30 @@ describe("Market Day presets", () => {
     const liq = liqPrice("long", 200, 10); // 182
     expect(gutterPastFlood("long", gutterAt("long", 200, 0.1), liq)).toBe(true);
     expect(gutterPastFlood("long", gutterAt("long", 200, 0.05), liq)).toBe(false);
+  });
+});
+
+
+describe("add-ons worked example (SPEC-ADDONS.md)", () => {
+  it("liquidation from margin", () => {
+    expect(liqFromMargin("long", 200, 10, 100)).toBeCloseTo(192, 10);
+    expect(liqFromMargin("long", 200, 10, 150)).toBeCloseTo(187, 10); // sandbags +50
+    expect(liqFromMargin("long", 200, 10, 99)).toBeCloseTo(192.1, 10); // after a 1.00 toll
+    expect(liqFromMargin("short", 200, 10, 100)).toBeCloseTo(208, 10);
+    expect(liqFromMargin("long", 200, 10, 100)).toBeCloseTo(liqP("long", 200, 20), 10); // equals the main spec
+    expect(liqFromMargin("long", 200, 0.5, 100)).toBe(0); // ×1 long: no flood line
+  });
+  it("toll, rent, rebate, bees, net", () => {
+    expect(feeOf(2000, 0.0005)).toBeCloseTo(1, 10);
+    expect(fundingOf("long", 2000, 0.0001, 300, 3600)).toBeCloseTo(0.0167, 4);
+    expect(fundingOf("short", 2000, 0.0001, 300, 3600)).toBeCloseTo(-0.0167, 4);
+    expect(rph("long", 2000, 0.0001, 3600)).toBeCloseTo(0.2, 10);
+    expect(sbps(true, 200, 200.06)).toBeCloseTo(3, 6);
+    expect(susd(true, 200, 200.06, 10)).toBeCloseTo(0.6, 10);
+    expect(susd(true, 200, 199.98, 10)).toBe(0);
+    expect(beeCount(3)).toBe(1);
+    expect([beeCount(0.5), beeCount(5), beeCount(20), beeCount(21)]).toEqual([0, 2, 3, 3]);
+    expect(net(-40, 1, 0.0167)).toBeCloseTo(-41.0167, 10);
+    expect([crewOf(1), crewOf(5), crewOf(20)]).toEqual([1, 2, 3]);
   });
 });

@@ -1,7 +1,7 @@
 // Pure helpers for the live engine: Phoenix units <-> game numbers, reading the trader snapshot,
 // why a position ended, and plain-language errors. Kept free of SDK calls so they can be tested.
 
-import { pnl } from "./math";
+import { netPnl, pnl } from "./math";
 import type { CloseReason, Good, Position, Side } from "./types";
 
 export interface MarketParams {
@@ -37,6 +37,18 @@ export interface LiveOpenRecord {
   collateralUsdc: number;
   leverage: number;
   openedAt: number;
+  // --- SPEC-ADDONS.md: costs the chain does not keep per position ---
+  /** Mark the player saw when they clicked Start harvest. */
+  expectedPrice?: number;
+  feesPaid?: number;
+  /** True when the opening toll was computed from the taker rate, not read from the fill. */
+  feeEstimate?: boolean;
+  slippageUsdc?: number;
+  sandbagsUsdc?: number;
+  /** Funding estimated from the hourly rate, collected by the rent collector. Positive = paid. */
+  fundingPaid?: number;
+  rentLastAt?: number;
+  rentNextAt?: number;
 }
 
 export interface SnapshotPositionInput {
@@ -71,6 +83,8 @@ export function toPosition(
   const active = (t: { status: string }) => t.status === "active";
   const stop = row.conditionalStopLossTriggers?.find(active);
   const tp = row.conditionalTakeProfitTriggers?.find(active);
+  const feesPaid = record?.feesPaid ?? 0, fundingPaid = record?.fundingPaid ?? 0;
+  const unrealizedPnl = pnl(side, size, entryPrice, markPrice);
   return {
     good: m.symbol,
     side,
@@ -80,10 +94,15 @@ export function toPosition(
     entryPrice,
     markPrice,
     liqPrice: Number.isFinite(liq) && liq > 0 ? liq : -1, // Phoenix reports -1 when there is none
-    unrealizedPnl: pnl(side, size, entryPrice, markPrice),
+    unrealizedPnl,
     stopPrice: stop ? ticksToUsd(stop.trigger.triggerPriceTicks, m) : null,
     takeProfitPrice: tp ? ticksToUsd(tp.trigger.triggerPriceTicks, m) : null,
     openedAt: record?.openedAt ?? opts.now,
+    sandbagsUsdc: record?.sandbagsUsdc ?? 0,
+    feesPaid,
+    fundingPaid,
+    netPnl: netPnl(unrealizedPnl, feesPaid, fundingPaid),
+    slippageUsdc: record?.slippageUsdc ?? 0,
   };
 }
 
@@ -107,15 +126,17 @@ export interface FillInput {
 export function closeFromFills(
   fills: readonly FillInput[],
   p: Pick<Position, "good" | "stopPrice" | "takeProfitPrice">,
-): { reason: CloseReason; realizedPnl: number; exitPrice: number } | null {
+): { reason: CloseReason; realizedPnl: number; exitPrice: number; pricePnl: number; fees: number; closeFee: number } | null {
   const mine = fills.filter((f) => f.marketSymbol === p.good);
   const closeAt = mine.findIndex((f) => Number(f.baseLotsAfter) === 0 && Number(f.baseLotsBefore) !== 0);
   if (closeAt < 0) return null;
   const close = mine[closeAt];
-  let pnl = 0;
+  let pnl = 0, price = 0, fees = 0;
   for (let i = closeAt; i < mine.length; i++) {
     const f = mine[i];
     pnl += Number(f.realizedPnl) - Number(f.fees);
+    price += Number(f.realizedPnl);
+    fees += Number(f.fees);
     if (Number(f.baseLotsBefore) === 0) break; // the opening fill
   }
   const exitPrice = Number(close.price);
@@ -125,7 +146,8 @@ export function closeFromFills(
     const dist = (x: number | null) => (x == null ? Infinity : Math.abs(exitPrice - x));
     reason = dist(p.takeProfitPrice) <= dist(p.stopPrice) ? "bell" : "gutter";
   }
-  return { reason, realizedPnl: Math.round(pnl * 1e6) / 1e6 + 0, exitPrice };
+  const r6 = (x: number) => Math.round(x * 1e6) / 1e6 + 0;
+  return { reason, realizedPnl: r6(pnl), exitPrice, pricePnl: r6(price), fees: r6(fees), closeFee: r6(Number(close.fees)) };
 }
 
 /**
@@ -159,4 +181,9 @@ export function friendlyError(e: unknown): string {
   if (/blockhash not found|block height exceeded/i.test(text)) return "The transaction expired before it landed. Please try again.";
   const short = (err?.message ?? String(e)).split("\n")[0].slice(0, 160);
   return `Phoenix did not accept that: ${short}`;
+}
+
+/** The fill that opened the position on this good: the newest fill that started from zero. */
+export function openingFill(fills: readonly FillInput[], good: Good): FillInput | null {
+  return fills.find((f) => f.marketSymbol === good && Number(f.baseLotsBefore) === 0 && Number(f.baseLotsAfter) !== 0) ?? null;
 }

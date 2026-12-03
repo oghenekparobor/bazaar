@@ -19,7 +19,7 @@ import { fu, short } from "./format";
 
 const HEAD = {
   choose: ["Connect for Live", "Two ways to play with real USDC"],
-  sign: ["Privy wallet", "Sign in with email or Google"],
+  sign: ["Privy wallet", "Sign in with email"],
   fund: ["Your Privy wallet", "Add USDC to trade and a little SOL for fees"],
   menu: ["Wallet", "Privy · one-tap trading"],
 } as const;
@@ -75,7 +75,7 @@ const Note = ({ children }: { children: ReactNode }) => <p className="bg-[#161c2
 // ---------- choose ----------
 
 const COMPARE = [
-  ["Sign in with", "A wallet app or extension", "Email or Google"],
+  ["Sign in with", "A wallet app or extension", "Email"],
   ["Each trade", "Approve in the wallet popup", "One tap in the game"],
   ["Address", "The one you already have", "A new one, made for you"],
   ["Funding", "Already holds your coins", "You send coins to it first"],
@@ -105,7 +105,7 @@ function Choose() {
         <button className={`md-btn-gold ${card}`} onClick={usePrivyWallet}>
           <span className="text-2xl leading-7">⚡</span>
           <span className="text-lg font-bold">Privy wallet</span>
-          <span className="text-sm">For one-tap trades. Sign in with email or Google.</span>
+          <span className="text-sm">For one-tap trades. Sign in with email.</span>
         </button>
       </div>
       <p className="text-sm">
@@ -147,24 +147,21 @@ function SignIn() {
   const status = useWalletStore((s) => s.status);
   const door = useWalletStore((s) => s.door);
   useEffect(() => walletStore.setState({ privyOn: true }), []);
-  const start = (how: "email" | "google") => {
+  const start = () => {
     signInStarted(true);
-    door?.login(how);
+    door?.login();
   };
   const can = !!door && status === "signedOut";
   return (
     <>
       <ul className="flex list-disc flex-col gap-1.5 bg-[#161c2e] py-3 pl-8 pr-3 text-sm leading-snug text-[#fff6e3]">
-        <li>This wallet is reached through your email or Google sign-in. Anyone who controls that sign-in controls the wallet.</li>
+        <li>This wallet is reached through your email. Anyone who controls that email controls the wallet.</li>
         <li>Bring only what you mean to trade with. Keep savings in your own wallet.</li>
         <li>You can export the key and leave at any time.</li>
         <li>One-tap makes trading faster. It does not make it safer.</li>
       </ul>
-      <button className="md-btn-gold min-h-[52px] text-base font-bold" disabled={!can} onClick={() => start("email")}>
+      <button className="md-btn-gold min-h-[52px] text-base font-bold" disabled={!can} onClick={start}>
         Continue with email
-      </button>
-      <button className="md-btn min-h-[52px] text-base font-bold" disabled={!can} onClick={() => start("google")}>
-        Continue with Google
       </button>
       {!can && <p className="text-center text-sm">{status === "signingIn" ? "Making your wallet…" : "Opening Privy…"}</p>}
     </>

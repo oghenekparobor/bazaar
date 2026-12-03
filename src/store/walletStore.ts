@@ -4,11 +4,11 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { WalletKind, WalletSource } from "@/wallet/types";
 
-export const PRIVY_APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID || "";
+export const PRIVY_APP_ID = (process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? "").trim();
 
 /** What Privy's own windows do. The game never sees a key or a code. */
 export interface PrivyDoor {
-  login(how: "email" | "google"): void;
+  login(): void;
   logout(): Promise<void>;
   exportKey(): Promise<void>;
 }
@@ -38,7 +38,7 @@ const safe = <T,>(fn: () => T): T | null => {
 export const walletStore = createStore<WalletStore>()(() => ({ kind: "external", privyOn: false, door: null, privy: null, status: "loading", step: null }));
 export const useWalletStore = <T,>(selector: (s: WalletStore) => T) => useStore(walletStore, selector);
 
-/** On page load: a Privy player, or one coming back from Google's sign-in page, gets Privy again. */
+/** On page load: a Privy player, or one whose page reloaded while they fetched the email code, gets Privy again. */
 export function initWallet() {
   if (!PRIVY_APP_ID) return;
   const kind = safe(() => localStorage.getItem(KIND)) === "privy" ? "privy" : "external", back = safe(() => sessionStorage.getItem(LOGIN)) === "1";
@@ -50,5 +50,5 @@ export function setKind(kind: WalletKind) {
   walletStore.setState({ kind });
 }
 
-/** Remembered before the sign-in starts, because Google's page replaces this one. */
+/** Remembered before the sign-in starts, because a phone may reload this page while the player reads the email. */
 export const signInStarted = (on: boolean) => void safe(() => (on ? sessionStorage.setItem(LOGIN, "1") : sessionStorage.removeItem(LOGIN)));

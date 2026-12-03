@@ -11,7 +11,7 @@ import { PRIVY_APP_ID, setKind, signInStarted, walletStore } from "@/store/walle
 import { RPC_URL } from "./rpc";
 
 const config: PrivyClientConfig = {
-  loginMethods: ["email", "google"],
+  loginMethods: ["email"],
   appearance: { theme: "light", accentColor: "#c2560a", walletChainType: "solana-only" },
   embeddedWallets: { showWalletUIs: false, solana: { createOnLogin: "users-without-wallets" } },
   solana: { rpcs: { "solana:mainnet": { rpc: createSolanaRpc(RPC_URL), rpcSubscriptions: createSolanaRpcSubscriptions(RPC_URL.replace(/^http/, "ws")) } } },
@@ -51,7 +51,7 @@ function Bridge() {
 
   const address = user?.linkedAccounts.flatMap((a) => (a.type === "wallet" && a.chainType === "solana" && (a.walletClientType === "privy" || a.walletClientType === "privy-v2") ? [a.address] : []))[0] ?? null;
   const wallet = wallets.find((w) => w.address === address) ?? null;
-  const who = user?.email?.address ?? user?.google?.email ?? null;
+  const who = user?.email?.address ?? null;
 
   // Privy's functions change on every render; the game keeps one steady signer.
   const now = useRef({ wallet, signTransaction, exportWallet, createWallet, login, logout });
@@ -62,7 +62,7 @@ function Bridge() {
   useEffect(() => {
     walletStore.setState({
       door: {
-        login: (how) => now.current.login({ loginMethods: [how] }),
+        login: () => now.current.login({ loginMethods: ["email"] }),
         logout: () => now.current.logout(),
         exportKey: () => now.current.exportWallet({ address: now.current.wallet!.address }),
       },

@@ -680,7 +680,7 @@ const GLOSS: [string, string, string][] = [
   ["Lookout", "Price charts", "Tap the tower for a large chart of any market, from 1-minute to 1-day candles."],
   ["The World", "Other traders", "Visit real open positions on Phoenix. You can copy a trader's market and side, then set your own coins and leverage."],
   ["Town hall", "Trading records", "Every trade, order, cost and coin movement, for Paper and Live. Tap the building or the Rec button. Any list can be exported for a spreadsheet."],
-  ["⚡ One-tap", "Privy wallet", "A wallet made for you when you sign in with email or Google. Trades go through on one tap, with no wallet popup. Bigger actions ask for press and hold."],
+  ...(PRIVY_APP_ID ? ([["⚡ One-tap", "Privy wallet", "A wallet made for you when you sign in with email. Trades go through on one tap, with no wallet popup. Bigger actions ask for press and hold."]] satisfies [string, string, string][]) : []),
   ["Paper / Live", "Demo / real", "Paper uses pretend coins on live prices. Live places real orders on Phoenix with USDC from your wallet."],
 ];
 
@@ -731,7 +731,7 @@ function SettingsSheet() {
     "Live trades made in the game are recorded: the wallet, the trade and the fees. These are already public on Solana.",
     "Usage data shows which parts of the game work. It holds no wallet address and no exact amounts, and you can switch it off above.",
     "Bazaar never has access to your funds or your keys.",
-    "If you sign in with email or Google, that sign-in is handled by Privy. Bazaar's records do not hold your email.",
+    ...(PRIVY_APP_ID ? ["If you sign in with email, that sign-in is handled by Privy. Bazaar's records do not hold your email."] : []),
     "Bazaar does not sell data. The World shows open positions that are public on Phoenix, yours included, wherever they were made.",
   ];
   return (

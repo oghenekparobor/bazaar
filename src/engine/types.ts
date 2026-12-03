@@ -27,6 +27,20 @@ export interface Position {
   fundingPaid: number; // USDC, positive = paid, negative = received
   netPnl: number; // unrealizedPnl - feesPaid - fundingPaid
   slippageUsdc: number; // slippage so far (open fill); already inside unrealizedPnl
+  /** Shares closed early. The fields above describe only what is still open. */
+  partsClosed?: PartClose[];
+}
+
+/** A share of the position closed while the rest stayed open. */
+export interface PartClose {
+  share: number; // of the size at that moment
+  size: number;
+  stakeUsdc: number;
+  realizedPnl: number; // price result
+  feesPaid: number; // this close, plus its share of earlier fees
+  fundingPaid: number;
+  backUsdc: number; // returned to the trading balance
+  at: number;
 }
 
 /** One fill (SPEC-ADDONS.md "Interface additions"). The scene plays it once, keyed on `at`. */
@@ -66,6 +80,8 @@ export interface LastClose {
   slippageUsdc: number; // open plus close
   /** Coins put in: load plus added margin. */
   stakeUsdc: number;
+  /** Shares closed earlier. Already inside every number above. */
+  partsClosed?: PartClose[];
 }
 
 export interface EngineState {
@@ -104,6 +120,10 @@ export interface TradingEngine {
   close(expectedPrice?: number): Promise<void>;
   /** Added margin: add coins to the open position's margin. */
   addMargin(usdc: number): Promise<void>;
+  /** Add size at market without adding coins. */
+  addSize(size: number, expectedPrice?: number): Promise<void>;
+  /** Close a share (0 to 1) of the position at market. */
+  closePart(share: number, expectedPrice?: number): Promise<void>;
   dispose(): void;
 }
 

@@ -458,3 +458,49 @@ describe("add-ons: fee, slippage, rent, added margin (SPEC-ADDONS.md worked exam
     e.dispose();
   });
 });
+
+describe("changing size", () => {
+  const start = async () => {
+    feed.feeRate = 0.0005;
+    feed.tick("SOL", 200);
+    await engine.loadCoins(200);
+    await engine.open({ good: "SOL", side: "long", collateralUsdc: 100, leverage: 5 });
+  };
+
+  it("every coin is accounted for after adding, closing part and packing up", async () => {
+    await start();
+    await engine.addSize(1.25);
+    expect(engine.getState().position).toMatchObject({ size: 3.75, collateralUsdc: 100 });
+    feed.tick("SOL", 204);
+    await engine.closePart(0.5);
+    const open = engine.getState();
+    expect(open.position!.size).toBeCloseTo(1.875);
+    expect(open.lastFill!.kind).toBe("close");
+    feed.tick("SOL", 202);
+    await engine.close();
+    const { lastClose: lc, marketUsdc, position } = engine.getState();
+    expect(position).toBeNull();
+    expect(lc!.stakeUsdc).toBeCloseTo(100, 5);
+    expect(lc!.realizedPnl).toBeCloseTo(1.875 * 4 + 1.875 * 2, 5);
+    expect(marketUsdc).toBeCloseTo(200 + lc!.realizedPnl - lc!.feesPaid - lc!.fundingPaid, 4);
+  });
+
+  it("liquidation after part went home loses only what was still open", async () => {
+    await start();
+    await engine.closePart(0.5);
+    const banked = engine.getState().position!.partsClosed![0].backUsdc;
+    feed.tick("SOL", 100);
+    const { lastClose: lc, marketUsdc } = engine.getState();
+    expect(lc!.reason).toBe("liquidated");
+    expect(marketUsdc).toBeCloseTo(100 + banked, 5);
+    expect(lc!.stakeUsdc + lc!.realizedPnl - lc!.feesPaid - lc!.fundingPaid).toBeCloseTo(banked, 4);
+  });
+
+  it("refuses more than the market's leverage, and closing nothing or everything", async () => {
+    await start();
+    await expect(engine.addSize(50)).rejects.toThrow(/at most 25x/);
+    await expect(engine.closePart(1)).rejects.toThrow();
+    expect(engine.getState().position!.size).toBeCloseTo(2.5);
+    expect(engine.getState().busy).toBeNull();
+  });
+});

@@ -18,7 +18,7 @@ export interface UiStore {
   /** Load sheet direction: home → market (in) or market → home (out). */
   loadDir: "in" | "out";
   /** Guard sheet tab. */
-  guard: "stop" | "tp" | "fence";
+  guard: "stop" | "tp" | "fence" | "crew";
   /** Phones: ledger folded out. */
   expanded: boolean;
   /** Desktop trade bar folded to one line. */

@@ -2,7 +2,7 @@
 // why a position ended, and plain-language errors. Kept free of SDK calls so they can be tested.
 
 import { netPnl, pnl } from "./math";
-import type { CloseReason, Good, Position, Side } from "./types";
+import type { CloseReason, Good, PartClose, Position, Side } from "./types";
 
 export interface MarketParams {
   symbol: Good;
@@ -49,6 +49,7 @@ export interface LiveOpenRecord {
   fundingPaid?: number;
   rentLastAt?: number;
   rentNextAt?: number;
+  partsClosed?: PartClose[];
 }
 
 export interface SnapshotPositionInput {
@@ -103,6 +104,7 @@ export function toPosition(
     fundingPaid,
     netPnl: netPnl(unrealizedPnl, feesPaid, fundingPaid),
     slippageUsdc: record?.slippageUsdc ?? 0,
+    partsClosed: record?.partsClosed,
   };
 }
 
@@ -181,6 +183,11 @@ export function friendlyError(e: unknown): string {
   if (/blockhash not found|block height exceeded/i.test(text)) return "The transaction expired before it landed. Please try again.";
   const short = (err?.message ?? String(e)).split("\n")[0].slice(0, 160);
   return `Phoenix did not accept that: ${short}`;
+}
+
+/** The fill that took the position from one size to another (in whole lots, either side). */
+export function resizeFill(fills: readonly FillInput[], good: Good, lotsBefore: number, lotsAfter: number): FillInput | null {
+  return fills.find((f) => f.marketSymbol === good && Math.abs(Number(f.baseLotsBefore)) === lotsBefore && Math.abs(Number(f.baseLotsAfter)) === lotsAfter) ?? null;
 }
 
 /** The fill that opened the position on this good: the newest fill that started from zero. */

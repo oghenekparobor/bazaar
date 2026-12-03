@@ -56,6 +56,7 @@ export function Summary() {
               ["Gate tolls", "trading fees · open + close", sgs(-ending.fees), dark(-ending.fees)],
               [ending.funding >= 0 ? "Rent paid" : "Rebate earned", "funding", sgs(-ending.funding), dark(-ending.funding)],
               ["Lost to bandits", "slippage · already included in the price result", fa(ending.slippage), "#5f5140"],
+              ...ending.parts.map((x, i) => [`Part ${i + 1} sent home · ${Math.round(x.share * 100)}%`, "profit or loss banked early · already included above", sg(x.backUsdc - x.stakeUsdc), dark(x.backUsdc - x.stakeUsdc)]),
             ].map(([a, b, v, c]) => (
               <div key={a} className="flex items-baseline justify-between gap-3">
                 <span className="flex flex-col leading-tight">

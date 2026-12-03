@@ -5,6 +5,7 @@
 //   setStopLoss  cancel the old trigger pair and place the new one (stop loss and take profit share one).
 //   setBell       same transaction shape as setStopLoss.
 //   close         cancel the trigger pair and send a reduce-only market order.
+//   addSize     market order on the same side. closePart: reduce-only market order for a share. The triggers cover 100% of whatever is open.
 //   addMargin   a deposit from the wallet: the account is cross margin (subaccount 0), so every deposited coin backs the farm.
 // Costs (SPEC-ADDONS.md): the fee is read from Phoenix's fills (estimated from the taker rate until they show up),
 // slippage come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
@@ -52,11 +53,13 @@ import {
   toPosition,
   uiNumber,
   openingFill,
+  resizeFill,
   type FillInput,
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
 import { checkGuards } from "./guards";
+import { grown, shrunk, sumParts } from "./resize";
 import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
 import { GOODS, type CloseReason, type EngineState, type FillReceipt, type Good, type OpenParams, type Position, type PriceFeed, type RentState, type TradingEngine } from "./types";
 
@@ -280,6 +283,79 @@ export class PhoenixEngine implements TradingEngine {
     });
   }
 
+  async addSize(size: number, expectedPrice?: number): Promise<void> {
+    return this.action("Adding to the position", async () => {
+      const p = this.requirePosition(), m = await this.market(p.good);
+      const lots = Math.floor(size * 10 ** m.baseLotsDecimals + 1e-9), expected = expectedPrice ?? p.markPrice;
+      this.check(lots >= 1, `That is below Phoenix's smallest order (${lotsToUnits(1, m)} ${p.good}).`);
+      const max = await this.feed.getMaxLeverage(p.good), next = grown(p, lotsToUnits(lots, m), expected, 0);
+      this.check(next.leverage <= max + 1e-9, `That would be ${next.leverage}x. This market allows at most ${max}x.`);
+      await this.resize(p, m, lots, true, expected);
+    });
+  }
+
+  async closePart(share: number, expectedPrice?: number): Promise<void> {
+    return this.action("Closing part of the position", async () => {
+      const p = this.requirePosition(), m = await this.market(p.good);
+      this.check(share > 0 && share < 1, "Pick a share below 100%, or close everything.");
+      const all = Math.round(p.size * 10 ** m.baseLotsDecimals), lots = Math.round(all * share);
+      this.check(lots >= 1 && all - lots >= 1, `This position is too small to split. Phoenix's smallest order is ${lotsToUnits(1, m)} ${p.good}.`);
+      await this.resize(p, m, lots, false, expectedPrice ?? p.markPrice);
+    });
+  }
+
+  /** Send the market order, then record what actually filled (it can be less than asked). */
+  private async resize(p: Position, m: MarketParams, lots: number, add: boolean, expected: number) {
+    const buy = (p.side === "long") === add;
+    const orderPacket = await this.client.orderPackets.buildMarketOrderPacket({
+      symbol: p.good,
+      side: buy ? PhoenixSide.Bid : PhoenixSide.Ask,
+      baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
+      ...(add ? {} : { orderFlags: OrderFlags.ReduceOnly }),
+    });
+    await this.send([await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket })]);
+    const cur = this.state.position;
+    if (!cur) return; // a stop loss, take profit or liquidation closed it meanwhile
+    const toLots = (x: number) => Math.round(x * 10 ** m.baseLotsDecimals);
+    const before = toLots(p.size), after = toLots(cur.size);
+    this.check(add ? after > before : after < before, "The order did not fill. Nothing was traded; try again.");
+    const size = lotsToUnits(Math.abs(after - before), m);
+
+    let row: FillInput | null = null;
+    for (let attempt = 0; attempt < 3 && !row && !this.disposed; attempt++) {
+      try {
+        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: p.good, limit: 10 });
+        row = resizeFill(res.data as unknown as FillInput[], p.good, before, after);
+      } catch {
+        /* retry */
+      }
+      if (!row) await sleep(1_500);
+    }
+    const fill = row ? Number(row.price) : add ? (cur.size * cur.entryPrice - p.size * p.entryPrice) / size : expected;
+    const fee = usdc6(row ? Number(row.fees) : feeOf(size * fill, (await this.feed.getTakerFeeRate?.(p.good).catch(() => null)) ?? PAPER_TAKER_FEE));
+    const slip = usdc6(slippageUsdc(buy, expected, fill, size)), at = this.now();
+
+    const r = this.loadRecord();
+    const held = { ...p, feesPaid: r?.feesPaid ?? p.feesPaid, fundingPaid: usdc6((r?.fundingPaid ?? p.fundingPaid) + this.accrued(p, r, at)) };
+    const next = add ? grown(held, size, fill, fee) : shrunk(held, size / p.size, fill, fee, at).position;
+    this.saveRecord({
+      ...(r ?? { good: p.good, side: p.side, openedAt: p.openedAt }),
+      collateralUsdc: next.collateralUsdc,
+      leverage: next.leverage,
+      addedMarginUsdc: next.addedMarginUsdc,
+      feesPaid: next.feesPaid,
+      fundingPaid: next.fundingPaid,
+      slippageUsdc: usdc6(p.slippageUsdc + slip),
+      partsClosed: next.partsClosed,
+      rentLastAt: at,
+      rentNextAt: r?.rentNextAt ?? at + RENT_VISIT_SEC * 1000,
+    });
+    this.set({
+      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at },
+    });
+    await this.refresh();
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const off of this.unsubs.splice(0)) off();
@@ -329,19 +405,21 @@ export class PhoenixEngine implements TradingEngine {
         const record = this.loadRecord();
         const ended = await this.howItEnded(before, collateral);
         const at = this.now();
-        const funding = usdc6((record?.fundingPaid ?? before.fundingPaid) + this.accrued(before, record, at));
+        const early = sumParts(before.partsClosed), inFills = ended.estimate ? early : sumParts(); // Phoenix's fills already include the parts closed earlier
+        const funding = usdc6(early.funding + (record?.fundingPaid ?? before.fundingPaid) + this.accrued(before, record, at));
         const expected = this.closing?.expected ?? before.markPrice;
         const buy = before.side === "short";
         const manual = ended.reason === "manual";
         const closeSlip = manual && ended.exitPrice ? usdc6(slippageUsdc(buy, expected, ended.exitPrice, before.size)) : 0;
         patch.lastClose = {
           reason: ended.reason,
-          realizedPnl: ended.pricePnl,
+          realizedPnl: usdc6(ended.pricePnl + inFills.pnl),
           at,
-          feesPaid: ended.fees,
+          feesPaid: usdc6(ended.fees + inFills.fees),
           fundingPaid: funding,
           slippageUsdc: usdc6(before.slippageUsdc + closeSlip),
-          stakeUsdc: before.collateralUsdc + before.addedMarginUsdc,
+          stakeUsdc: usdc6(before.collateralUsdc + before.addedMarginUsdc + early.stake),
+          partsClosed: before.partsClosed,
         };
         if (ended.reason !== "liquidated")
           patch.lastFill = {

@@ -36,7 +36,7 @@ export function openLoad(dir: "in" | "out") {
   uiStore.setState({ sheet: "load", loadDir: dir });
 }
 
-export function openGuard(kind: "stop" | "tp" | "fence") {
+export function openGuard(kind: "stop" | "tp" | "fence" | "crew") {
   if (!gameStore.getState().engine?.position) return;
   uiStore.setState({ sheet: "guard", guard: kind });
 }

@@ -3,8 +3,9 @@
 // Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
 
 import { useEffect, useState, type ReactNode } from "react";
-import type { Good } from "@/engine/types";
-import { GUARD_STEPS, MARGIN_STEPS, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
+import type { Good, Position } from "@/engine/types";
+import { ADD_STEPS, PART_STEPS, grown, shrunk } from "@/engine/resize";
+import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { attackerOf, defenderOf, herd } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
@@ -381,12 +382,13 @@ function GuardSheet() {
   const f = FARMS[p.good];
   const stop = kind === "stop", who = herd(defenderOf(p.side)), foes = herd(attackerOf(p.side)).toLowerCase();
   const tabs = (
-    <div className="grid grid-cols-3 gap-1.5">
+    <div className="grid grid-cols-4 gap-1.5">
       {(
         [
           ["stop", who, "stop-loss"],
           ["tp", "Shield", "take-profit"],
           ["fence", "Fence", "add margin"],
+          ["crew", "Crew", "size"],
         ] as const
       ).map(([k, l, s]) => (
         <button key={k} {...seg(kind === k)} onClick={() => uiStore.setState({ guard: k })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
@@ -396,6 +398,7 @@ function GuardSheet() {
       ))}
     </div>
   );
+  if (kind === "crew") return <CrewTab p={p} tabs={tabs} />;
   if (kind === "fence") {
     const live = engine.mode === "live";
     const avail = live ? engine.walletUsdc : engine.marketUsdc + engine.walletUsdc;
@@ -477,6 +480,65 @@ function GuardSheet() {
 }
 
 // ---------- farms list ----------
+
+/** Extra crew (increase the position) and part home (close a share). */
+function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
+  const engine = useGameStore((s) => s.engine)!;
+  const locked = useGameStore((s) => s.crew.phase !== "at-farm" || !!s.engine?.busy);
+  const max = useGameStore((s) => s.maxLeverage[p.good] ?? 0);
+  const fee = useGameStore((s) => s.rates[p.good]?.fee ?? PAPER_TAKER_FEE);
+  const f = FARMS[p.good], who = herd(defenderOf(p.side)).toLowerCase();
+  const row = "md-seg flex min-h-[56px] items-center justify-between gap-2.5 px-3 py-1.5 text-left";
+  const toll = (size: number) => feeOf(size * p.markPrice, fee);
+  return (
+    <>
+      <Head title="Crew" sub={`${f.produce} · ${p.good} · ${+p.size.toPrecision(5)} ${p.good} at ×${p.leverage}`} />
+      <div className="flex flex-col gap-3 px-3.5 pb-4 pt-3">
+        {tabs}
+        <Field name="Send extra crew" term="increase position">
+          <p className="text-[13px] leading-snug">More size, no extra coins: leverage rises and burn-down ({p.liqPrice > 0 ? fp(p.liqPrice) : "none now"}) comes closer.</p>
+          {ADD_STEPS.map((k) => {
+            const n = grown(p, p.size * k, p.markPrice, toll(p.size * k)), over = max > 0 && n.leverage > max;
+            const past = p.stopPrice != null && stopPastLiq(p.side, p.stopPrice, n.liqPrice), dead = liquidationHit(p.side, p.markPrice, n.liqPrice);
+            return (
+              <button key={k} {...seg(false)} disabled={locked || over || dead} onClick={() => void gameStore.getState().addCrew(k)} className={row}>
+                <span className="flex flex-col leading-tight">
+                  <span className="text-[17px] font-bold">Add {Math.round(k * 100)}%</span>
+                  <span className="text-xs opacity-85">
+                    {over ? `over this market's ×${max} limit` : dead ? "would burn down at once" : `burn-down ${n.liqPrice ? fp(n.liqPrice) : "none"} · entry ${fp(n.entryPrice)}`}
+                  </span>
+                  {past && !over && !dead && <span className="text-xs font-semibold text-[#a8322a]">burns down before your {who} act</span>}
+                </span>
+                <span className="text-sm font-semibold">×{n.leverage}</span>
+              </button>
+            );
+          })}
+        </Field>
+        <Field name="Send part home" term="close a share">
+          <p className="text-[13px] leading-snug">That share is closed at market and banked, minus the toll. The rest keeps working.</p>
+          {PART_STEPS.map((k) => {
+            const { part } = shrunk(p, k, p.markPrice, toll(p.size * k), 0), net = part.backUsdc - part.stakeUsdc;
+            return (
+              <button key={k} {...seg(false)} disabled={locked} onClick={() => void gameStore.getState().sendPartHome(k)} className={row}>
+                <span className="flex flex-col leading-tight">
+                  <span className="text-[17px] font-bold">Send {Math.round(k * 100)}% home</span>
+                  <span className="text-xs opacity-85">about {fu(part.backUsdc)} coins back</span>
+                </span>
+                <span className="text-sm font-semibold">{sg(net)}</span>
+              </button>
+            );
+          })}
+        </Field>
+        {engine.mode === "live" && <p className="text-xs text-[#a8322a]">Real orders, 1 wallet approval each. Burn-down prices here are estimates: Phoenix counts every coin at market.</p>}
+        {engine.busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
+        {engine.error && <p className="text-sm font-semibold text-[#a8322a]">{engine.error}</p>}
+        <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
+          Done
+        </button>
+      </div>
+    </>
+  );
+}
 
 function StallsSheet() {
   const prices = useGameStore((s) => s.prices);

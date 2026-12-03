@@ -580,7 +580,7 @@ export class Island {
       }
     }
     // Rejected or failed before a fill: the crew turns round, no toll.
-    if (!view.opening && !pos) {
+    if (!view.opening) {
       for (const tr of this.trips)
         if (tr.kind === "out" && !tr.receipt) {
           const q = this.tripPos(tr, 0);

@@ -5,6 +5,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { opposite } from "@/engine/math";
+import { sumParts } from "@/engine/resize";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { defenderOf, herd, stageText } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
@@ -66,6 +67,7 @@ function usePositionView() {
     guards: p.stopPrice != null ? `${who} on guard at ${fp(p.stopPrice)}` : `No ${who.toLowerCase()} on guard`,
     stop: p.stopPrice != null ? fp(p.stopPrice) : "none",
     shield: p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "not set",
+    parts: p.partsClosed?.length ? `${fu(sumParts(p.partsClosed).back)} sent home` : "add or reduce",
     locked: phase !== "at-farm" || !!engine.busy,
   };
 }
@@ -137,6 +139,11 @@ function GuardButtons({ v, className }: { v: V; className: string }) {
         <span className="whitespace-nowrap text-sm font-bold">Build fence</span>
         <span className="text-[12px]">{v.fence}</span>
         <span className="text-[11px] opacity-75">margin</span>
+      </button>
+      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("crew")}>
+        <span className="text-sm font-bold">Crew</span>
+        <span className="text-[12px]">{v.parts}</span>
+        <span className="text-[11px] opacity-75">position size</span>
       </button>
     </>
   );
@@ -312,7 +319,7 @@ function LedgerNarrow({ v }: { v: V }) {
             <span className={sub}>{v.rain}</span>
             <span className={sub}>{v.wind}</span>
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2">
             <GuardButtons v={v} className="flex min-h-[64px] flex-col items-center justify-center pb-1.5 leading-tight" />
           </div>
         </>

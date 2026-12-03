@@ -38,6 +38,7 @@ import {
   type TradingEngine,
 } from "./types";
 import { checkGuards } from "./guards";
+import { grown, shrunk, sumParts } from "./resize";
 
 export const PAPER_START_USDC = 1_000;
 export const PAPER_STORAGE_KEY = "bazaar.paper.v1";
@@ -280,6 +281,76 @@ export class PaperEngine implements TradingEngine {
     this.settle(now, fill, "manual", expected);
   }
 
+  async addSize(size: number, expectedPrice?: number): Promise<void> {
+    const p = this.requirePosition();
+    this.check(!this.state.busy, "An order is still being filled. One moment.");
+    this.check(size > 0, "Pick how much to add.");
+    const expected = expectedPrice ?? p.markPrice;
+    const { fill, rate, max } = await this.quote(p.good, p.side, size, expected);
+    const now = this.settled(p);
+    if (!now) return;
+    const fee = usdc(feeOf(size * fill, rate));
+    const next = grown(now, size, fill, fee);
+    this.check(next.leverage <= max + 1e-9, `That would be ${next.leverage}x. The ${p.good} market allows at most ${max}x.`);
+    this.check(!liquidationHit(p.side, now.markPrice, next.liqPrice), "That much would be liquidated at once. Add less, or add margin first.");
+    this.applyResize({ ...next, slippageUsdc: usdc(now.slippageUsdc + slippageUsdc(p.side === "long", expected, fill, size)) }, 0, this.receipt("open", p, p.side === "long", expected, fill, size, fee));
+  }
+
+  async closePart(share: number, expectedPrice?: number): Promise<void> {
+    const p = this.requirePosition();
+    this.check(!this.state.busy, "An order is still being filled. One moment.");
+    this.check(share > 0 && share < 1, "Pick a share below 100%, or close everything.");
+    const expected = expectedPrice ?? p.markPrice;
+    const { fill, rate } = await this.quote(p.good, opposite(p.side), p.size * share, expected);
+    const now = this.settled(p);
+    if (!now) return;
+    const size = now.size * share, fee = usdc(feeOf(size * fill, rate));
+    const { position, part } = shrunk(now, share, fill, fee, this.now());
+    const slip = slippageUsdc(p.side === "short", expected, fill, size);
+    this.applyResize({ ...position, slippageUsdc: usdc(now.slippageUsdc + slip) }, part.backUsdc, this.receipt("close", p, p.side === "short", expected, fill, size, fee));
+  }
+
+  private async quote(good: Good, side: Side, size: number, expected: number) {
+    this.set({ busy: "Filling your order", error: null }, false);
+    try {
+      const [fill, rate, max] = await Promise.all([this.fillFor(good, side, size, expected), this.feeRate(good), this.feed.getMaxLeverage(good)]);
+      return { fill, rate, max };
+    } catch (e) {
+      return this.fail((e as Error).message);
+    } finally {
+      this.set({ busy: null }, false);
+    }
+  }
+
+  /** The position as it is after waiting for a quote, with funding charged up to now at its old size. null if it closed meanwhile. */
+  private settled(was: Position): Position | null {
+    const p = this.state.position;
+    if (!p || p.openedAt !== was.openedAt || p.good !== was.good) return null;
+    return { ...p, fundingPaid: p.fundingPaid + this.accrued(p, this.now()) };
+  }
+
+  private receipt(kind: FillReceipt["kind"], p: Position, buy: boolean, expected: number, fill: number, size: number, fee: number): FillReceipt {
+    return {
+      kind,
+      good: p.good,
+      side: p.side,
+      expectedPrice: expected,
+      fillPrice: fill,
+      size,
+      feeUsdc: fee,
+      slippageUsdc: usdc(slippageUsdc(buy, expected, fill, size)),
+      slippageBps: slippageBps(buy, expected, fill),
+      isEstimate: false,
+      at: this.now(),
+    };
+  }
+
+  private applyResize(next: Position, back: number, lastFill: FillReceipt) {
+    this.rentLastAt = this.now();
+    const position = this.revalue(next, next.markPrice);
+    this.set({ position, lastFill, marketUsdc: usdc(this.state.marketUsdc + back), rent: this.rentOf(position, this.state.rent?.lastVisit ?? null), error: null });
+  }
+
   /** Paper only: restore 1,000 coins and clear everything. */
   reset() {
     this.state = { ...initialState(), ready: this.state.ready };
@@ -422,12 +493,22 @@ export class PaperEngine implements TradingEngine {
             isEstimate: false,
             at,
           };
+    const early = sumParts(p.partsClosed);
     this.set({
       position: null,
       rent: null,
       lastFill,
       marketUsdc: usdc(this.state.marketUsdc + back),
-      lastClose: { reason, realizedPnl, at, feesPaid: fees, fundingPaid: funding, slippageUsdc: usdc(p.slippageUsdc + closeSlip), stakeUsdc: stake },
+      lastClose: {
+        reason,
+        realizedPnl: usdc(realizedPnl + early.pnl),
+        at,
+        feesPaid: usdc(fees + early.fees),
+        fundingPaid: usdc(funding + early.funding),
+        slippageUsdc: usdc(p.slippageUsdc + closeSlip),
+        stakeUsdc: usdc(stake + early.stake),
+        partsClosed: p.partsClosed,
+      },
       error: null,
     });
     this.syncHeartbeat();

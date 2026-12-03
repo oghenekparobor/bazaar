@@ -8,8 +8,9 @@ import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine, type WalletPort } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type Liquidity, type LiquidityLevel, type Mode, type Ohlc, type PartClose, type PriceFeed, type PriceTick, type Side, type Timeframe, type TradingEngine } from "@/engine/types";
 import { VolatilityTracker, baselineOf, type Volatility, type VolatilityLevel } from "@/engine/volatility";
+import { sumParts } from "@/engine/resize";
 import { RPC_URL } from "@/ui/rpc";
 import { FARMS } from "@/game/farms";
 import { crewForLeverage, defenderOf, deriveFarmView, herd, type CrewSize, type FarmView } from "@/game/mapping";
@@ -34,6 +35,8 @@ export interface Ending {
   slippage: number;
   /** realizedPnl - fees - funding. */
   net: number;
+  /** Shares sent home early: already inside the numbers above. */
+  parts: PartClose[];
   at: number;
 }
 
@@ -92,6 +95,9 @@ export interface GameStore {
   packUp(): Promise<void>;
   /** Fence: add a share of the first load (25 / 50 / 100%) to the open farm's margin. */
   addMargin(pct: number): Promise<void>;
+  /** Extra crew: add a share of the current size. Part home: close a share and bank its result. */
+  addCrew(share: number): Promise<void>;
+  sendPartHome(share: number): Promise<void>;
   /** Stop loss preset: lose at most this share of the coins loaded (null removes it). */
   setStopLoss(share: number | null): Promise<void>;
   /** Bell preset: a move of share pct of the entry price in the position's favour (null removes it). */
@@ -271,6 +277,35 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     }
   },
 
+  addCrew: async (share) => {
+    const p = engine?.getState().position;
+    if (!engine || !p || engine.getState().busy || get().crew.phase !== "at-farm") return;
+    set({ opening: { good: p.good, leverage: 1, at: Date.now() } }); // one farmhand sets off and waits at the gate
+    try {
+      await engine.addSize(p.size * share, get().prices[p.good]?.mark);
+      const now = engine.getState().position;
+      if (!now || now.size <= p.size) return;
+      set((s) => ({ crew: { ...s.crew, size: crewForLeverage(now.leverage) } }));
+      showToast("Extra crew on the way", `Size up to ${+now.size.toPrecision(4)} ${p.good}, now ×${now.leverage}. The burn-down price moved closer.`, "#fff6e3");
+    } catch {
+      /* message is in state.error; the farmhand turns back */
+    } finally {
+      set({ opening: null });
+    }
+  },
+
+  sendPartHome: async (share) => {
+    const p = engine?.getState().position;
+    if (!engine || !p || engine.getState().busy || get().crew.phase !== "at-farm") return;
+    try {
+      await engine.closePart(share, get().prices[p.good]?.mark);
+      const parts = engine.getState().position?.partsClosed, part = parts?.at(-1);
+      if (part && parts!.length > (p.partsClosed?.length ?? 0)) showToast("Part sent home", `${part.backUsdc.toFixed(2)} USDC banked (${sg(part.backUsdc - part.stakeUsdc)}). The rest keeps working.`, "#7fd88f");
+    } catch {
+      /* message is in state.error */
+    }
+  },
+
   setStopLoss: async (share) => {
     const p = engine?.getState().position;
     if (!engine || !p) return;
@@ -367,7 +402,8 @@ function onEngineState(next: EngineState) {
       good: was.good,
       side: was.side,
       coinsIn: stake,
-      coinsOut: lc.reason === "liquidated" ? 0 : Math.max(0, stake + net),
+      coinsOut: lc.reason === "liquidated" ? sumParts(lc.partsClosed).back : Math.max(0, stake + net),
+      parts: lc.partsClosed ?? [],
       realizedPnl: lc.realizedPnl,
       fees: lc.feesPaid,
       funding: lc.fundingPaid,

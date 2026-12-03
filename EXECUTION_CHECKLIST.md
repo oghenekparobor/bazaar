@@ -205,6 +205,8 @@ Answer each question from the Spike B results:
 
 | Date | Step | Result / decision |
 | --- | --- | --- |
+| 3 Dec | 32–34 (part) | Extra crew and send part home, Paper and Live, with a Crew panel, gate trips and summary lines. Paper checked end to end; Live needs a small real test. Traps not built |
+| 3 Dec | 31 | Phoenix facts: limit orders work on the shared account (maker fee 0.005%, taker 0.035%); stop loss and take profit can be attached to them; our guards cover 100% of whatever is open, so resizing needs no change; part closes use the reduce-only flag |
 | 3 Dec | Charts | Lookout and farm panels show candles at 1m, 5m, 15m, 1h, 4h and 1d; any farm's chart can be enlarged. All Phoenix reads go through one paced queue (no more 429s on page load) |
 | 3 Dec | 29–30 | Weather: wind (volatility), stampede (sudden move) and crowded row (funding), with tests, readings and force buttons in debug, island scene and panel lines |
 | 3 Dec | 35–40 | The World: every open SOL, BTC and ETH position on Phoenix (about 750 farms) read straight from chain, no crawler or database. Map, visit, copy into the trip panel, favourites with notices. Checked 40 liquidation prices against Phoenix: 37 within 1%. Boards and town not built |

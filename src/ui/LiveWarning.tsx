@@ -24,7 +24,7 @@ export function LiveWarning() {
         <ul className="mb-4 list-disc space-y-1 pl-5 text-sm">
           <li>Every trade is a real order on Phoenix, paid with real USDC from your own wallet.</li>
           <li>Stacks are real leverage: at ×10 a move of about 9% against you loses everything you loaded.</li>
-          <li>A farm can be flooded (liquidated). Coins lost that way do not come back.</li>
+          <li>The farm can be burned down (liquidated). Coins lost that way do not come back.</li>
         </ul>
         <div className="flex gap-2">
           <button className="md-btn min-h-12 flex-1 font-semibold" onClick={dismissLiveWarning}>

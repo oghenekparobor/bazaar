@@ -2,24 +2,28 @@
 
 // Summary panel (SPEC.md "Panels" and "Endings a trade can have"), in the Market Day style:
 // shown on every ending once the crew is home. Reason, then the cost breakdown (SPEC-ADDONS.md "Summary"):
-// price result, gate tolls, rent, bees (already inside the price result) and the net result.
+// price result, gate tolls, rent, bandits (already inside the price result) and the net result.
 
 import { FARMS } from "@/game/farms";
+import { defenderOf, herd } from "@/game/mapping";
 import { gameStore, useGameStore, type Ending } from "@/store/gameStore";
 import { dark, fa, fu, sg, sgs } from "./market/format";
 
-const TITLE: Record<Ending["reason"], string> = {
-  manual: "Packed up",
-  bell: "The shield held",
-  gutter: "The gutter caught it",
-  liquidated: "Flooded!",
+/** guards: "Bulls" on a long, "Bears" on a short. */
+type Copy = Record<Ending["reason"], (guards: string) => string>;
+
+const TITLE: Copy = {
+  manual: () => "Packed up",
+  bell: () => "The shield held",
+  stopLoss: (g) => `${g} held the line`,
+  liquidated: () => "Burned down",
 };
 
-const LINE: Record<Ending["reason"], string> = {
-  manual: "You packed up at the current price. The coins went back to the market chest.",
-  bell: "The price reached your shield (take-profit). The farm packed up and kept the profit.",
-  gutter: "The price reached your gutter (stop-loss). The farm packed up before the flood could reach it.",
-  liquidated: "The price reached the flood line (liquidation). The farm washed out and the coins you loaded are gone.",
+const LINE: Copy = {
+  manual: () => "You packed up at the current price. The coins went back to the market chest.",
+  bell: () => "The price reached your shield (take-profit). The farm packed up and kept the profit.",
+  stopLoss: (g) => `The price reached your line (stop-loss). The ${g.toLowerCase()} drove the attackers back and the farm packed up with what was left.`,
+  liquidated: () => "The price reached the burn-down price (liquidation). The farm and the desk are ash, and the coins you loaded are gone.",
 };
 
 export function Summary() {
@@ -28,7 +32,8 @@ export function Summary() {
   if (!ending || !home) return null;
 
   const f = FARMS[ending.good];
-    return (
+  const guards = herd(defenderOf(ending.side));
+  return (
     <div className="absolute inset-0 z-[8] flex items-center justify-center p-3.5" style={{ background: "rgba(22,28,46,.5)" }}>
       <section role="dialog" aria-modal="true" aria-labelledby="summary-title" className="md-panel w-full max-w-sm overflow-hidden">
         <div className="flex flex-col gap-1 bg-[#161c2e] px-4 pb-3 pt-4 text-[#fff6e3]">
@@ -38,19 +43,19 @@ export function Summary() {
           <h2
             id="summary-title"
             className="text-[26px] font-bold leading-none"
-            style={{ color: ending.reason === "liquidated" ? "#7fcde6" : ending.net >= 0 ? "#6fe08a" : "#ff7b6b" }}
+            style={{ color: ending.reason === "liquidated" ? "#ff9a8a" : ending.net >= 0 ? "#6fe08a" : "#ff7b6b" }}
           >
-            {TITLE[ending.reason]}
+            {TITLE[ending.reason](guards)}
           </h2>
         </div>
         <div className="flex flex-col gap-3 p-4">
-          <p className="text-sm leading-snug">{LINE[ending.reason]}</p>
+          <p className="text-sm leading-snug">{LINE[ending.reason](guards)}</p>
           <div className="flex flex-col gap-1.5 border-[3px] border-dashed border-[#161c2e] px-3 py-2 text-sm">
             {[
               ["Price profit or loss", "from entry and exit prices", sg(ending.realizedPnl), dark(ending.realizedPnl)],
               ["Gate tolls", "trading fees · open + close", sgs(-ending.fees), dark(-ending.fees)],
               [ending.funding >= 0 ? "Rent paid" : "Rebate earned", "funding", sgs(-ending.funding), dark(-ending.funding)],
-              ["Stolen by bees", "slippage · already included in the price result", fa(ending.slippage), "#5f5140"],
+              ["Lost to bandits", "slippage · already included in the price result", fa(ending.slippage), "#5f5140"],
             ].map(([a, b, v, c]) => (
               <div key={a} className="flex items-baseline justify-between gap-3">
                 <span className="flex flex-col leading-tight">

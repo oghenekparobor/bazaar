@@ -1,20 +1,22 @@
 "use client";
 
-// ?debug=1 only: shift the price of the good being traded, to rehearse endings and record the demo.
+// ?debug=1 only: shift the price (or force the liquidity level) of the good being traded, to rehearse endings and record the demo.
 // The HUD shows "Simulated price" whenever an offset is active.
 
 import { FARM_NAME } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 
+const LEVELS = ["deep", "normal", "thin"] as const;
 const STEPS = [-0.01, -0.0025, 0.0025, 0.01];
 
 export function DebugNudge() {
   const enabled = useGameStore((s) => s.debug.enabled);
   const good = useGameStore((s) => s.crew.good ?? s.selectedGood);
   const offset = useGameStore((s) => (good ? (s.debug.offsets[good] ?? 0) : 0));
+  const forced = useGameStore((s) => (good ? s.debug.liquidity[good] : undefined));
   const live = useGameStore((s) => s.mode === "live");
   if (!enabled || !good || live) return null; // Live never uses simulated prices
-  const { nudge } = gameStore.getState();
+  const { nudge, forceLiquidity } = gameStore.getState();
 
   return (
     <div className="absolute left-4 top-16 flex items-center gap-1 rounded-lg bg-black/70 px-3 py-2 font-mono text-xs text-white">
@@ -30,6 +32,12 @@ export function DebugNudge() {
       <button className="rounded bg-white/15 px-2 py-1 hover:bg-white/30" onClick={() => nudge(good, null)}>
         live
       </button>
+      <span className="ml-2 opacity-75">rain</span>
+      {LEVELS.map((l) => (
+        <button key={l} aria-pressed={forced === l} className="rounded bg-white/15 px-2 py-1 hover:bg-white/30 aria-pressed:bg-white/40" onClick={() => forceLiquidity(good, forced === l ? null : l)}>
+          {l}
+        </button>
+      ))}
     </div>
   );
 }

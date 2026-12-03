@@ -179,15 +179,15 @@ describe("endings", () => {
     expect(s.lastClose).toMatchObject({ reason: "liquidated", realizedPnl: -100, at: 1234, feesPaid: 0, stakeUsdc: 100 });
   });
 
-  it("gutter at 195 closes at the trigger price, keeping 50", async () => {
+  it("stop loss at 195 closes at the trigger price, keeping 50", async () => {
     await openWorkedExample();
-    await engine.setGutter(195);
+    await engine.setStopLoss(195);
     feed.tick("SOL", 196);
     expect(engine.getState().position).not.toBeNull();
     feed.tick("SOL", 194.5); // gaps past the line: still fills at 195
     const s = engine.getState();
     expect(s.position).toBeNull();
-    expect(s.lastClose).toMatchObject({ reason: "gutter", realizedPnl: -50 });
+    expect(s.lastClose).toMatchObject({ reason: "stopLoss", realizedPnl: -50 });
     expect(s.marketUsdc).toBe(50);
   });
 
@@ -200,11 +200,11 @@ describe("endings", () => {
     expect(s.marketUsdc).toBe(150);
   });
 
-  it("checks bell, then gutter, then liquidation", async () => {
+  it("checks bell, then stop loss, then liquidation", async () => {
     await openWorkedExample();
-    await engine.setGutter(195);
-    feed.tick("SOL", 150); // past both the gutter and liquidation in one tick
-    expect(engine.getState().lastClose!.reason).toBe("gutter");
+    await engine.setStopLoss(195);
+    feed.tick("SOL", 150); // past both the stop loss and liquidation in one tick
+    expect(engine.getState().lastClose!.reason).toBe("stopLoss");
   });
 
   it("manual close (pack up) at mark", async () => {
@@ -227,17 +227,17 @@ describe("endings", () => {
   });
 });
 
-describe("gutter and bell validation", () => {
-  it("long: gutter must be below the price, bell above", async () => {
+describe("stop loss and bell validation", () => {
+  it("long: stop loss must be below the price, bell above", async () => {
     await openWorkedExample();
-    await expect(engine.setGutter(201)).rejects.toThrow("must be below the current price");
+    await expect(engine.setStopLoss(201)).rejects.toThrow("must be below the current price");
     await expect(engine.setBell(199)).rejects.toThrow("must be above the current price");
   });
 
   it("can be removed with null", async () => {
     await openWorkedExample();
-    await engine.setGutter(195);
-    await engine.setGutter(null);
+    await engine.setStopLoss(195);
+    await engine.setStopLoss(null);
     expect(engine.getState().position!.stopPrice).toBeNull();
   });
 
@@ -268,7 +268,7 @@ describe("persistence and reset", () => {
     engine.dispose();
     engine = makeEngine(storage);
     await openWorkedExample();
-    await engine.setGutter(195);
+    await engine.setStopLoss(195);
     feed.tick("SOL", 198);
     const saved = JSON.parse(storage.getItem(PAPER_STORAGE_KEY)!);
     expect(saved.position.stopPrice).toBe(195);
@@ -323,7 +323,7 @@ describe("persistence and reset", () => {
   });
 });
 
-describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", () => {
+describe("add-ons: fee, slippage, rent, added margin (SPEC-ADDONS.md worked example)", () => {
   let clock = 0;
   beforeEach(() => {
     engine.dispose();
@@ -331,17 +331,17 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
     engine = new PaperEngine(feed, { storage: null, now: () => clock });
   });
 
-  it("toll: 2,000 notional at 5 bps costs 1.00 and moves the flood line to 192.10", async () => {
+  it("fee: 2,000 notional at 5 bps costs 1.00 and moves the liquidation line to 192.10", async () => {
     feed.feeRate = 0.0005;
     await openWorkedExample();
     const s = engine.getState();
     expect(s.position!.feesPaid).toBeCloseTo(1, 10);
     expect(s.position!.liqPrice).toBeCloseTo(192.1, 10);
-    expect(s.position!.netPnl).toBeCloseTo(-1, 10); // the stack starts red by the toll
+    expect(s.position!.netPnl).toBeCloseTo(-1, 10); // the stack starts red by the fee
     expect(s.lastFill).toMatchObject({ kind: "open", feeUsdc: 1, slippageUsdc: 0, fillPrice: 200 });
   });
 
-  it("bees: a buy quoted at 200.00 filling at 200.06 is 3 bps and 0.60 USDC (inside the price result)", async () => {
+  it("slippage: a buy quoted at 200.00 filling at 200.06 is 3 bps and 0.60 USDC (inside the price result)", async () => {
     feed.fill = 200.06;
     feed.tick("SOL", 200);
     await engine.loadCoins(100);
@@ -353,7 +353,7 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
     expect(engine.getState().position!.entryPrice).toBe(200.06);
   });
 
-  it("no bees on a better fill", async () => {
+  it("no slippage on a better fill", async () => {
     feed.fill = 199.98;
     feed.tick("SOL", 200);
     await engine.loadCoins(100);
@@ -361,15 +361,15 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
     expect(engine.getState().lastFill!.slippageUsdc).toBe(0);
   });
 
-  it("sandbags: +50 moves the flood line from 192 to 187 and clears the clouds at 196", async () => {
+  it("added margin: +50 moves the liquidation line from 192 to 187 and lowers the danger at 196", async () => {
     await openWorkedExample();
     await engine.loadCoins(50);
-    await engine.addSandbags(50);
+    await engine.addMargin(50);
     const p = engine.getState().position!;
     expect(p.liqPrice).toBeCloseTo(187, 10);
-    expect(p.sandbagsUsdc).toBe(50);
+    expect(p.addedMarginUsdc).toBe(50);
     expect(engine.getState().marketUsdc).toBe(0);
-    await expect(engine.addSandbags(1)).rejects.toThrow("Only 0 coins are free");
+    await expect(engine.addMargin(1)).rejects.toThrow("Only 0 coins are free");
   });
 
   it("rent: 0.0001 per hour, one 300 s visit collects 0.0167 from a long; 0.20 per hour", async () => {
@@ -396,7 +396,7 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
     expect(engine.getState().rent!.lastVisit!.amountUsdc).toBeCloseTo(-0.016667, 5);
   });
 
-  it("pack up: price result, tolls and rent add up to the coins back", async () => {
+  it("pack up: price result, fees and rent add up to the coins back", async () => {
     feed.feeRate = 0.0005;
     feed.fundingRate = 0.0001;
     await openWorkedExample();
@@ -406,23 +406,23 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
     await engine.close(196);
     const c = engine.getState().lastClose!;
     expect(c.realizedPnl).toBeCloseTo(-40, 6);
-    expect(c.feesPaid).toBeCloseTo(1 + 10 * 196 * 0.0005, 6); // open + close toll
+    expect(c.feesPaid).toBeCloseTo(1 + 10 * 196 * 0.0005, 6); // open + close fee
     expect(c.fundingPaid).toBeCloseTo(0.016667, 5); // the collector's last visit at close
     expect(engine.getState().marketUsdc).toBeCloseTo(100 - 40 - c.feesPaid - c.fundingPaid, 5);
     expect(engine.getState().lastFill).toMatchObject({ kind: "close", fillPrice: 196 });
   });
 
-  it("liquidation loses the load plus sandbags and shows no close toll", async () => {
+  it("liquidation loses the load plus added margin and shows no close fee", async () => {
     feed.feeRate = 0.0005;
     await openWorkedExample();
     await engine.loadCoins(20);
-    await engine.addSandbags(20);
+    await engine.addMargin(20);
     const open = engine.getState().lastFill;
     feed.tick("SOL", 150);
     const s = engine.getState();
     expect(s.lastClose!.reason).toBe("liquidated");
     expect(s.lastClose!.realizedPnl - s.lastClose!.feesPaid - s.lastClose!.fundingPaid).toBeCloseTo(-120, 6);
-    expect(s.lastFill).toBe(open); // no close receipt: no toll beat
+    expect(s.lastFill).toBe(open); // no close receipt: no fee beat
   });
 
   it("loads a save from before the add-ons with the new fields at zero", () => {
@@ -437,7 +437,24 @@ describe("add-ons: toll, bees, rent, sandbags (SPEC-ADDONS.md worked example)", 
       }),
     );
     const e = new PaperEngine(feed, { storage });
-    expect(e.getState().position).toMatchObject({ sandbagsUsdc: 0, feesPaid: 0, fundingPaid: 0, netPnl: 0, slippageUsdc: 0 });
+    expect(e.getState().position).toMatchObject({ addedMarginUsdc: 0, feesPaid: 0, fundingPaid: 0, netPnl: 0, slippageUsdc: 0 });
+    e.dispose();
+  });
+
+  it("carries over the old field and reason names (SPEC-CORRECTION-1 rename)", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      PAPER_STORAGE_KEY,
+      JSON.stringify({
+        walletUsdc: 850,
+        marketUsdc: 0,
+        position: { good: "SOL", side: "long", collateralUsdc: 100, leverage: 20, size: 10, entryPrice: 200, markPrice: 200, liqPrice: 187, unrealizedPnl: 0, stopPrice: 195, takeProfitPrice: null, openedAt: 0, ["sand" + "bagsUsdc"]: 50 },
+        lastClose: { reason: "gut" + "ter", realizedPnl: -50, at: 1 },
+      }),
+    );
+    const e = new PaperEngine(feed, { storage });
+    expect(e.getState().position!.addedMarginUsdc).toBe(50);
+    expect(e.getState().lastClose!.reason).toBe("stopLoss");
     e.dispose();
   });
 });

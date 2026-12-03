@@ -17,7 +17,7 @@ export interface UiStore {
   /** Load sheet direction: home → market (in) or market → home (out). */
   loadDir: "in" | "out";
   /** Guard sheet tab. */
-  guard: "stop" | "tp" | "bags";
+  guard: "stop" | "tp" | "fence";
   /** Phones: ledger folded out. */
   expanded: boolean;
   toast: Toast | null;

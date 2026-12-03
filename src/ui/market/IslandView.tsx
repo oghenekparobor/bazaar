@@ -8,7 +8,7 @@ import type { Good } from "@/engine/types";
 import { FARMS, FARM_ORDER } from "@/game/farms";
 import { Island, type IslandView as View } from "@/game/island/Island";
 import { SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
-import { gameStore, useGameStore } from "@/store/gameStore";
+import { gameStore, levelOf, useGameStore } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
 import { fp, fu, lite, pc, dark, sg } from "./format";
 import { openLoad, pickFarm } from "./actions";
@@ -31,14 +31,17 @@ function viewOf(): View {
           farm: FARMS[p.good].id,
           leverage: p.leverage,
           pnl: p.netPnl,
-          margin: p.collateralUsdc + p.sandbagsUsdc,
-          flood: s.farm?.flood.risk ?? 0,
-          hasStop: p.stopPrice != null,
+          margin: p.collateralUsdc + p.addedMarginUsdc,
+          side: p.side,
+          danger: s.farm?.danger.value ?? 0,
+          stop: s.farm?.danger.stop ?? null,
           shield: shield(p),
-          sandbags: p.sandbagsUsdc,
+          addedMargin: p.addedMarginUsdc,
           funding: p.fundingPaid,
         }
       : null,
+    liquidity: { gold: levelOf(s, "SOL"), lumber: levelOf(s, "BTC"), meat: levelOf(s, "ETH") },
+    ash: s.ending?.reason === "liquidated" ? FARMS[s.ending.good].id : null,
     selected: u.sheet === "trade" && s.selectedGood ? FARMS[s.selectedGood].id : null,
     opening: s.opening ? { farm: FARMS[s.opening.good].id, leverage: s.opening.leverage, at: s.opening.at } : null,
     lastFill: fill ? { farm: FARMS[fill.good].id, kind: fill.kind, fee: fill.feeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
@@ -57,7 +60,7 @@ function useCrewTimers() {
     const off = gameStore.subscribe((s, prev) => {
       if (s.crew.phase === "walking-home" && prev.crew.phase !== "walking-home") {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => gameStore.getState().crewArrived(), s.ending?.reason === "liquidated" ? 1800 : 4200);
+        timer = setTimeout(() => gameStore.getState().crewArrived(), s.ending?.reason === "liquidated" ? 4600 : 4200);
       }
     });
     return () => {
@@ -118,7 +121,6 @@ const darkTag = { background: "#161c2e", color: "#fff6e3", padding: "3px 7px" } 
 function Labels() {
   const engine = useGameStore((s) => s.engine);
   const p = engine?.position ?? null;
-  const fire = !!p && p.stopPrice == null;
   const minor = (wx: number, wy: number, title: string, sub: string) => (
     <div data-wx={wx} data-wy={wy} data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
       <span className="md-label text-[10px]">{title}</span>
@@ -140,12 +142,12 @@ function Labels() {
         <span className="text-[13px] font-semibold">{engine ? fu(engine.marketUsdc) : "—"}</span>
         <span className="text-[10px] text-[#b8c4d6]">trading balance</span>
       </div>
-      <div data-wx="-160" data-wy="215" data-oy="8" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, background: fire ? "#c4372b" : "#161c2e" }}>
+      <div data-wx="-160" data-wy="215" data-oy="8" className={`${dot} flex flex-col items-center`} style={darkTag}>
         <span className="md-label text-[10px]">Lookout</span>
-        <span className="whitespace-nowrap text-[10px]">{fire ? "on fire · no gutter set" : "tap for all markets"}</span>
+        <span className="whitespace-nowrap text-[10px]">tap for all markets</span>
       </div>
-      {minor(-22, 268, "Goblin camp", "toll collectors · fees")}
-      {minor(245, -40, "Beehive", "slippage")}
+      {minor(-22, 268, "Troll's cave", "toll keeper · fees")}
+      {minor(405, -70, "Bear den · hills", "danger comes from here")}
       {minor(-15, 172.5, "Toll gate", "trading fee")}
       <div data-wx="240" data-wy="260" data-oy="-196" data-anchor="bottom" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, padding: "3px 8px", border: "2px solid #e8730c" }}>
         <span className="md-label text-[10px]">Storefront</span>

@@ -1,4 +1,4 @@
-// The Market Day island (v11 design): terrain levels, stairs, decoration, landmarks and walking routes.
+// The Market Day island (v13 design): terrain levels, stairs, decoration, landmarks and walking routes.
 // Ground pixels: 64 px tiles. The map starts at tile (TX0, TY0), so the home islet and the forest sit at negative
 // coordinates. Farm and harvest route points are in island units (x 4 = ground px); add-on routes are in ground px.
 
@@ -32,8 +32,10 @@ export const MAP = [
   "....111..11111.1111111111111111111111111.....",
   ".........11111.1111111111111111111111111.....",
   "..........111...11111111111111111111111......",
-  ".............................................",
-  ".............................................",
+  "................11111111111111111111111......",
+  ".................111111111111111111111.......",
+  "...................11111111111111111.........",
+  "......................11111111111............",
 ];
 export const TX0 = -13;
 export const TY0 = -8;
@@ -47,6 +49,16 @@ export const STAIRS: [number, number][] = [
 ];
 
 export const DECO: [string, number, number][] = [
+  ["d01", 820, 1300],
+  ["d03", 1100, 1330],
+  ["d05", 700, 1190],
+  ["d09", 1240, 1250],
+  ["d02", 560, 1240],
+  ["d08", 1560, 1150],
+  ["d04", 1720, 1180],
+  ["d07", 980, 1370],
+  ["d10", 640, 1340],
+  ["d11", 1420, 1340],
   ["d06", 1330, 300],
   ["d05", 1560, 270],
   ["d04", 1530, 400],
@@ -200,6 +212,13 @@ export const TREES: [number, number, number, number][] = [
   [1600, -84, 2, 2],
   [1669, -82, 3, 2],
   [1855, -93, 2, 2],
+  [600, 1300, 1, 0],
+  [1480, 1300, 2, 1],
+  [1660, 1230, 0, 2],
+  [430, 1170, 3, 0],
+  [1300, 1390, 1, 1],
+  [820, 1395, 2, 2],
+  [1180, 1400, 0, 0],
   [300, 430, 1, 0],
   [380, 500, 2, 1],
   [250, 520, 0, 2],
@@ -216,11 +235,15 @@ export const TREES: [number, number, number, number][] = [
 ];
 
 export const WALKERS = [
+  { a: [700, 1235], b: [1250, 1235], sp: 0.00005, k: "pY", o: 0.2 },
+  { a: [1350, 1310], b: [880, 1335], sp: 0.00004, k: "pR", o: 0.7 },
   { a: [400, 640], b: [880, 640], sp: 0.00004, k: "pP", o: 0 },
   { a: [1180, 760], b: [1560, 690], sp: 0.00005, k: "pY", o: 0.5 },
 ];
 
 export const SHEEP: [number, number, number][] = [
+  [1420, 1230, 2.2],
+  [1520, 1270, 5.1],
   [520, 790, 0],
   [600, 840, 1.7],
   [540, 870, 3.1],
@@ -237,18 +260,10 @@ export const SPOTS = {
 };
 
 // --- add-ons (ground px) ---
-/** Goblin camp to the toll gate. */
-export const GOBP = [
-  [-100, 1010],
-  [-32, 930],
-  [-32, 800],
-  [-24, 756],
-];
-export const GOB_HOUSES: [number, number][] = [
-  [-150, 990],
-  [-20, 1080],
-];
-export const HIVE: [number, number] = [980, -170];
+/** Where danger comes from: the bears' den in the forest, and the hills the bulls come from on a short. */
+export const DEN: [number, number] = [1620, -330];
+export const HILLS: [number, number] = [1790, -200];
+export const CAVE: [number, number] = [-110, 1000];
 /** Home to the toll gate. */
 export const HOMEP = [
   [-466, 650],
@@ -291,12 +306,6 @@ export const PAST: Record<FarmId, number[][]> = {
 export const DESK = [
   [1380, 1104],
   [1094, 1104],
-];
-/** Places a gutter trench must not cut through: home, the storefront, the gate. */
-export const TRENCH_AVOID: [number, number][] = [
-  [-480, 620],
-  [960, 1040],
-  [-60, 690],
 ];
 
 /** Harvest routes per farm, island units: farmer crop -> pile, farmhands pile -> storefront. */
@@ -341,8 +350,26 @@ export const FLOW: Record<
 
 /** Images in public/assets/ts (Tiny Swords by Pixel Frog). */
 export const IMGS = [
-  "gob",
-  "gobHouse",
+  "sbIdle",
+  "sbBomb",
+  "sbHarp",
+  "sbPad",
+  "pirT",
+  "bearI",
+  "bearR",
+  "bearA",
+  "bullI",
+  "bullW",
+  "bullA",
+  "thiefR",
+  "thiefA",
+  "trollI",
+  "trollW",
+  "cave",
+  "deadTree",
+  "skull",
+  "shark",
+  "boat",
   "fire",
   "t1",
   "t2",
@@ -397,10 +424,10 @@ export const ZL = 34;
 export const SLAB = 30;
 export const ROT = 0.7;
 export const WORLD_W = 3000;
-export const WORLD_H = 1900;
+export const WORLD_H = 2060;
 /** Rotation centre in ground px. */
 export const LCX = 608;
-export const LCY = 384;
+export const LCY = 448;
 export const MAP_W = MAP[0].length;
 export const MAP_H = MAP.length;
 

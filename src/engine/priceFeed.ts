@@ -2,11 +2,12 @@
 // One WebSocket for all goods (channel marketStatsV2, ~1 msg/s), REST for candles and max leverage.
 // Verified in Spike A (step 2): symbols "SOL" | "BTC" | "ETH", CORS open.
 
-import { change } from "./math";
-import { GOODS, type Candle, type Good, type PriceFeed, type PriceTick, type Side } from "./types";
+import { LIQUIDITY_REF_USDC, change, liquidityLevel, refSlipBps } from "./math";
+import { GOODS, type Candle, type Good, type Liquidity, type LiquidityLevel, type PriceFeed, type PriceTick, type Side } from "./types";
 
 export const DEFAULT_API_URL = "https://perp-api.phoenix.trade";
 const WINDOW_MS = 60_000;
+const LIQUIDITY_MS = 15_000;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 10_000;
 
@@ -83,7 +84,7 @@ export class PhoenixPriceFeed implements PriceFeed {
     const endTime = this.now();
     const startTime = endTime - minutes * 60_000;
     const url = `${this.apiUrl}/v1/candles/${good}?timeframe=1m&startTime=${startTime}&endTime=${endTime}`;
-    const res = await this.fetchFn(url);
+    const res = await this.get(url);
     if (!res.ok) throw new Error(`Could not load the ${good} price history (HTTP ${res.status}).`);
     const rows = (await res.json()) as { time: number; close: number; markClose?: number }[];
     return rows
@@ -97,7 +98,7 @@ export class PhoenixPriceFeed implements PriceFeed {
     let p = this.markets.get(good);
     if (!p) {
       p = (async () => {
-        const res = await this.fetchFn(`${this.apiUrl}/v1/view/exchange/market/${good}`);
+        const res = await this.get(`${this.apiUrl}/v1/view/exchange/market/${good}`);
         if (!res.ok) throw new Error(`Could not load the ${good} market settings (HTTP ${res.status}).`);
         return (await res.json()) as MarketJson;
       })();
@@ -124,7 +125,7 @@ export class PhoenixPriceFeed implements PriceFeed {
    * Phoenix settles hourly; /stats/latest reports current_funding_rate in percent per hour.
    */
   async getFunding(good: Good): Promise<{ rate: number; intervalSec: number }> {
-    const res = await this.fetchFn(`${this.apiUrl}/v1/market/${good}/stats/latest`);
+    const res = await this.get(`${this.apiUrl}/v1/market/${good}/stats/latest`);
     if (!res.ok) throw new Error(`Could not load the ${good} funding rate (HTTP ${res.status}).`);
     const j = (await res.json()) as { current_funding_rate?: number | string };
     const pct = Number(j.current_funding_rate);
@@ -135,10 +136,49 @@ export class PhoenixPriceFeed implements PriceFeed {
   /** Average fill price for a market order of `size` units: walk the public book (asks to buy, bids to sell). */
   async estimateFill(good: Good, side: Side, size: number): Promise<number | null> {
     if (!(size > 0)) return null;
-    const res = await this.fetchFn(`${this.apiUrl}/v1/view/orderbook/${good}`);
-    if (!res.ok) return null;
-    const book = (await res.json()) as { bids?: [number, number][]; asks?: [number, number][] };
-    return walkBook(side === "long" ? book.asks : book.bids, size);
+    const book = await this.book(good);
+    return book && walkBook(side === "long" ? book.asks : book.bids, size);
+  }
+
+  /** Phoenix refuses bursts of requests (429), e.g. while the page loads. Wait and ask again, twice at most. */
+  private async get(url: string): Promise<Response> {
+    let res = await this.fetchFn(url);
+    for (let i = 1; i <= 2 && res.status === 429; i++) {
+      await new Promise((r) => setTimeout(r, i * 1000));
+      res = await this.fetchFn(url);
+    }
+    return res;
+  }
+
+  private async book(good: Good): Promise<Book | null> {
+    const res = await this.get(`${this.apiUrl}/v1/view/orderbook/${good}`);
+    return res.ok ? ((await res.json()) as Book) : null;
+  }
+
+  subscribeLiquidity(good: Good, listener: (l: Liquidity) => void): () => void {
+    let current: LiquidityLevel | null = null, seen: LiquidityLevel | null = null, stopped = false;
+    const read = async () => {
+      let bps: number | null = null;
+      try {
+        const book = await this.book(good);
+        const mark = this.latestTicks.get(good)?.mark ?? (Number(book?.bids?.[0]?.[0]) + Number(book?.asks?.[0]?.[0])) / 2;
+        if (book && mark > 0) bps = refSlipBps(mark, walkBook(book.asks, LIQUIDITY_REF_USDC / mark), walkBook(book.bids, LIQUIDITY_REF_USDC / mark));
+      } catch {
+        /* unreadable: unknown */
+      }
+      if (stopped) return;
+      const level = liquidityLevel(bps);
+      // Two readings must agree before a known level changes. Unknown shows at once: never guess.
+      if (current == null || current === "unknown" || level === "unknown" || level === seen) current = level;
+      seen = level;
+      listener({ level: current, refSlipBps: bps, at: this.now() });
+    };
+    void read();
+    const timer = setInterval(() => void read(), LIQUIDITY_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   }
 
   dispose() {
@@ -201,6 +241,11 @@ export class PhoenixPriceFeed implements PriceFeed {
       for (const l of this.listeners.get(good)!) l(tick);
     }
   }
+}
+
+interface Book {
+  bids?: [number, number][];
+  asks?: [number, number][];
 }
 
 interface MarketJson {

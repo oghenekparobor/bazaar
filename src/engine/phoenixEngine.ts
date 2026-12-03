@@ -2,15 +2,16 @@
 // Built from the step 3 and step 12 spikes on /spike. Every action is one wallet approval:
 //   loadCoins     first time: register (Phoenix submits it), then deposit. After that: deposit.
 //   open          market order, size = collateral * leverage / mark, in whole lots.
-//   setGutter  cancel the old trigger pair and place the new one (stop loss and take profit share one).
-//   setBell       same transaction shape as setGutter.
+//   setStopLoss  cancel the old trigger pair and place the new one (stop loss and take profit share one).
+//   setBell       same transaction shape as setStopLoss.
 //   close         cancel the trigger pair and send a reduce-only market order.
-//   addSandbags   a deposit from the wallet: the account is cross margin (subaccount 0), so every deposited coin backs the farm.
-// Costs (SPEC-ADDONS.md): the toll is read from Phoenix's fills (estimated from the taker rate until they show up),
-// bees come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
+//   addMargin   a deposit from the wallet: the account is cross margin (subaccount 0), so every deposited coin backs the farm.
+// Costs (SPEC-ADDONS.md): the fee is read from Phoenix's fills (estimated from the taker rate until they show up),
+// slippage come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
 // State comes from the Phoenix trader snapshot (polled) plus the live mark from the price feed.
 
 import { VersionedTransaction } from "@solana/web3.js";
+import { legacyMargin } from "./legacy";
 import {
   AccountRole,
   address,
@@ -223,7 +224,7 @@ export class PhoenixEngine implements TradingEngine {
     });
   }
 
-  async setGutter(price: number | null): Promise<void> {
+  async setStopLoss(price: number | null): Promise<void> {
     return this.setGuards(price, this.state.position?.takeProfitPrice ?? null);
   }
 
@@ -232,7 +233,7 @@ export class PhoenixEngine implements TradingEngine {
   }
 
   async setGuards(stop: number | null, takeProfit: number | null): Promise<void> {
-    return this.action(stop != null && takeProfit != null ? "Setting the gutter and bell" : stop != null ? "Digging the gutter" : takeProfit != null ? "Hanging the bell" : "Removing the guards", async () => {
+    return this.action(stop != null && takeProfit != null ? "Setting the stop loss and take profit" : stop != null ? "Setting the stop loss" : takeProfit != null ? "Setting the take profit" : "Removing the guards", async () => {
       const p = this.requirePosition();
       checkGuards(p, stop, takeProfit, (c, m) => this.check(c, m));
       await this.replaceTriggers(stop, takeProfit);
@@ -264,16 +265,16 @@ export class PhoenixEngine implements TradingEngine {
     });
   }
 
-  /** Sandbags. Cross margin: coins already at market back the farm, so only a new deposit from home adds protection (1 approval). */
-  async addSandbags(usdc: number): Promise<void> {
-    return this.action("Carrying sandbags", async () => {
+  /** Added margin. Cross margin: coins already at market back the farm, so only a new deposit from home adds protection (1 approval). */
+  async addMargin(usdc: number): Promise<void> {
+    return this.action("Adding margin", async () => {
       this.requirePosition();
-      this.check(usdc > 0, "Pick how many coins to add as sandbags.");
+      this.check(usdc > 0, "Pick how many coins to add.");
       this.check(usdc <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc)} USDC at home.`);
       const { instructions } = await this.client.ixs.buildDepositIxs({ authority: this.authority, amount: toMicro(usdc) });
       await this.send(instructions);
       const r = this.loadRecord();
-      if (r) this.saveRecord({ ...r, sandbagsUsdc: (r.sandbagsUsdc ?? 0) + usdc });
+      if (r) this.saveRecord({ ...r, addedMarginUsdc: (r.addedMarginUsdc ?? 0) + usdc });
       await this.refresh();
     });
   }
@@ -339,7 +340,7 @@ export class PhoenixEngine implements TradingEngine {
           feesPaid: ended.fees,
           fundingPaid: funding,
           slippageUsdc: usdc6(before.slippageUsdc + closeSlip),
-          stakeUsdc: before.collateralUsdc + before.sandbagsUsdc,
+          stakeUsdc: before.collateralUsdc + before.addedMarginUsdc,
         };
         if (ended.reason !== "liquidated")
           patch.lastFill = {
@@ -387,7 +388,7 @@ export class PhoenixEngine implements TradingEngine {
       }
       await new Promise((r) => setTimeout(r, 1_500));
     }
-    // History not there yet: estimate. The close toll from the taker rate, the price result from the last mark.
+    // History not there yet: estimate. The close fee from the taker rate, the price result from the last mark.
     const mark = this.marks.get(before.good) ?? before.markPrice;
     const rate = (await this.feed.getTakerFeeRate?.(before.good).catch(() => null)) ?? PAPER_TAKER_FEE;
     const closeFee = usdc6(feeOf(before.size * mark, rate));
@@ -397,7 +398,7 @@ export class PhoenixEngine implements TradingEngine {
       return { reason: "manual", pricePnl: usdc6(collateral - this.closing.collateralBefore + closeFee), fees, closeFee, exitPrice: mark, estimate: true };
     }
     const reason = inferCloseReason(before, mark);
-    if (reason === "liquidated") return { reason, pricePnl: usdc6(-before.collateralUsdc - before.sandbagsUsdc + before.feesPaid + before.fundingPaid), fees: before.feesPaid, closeFee: 0, exitPrice: null, estimate: true };
+    if (reason === "liquidated") return { reason, pricePnl: usdc6(-before.collateralUsdc - before.addedMarginUsdc + before.feesPaid + before.fundingPaid), fees: before.feesPaid, closeFee: 0, exitPrice: null, estimate: true };
     return { reason, pricePnl: usdc6(before.unrealizedPnl), fees, closeFee, exitPrice: mark, estimate: true };
   }
 
@@ -436,9 +437,9 @@ export class PhoenixEngine implements TradingEngine {
     return m;
   }
 
-  // --- costs: toll receipt, rent collector ---
+  // --- costs: fee receipt, rent collector ---
 
-  /** After the opening fill: read the real toll and fill price from Phoenix's fills (estimate until they show up). */
+  /** After the opening fill: read the real fee and fill price from Phoenix's fills (estimate until they show up). */
   private async openReceipt(expected: number) {
     const p = this.state.position;
     if (!p) return;
@@ -521,7 +522,7 @@ export class PhoenixEngine implements TradingEngine {
     };
   }
 
-  // --- gutter and bell: on-exchange conditional (trigger) orders ---
+  // --- stop loss and bell: on-exchange conditional (trigger) orders ---
 
   private async conditionalAccount() {
     const traderAccount = (await this.client.pda.getTraderAddress({
@@ -684,7 +685,9 @@ export class PhoenixEngine implements TradingEngine {
   private loadRecord(): LiveOpenRecord | null {
     try {
       const raw = this.storage?.getItem(`${RECORD_KEY}.${this.wallet.address}`);
-      return raw ? (JSON.parse(raw) as LiveOpenRecord) : null;
+      if (!raw) return null;
+      const r = JSON.parse(raw) as LiveOpenRecord;
+      return { ...r, addedMarginUsdc: r.addedMarginUsdc ?? legacyMargin(r) };
     } catch {
       return null;
     }

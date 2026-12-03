@@ -1,7 +1,7 @@
 "use client";
 
 // Watchtower (SPEC.md "Panels"): a plain line chart of the last 60 minutes of price,
-// with lines for entry, gutter, bell and flood when the crew is at that good's farm.
+// with lines for entry, stop loss, shield and burn-down when the crew is at that good's farm.
 // History: 1-minute Phoenix closes. Then each live tick extends the line.
 
 import { ColorType, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
@@ -13,9 +13,9 @@ import { price } from "./common";
 
 const LINES = [
   { key: "entry", title: "entry", color: "#57534e", style: LineStyle.Solid },
-  { key: "gutter", title: "gutter", color: "#1d4ed8", style: LineStyle.Dashed },
+  { key: "stopLoss", title: "stop loss", color: "#1d4ed8", style: LineStyle.Dashed },
   { key: "bell", title: "shield", color: "#15803d", style: LineStyle.Dashed },
-  { key: "flood", title: "flood", color: "#b91c1c", style: LineStyle.Dotted },
+  { key: "liq", title: "burn-down", color: "#b91c1c", style: LineStyle.Dotted },
 ] as const;
 type LineKey = (typeof LINES)[number]["key"];
 /** Lines within 15% of the price stretch the chart to stay visible. */
@@ -101,7 +101,7 @@ function Chart({ good }: { good: Good }) {
       color: "#d97706",
       lineWidth: 2,
       priceLineVisible: false,
-      // Keep nearby entry, gutter, bell and flood lines in view. Lines far away (e.g. the flood at 1x)
+      // Keep nearby entry, stop loss, shield and burn-down lines in view. Lines far away (e.g. burn-down at 1x)
       // would squash the price flat, so those stay off the scale and are listed in the legend instead.
       autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
         const res = original();
@@ -153,12 +153,12 @@ function Chart({ good }: { good: Good }) {
     lastTime.current = t;
   }, [tick, status]);
 
-  // Entry, gutter, bell and flood lines follow the open position on this good.
+  // Entry, stop loss, shield and burn-down lines follow the open position on this good.
   const want: Record<LineKey, number | null> = {
     entry: position?.entryPrice ?? null,
-    gutter: position?.stopPrice ?? null,
+    stopLoss: position?.stopPrice ?? null,
     bell: position?.takeProfitPrice ?? null,
-    flood: position && position.liqPrice > 0 ? position.liqPrice : null,
+    liq: position && position.liqPrice > 0 ? position.liqPrice : null,
   };
   const wantKey = JSON.stringify(want);
   useEffect(() => {
@@ -201,12 +201,12 @@ function Chart({ good }: { good: Good }) {
           LINES.map((d) => (
             <span key={d.key} className="flex items-center gap-1">
               <span className="inline-block h-0.5 w-4" style={{ background: d.color }} />
-              {d.title} {want[d.key] != null ? price(want[d.key]!) : d.key === "flood" ? "none" : "not set"}
+              {d.title} {want[d.key] != null ? price(want[d.key]!) : d.key === "liq" ? "none" : "not set"}
               {want[d.key] != null && tick && Math.abs(want[d.key]! / tick.mark - 1) > NEAR ? " (off the chart)" : ""}
             </span>
           ))
         ) : (
-          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, gutter, shield and flood lines here.</span>
+          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, stop-loss, shield and burn-down lines here.</span>
         )}
       </div>
     </div>

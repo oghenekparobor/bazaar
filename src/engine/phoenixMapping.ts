@@ -41,10 +41,10 @@ export interface LiveOpenRecord {
   /** Mark the player saw when they clicked Start harvest. */
   expectedPrice?: number;
   feesPaid?: number;
-  /** True when the opening toll was computed from the taker rate, not read from the fill. */
+  /** True when the opening fee was computed from the taker rate, not read from the fill. */
   feeEstimate?: boolean;
   slippageUsdc?: number;
-  sandbagsUsdc?: number;
+  addedMarginUsdc?: number;
   /** Funding estimated from the hourly rate, collected by the rent collector. Positive = paid. */
   fundingPaid?: number;
   rentLastAt?: number;
@@ -98,7 +98,7 @@ export function toPosition(
     stopPrice: stop ? ticksToUsd(stop.trigger.triggerPriceTicks, m) : null,
     takeProfitPrice: tp ? ticksToUsd(tp.trigger.triggerPriceTicks, m) : null,
     openedAt: record?.openedAt ?? opts.now,
-    sandbagsUsdc: record?.sandbagsUsdc ?? 0,
+    addedMarginUsdc: record?.addedMarginUsdc ?? 0,
     feesPaid,
     fundingPaid,
     netPnl: netPnl(unrealizedPnl, feesPaid, fundingPaid),
@@ -144,7 +144,7 @@ export function closeFromFills(
   if (/liquidat|adl/i.test(close.tradeType) || /liquidat/i.test(close.instructionType)) reason = "liquidated";
   else if (/conditional/i.test(close.instructionType)) {
     const dist = (x: number | null) => (x == null ? Infinity : Math.abs(exitPrice - x));
-    reason = dist(p.takeProfitPrice) <= dist(p.stopPrice) ? "bell" : "gutter";
+    reason = dist(p.takeProfitPrice) <= dist(p.stopPrice) ? "bell" : "stopLoss";
   }
   const r6 = (x: number) => Math.round(x * 1e6) / 1e6 + 0;
   return { reason, realizedPnl: r6(pnl), exitPrice, pricePnl: r6(price), fees: r6(fees), closeFee: r6(Number(close.fees)) };
@@ -152,16 +152,16 @@ export function closeFromFills(
 
 /**
  * Fallback when the fill history has not caught up: name the ending from the last mark.
- * A bell or gutter the mark reached (within 0.5%) wins. It is only a flood if the mark actually
+ * A bell or stop loss the mark reached (within 0.5%) wins. It is only a liquidation if the mark actually
  * reached the liquidation price (within 1%); anything else was closed somewhere else (another tab, Phoenix's site).
  */
 export function inferCloseReason(p: Position, lastMark: number): CloseReason {
   const near = (target: number, tol: number) => Math.abs(lastMark / target - 1) <= tol;
   const long = p.side === "long";
   if (p.takeProfitPrice != null && (long ? lastMark >= p.takeProfitPrice : lastMark <= p.takeProfitPrice)) return "bell";
-  if (p.stopPrice != null && (long ? lastMark <= p.stopPrice : lastMark >= p.stopPrice)) return "gutter";
+  if (p.stopPrice != null && (long ? lastMark <= p.stopPrice : lastMark >= p.stopPrice)) return "stopLoss";
   if (p.takeProfitPrice != null && near(p.takeProfitPrice, 0.005)) return "bell";
-  if (p.stopPrice != null && near(p.stopPrice, 0.005)) return "gutter";
+  if (p.stopPrice != null && near(p.stopPrice, 0.005)) return "stopLoss";
   if (p.liqPrice > 0 && ((long ? lastMark <= p.liqPrice : lastMark >= p.liqPrice) || near(p.liqPrice, 0.01))) return "liquidated";
   return "manual";
 }

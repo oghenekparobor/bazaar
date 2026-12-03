@@ -10,10 +10,11 @@ import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import type { VersionedTransaction } from "@solana/web3.js";
 import {
   BELL_PRESETS,
-  GUTTER_PRESETS,
+  STOP_PRESETS,
   LOAD_SIZES,
-  distanceToFloodPct,
-  flood,
+  distanceToLiqPct,
+  danger,
+  stopDanger,
   stopPrice,
   takeProfitPrice,
   type LoadSize,
@@ -22,7 +23,7 @@ import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
 import { GOODS, type EngineState, type Good, type Mode, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
-import { cashStep, cashTone, crowdMood, crowdSize, floodStage } from "@/game/mapping";
+import { cashStep, cashTone, crowdMood, crowdSize, dangerStage, ATTACKERS, attackerOf } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { RPC_URL, WalletProviders } from "@/ui/WalletProviders";
 
@@ -57,7 +58,7 @@ function Debug() {
   const [coins, setCoins] = useState("100");
   const [load, setLoad] = useState<LoadSize>("backpack");
   const [moveCoins, setMoveCoins] = useState("100");
-  const [customGutter, setCustomGutter] = useState("");
+  const [customStop, setCustomStop] = useState("");
   const [customBell, setCustomBell] = useState("");
 
   useEffect(() => {
@@ -150,7 +151,7 @@ function Debug() {
   const n = (x: number | null | undefined, d = 4) =>
     x == null || !Number.isFinite(x) ? "-" : x.toLocaleString("en-US", { maximumFractionDigits: d });
 
-  const floodValue = p ? flood(p.side, p.entryPrice, p.markPrice, p.liqPrice) : 0;
+  const dangerValue = p ? danger(p.side, p.entryPrice, p.markPrice, p.liqPrice) : 0;
   const tick = p ? ticks[p.good] : undefined;
 
   return (
@@ -273,10 +274,11 @@ function Debug() {
                     ["mark", n(p.markPrice)],
                     ["liq price", n(p.liqPrice)],
                     ["unrealized pnl", `${n(p.unrealizedPnl, 6)} USDC`],
-                    ["gutter (stop)", n(p.stopPrice)],
+                    ["stop loss", n(p.stopPrice)],
                     ["bell (take profit)", n(p.takeProfitPrice)],
-                    ["flood", `${floodValue.toFixed(4)} → ${floodStage(floodValue)}`],
-                    ["distance to flood", `${n(distanceToFloodPct(p.side, p.markPrice, p.liqPrice), 3)}%`],
+                    ["danger", `${dangerValue.toFixed(4)} → ${dangerStage(dangerValue)}, ${ATTACKERS[dangerStage(dangerValue)]} ${attackerOf(p.side)}s`],
+                    ["guards stand at", n(stopDanger(p.side, p.entryPrice, p.stopPrice, p.liqPrice), 4)],
+                    ["distance to liquidation", `${n(distanceToLiqPct(p.side, p.markPrice, p.liqPrice), 3)}%`],
                     ["crowd", `${crowdSize(tick?.change60s ?? 0)} buyers, ${crowdMood(p.side, tick?.change60s ?? 0)}`],
                     ["cash", `step ${cashStep(p.collateralUsdc, p.unrealizedPnl)}/4, ${cashTone(p.unrealizedPnl)}`],
                   ] as const
@@ -289,20 +291,20 @@ function Debug() {
               </tbody>
             </table>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-24">Gutter:</span>
-              {GUTTER_PRESETS.map((f) => {
+              <span className="w-24">Stop loss:</span>
+              {STOP_PRESETS.map((f) => {
                 const price = stopPrice(p.side, p.entryPrice, p.leverage, f);
                 return (
-                  <button key={f} className={btn} onClick={act(() => engine.setGutter(price))}>
+                  <button key={f} className={btn} onClick={act(() => engine.setStopLoss(price))}>
                     lose {n(p.collateralUsdc * f, 2)} @ {n(price)}
                   </button>
                 );
               })}
-              <button className={btn} onClick={act(() => engine.setGutter(null))}>
+              <button className={btn} onClick={act(() => engine.setStopLoss(null))}>
                 clear
               </button>
-              <input className={`${field} w-24`} placeholder="price" value={customGutter} onChange={(e) => setCustomGutter(e.target.value)} />
-              <button className={btn} disabled={!(Number(customGutter) > 0)} onClick={act(() => engine.setGutter(Number(customGutter)))}>
+              <input className={`${field} w-24`} placeholder="price" value={customStop} onChange={(e) => setCustomStop(e.target.value)} />
+              <button className={btn} disabled={!(Number(customStop) > 0)} onClick={act(() => engine.setStopLoss(Number(customStop)))}>
                 set at price
               </button>
             </div>

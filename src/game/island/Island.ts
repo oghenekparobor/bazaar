@@ -1,24 +1,29 @@
-// The Market Day island: canvas renderer, harvest animation and camera (port of the Market Day v11 design).
+// The Market Day island: canvas renderer, harvest animation and camera (port of the Market Day v13 design).
 // It reads a snapshot from the store each frame (getView) and never does trading maths itself.
-// Add-on beats (SPEC-ADDONS.md) are played once per store event, keyed on its time:
+// Danger (SPEC-CORRECTION-1.md): attackers walk from the forest (or the hills, on a short) along a track to the open farm.
+// How far they are is the danger number. Guards stand on the line where the stop loss sits, and nothing passes them.
+// Rain shows how deep a market is; it never has anything to do with danger.
+// Beats are played once per store event, keyed on its time:
 //   opening       the crew walks from home to the toll gate and waits there while the order confirms
-//   lastFill      the gate opens, goblins take the toll, bees steal the slippage, the crew walks on (or home)
+//   lastFill      the troll takes the toll and lifts the gate, bandits steal the slippage, the crew walks on (or home)
 //   rent visit    the rent collector walks to the storefront desk and takes (or drops) coins
-//   sandbags      a worker carries a bag from home and a ring of sandbags grows around the farm
-//   gutter set    a builder walks out and digs a trench from the farm to the sea
-// The world is a 3000 x 1900 canvas inside a CSS-transformed div; the camera pans, zooms and rotates it.
+//   added margin  a worker carries timber from home and a fence grows around the farm
+//   close         a stop loss: the guards drive the attackers back. A liquidation: the farm burns to ash
+// The world is a 3000 x 2060 canvas inside a CSS-transformed div; the camera pans, zooms and rotates it.
 // Overlay labels in the DOM carry data-wx / data-wy (island units) and are placed here every frame.
 
-import { beeCount, crewOf } from "@/engine/math";
+import { crewOf } from "@/engine/math";
+import type { LiquidityLevel } from "@/engine/types";
 import type { FarmId } from "../farms";
+import { attackerOf, banditCount, dangerStage, defenderOf, herd, ATTACKERS, type Animal } from "../mapping";
 import {
+  CAVE,
   DECO,
+  DEN,
   DESK,
   FLOW,
   GATE,
-  GOBP,
-  GOB_HOUSES,
-  HIVE,
+  HILLS,
   HOMEP,
   HOME_BACK,
   IMGS,
@@ -33,7 +38,6 @@ import {
   SPOTS,
   STAIRS,
   TREES,
-  TRENCH_AVOID,
   TX0,
   TY0,
   WALKERS,
@@ -63,14 +67,20 @@ export interface IslandView {
     /** Profit after costs. */
     pnl: number;
     margin: number;
-    /** 0..1: adverse move / move to the flood line (clouds 0.5, rain 0.75, washed out 1). */
-    flood: number;
-    hasStop: boolean;
+    side: "long" | "short";
+    /** 0..1: adverse move / move to liquidation. */
+    danger: number;
+    /** The guards' line on the same scale. null with no stop loss. */
+    stop: number | null;
     /** Shield (take-profit) fill 0..1, null when none is set. */
     shield: number | null;
-    sandbags: number;
+    addedMargin: number;
     funding: number;
   } | null;
+  /** How deep each market is: rain and ground on its farm. */
+  liquidity: Record<FarmId, LiquidityLevel>;
+  /** A liquidated farm, ash until the summary is closed. */
+  ash: FarmId | null;
   /** A farm the trade sheet is open on. */
   selected: FarmId | null;
   /** A crew on its way to the toll gate (order sent, not filled yet). */
@@ -115,7 +125,7 @@ interface Receipt {
 
 interface Trip {
   id: FarmId;
-  kind: "out" | "home" | "back" | "sand" | "build";
+  kind: "out" | "home" | "back" | "fence";
   n: number;
   a: Agent;
   lag: number;
@@ -126,17 +136,6 @@ interface Trip {
   arrived?: boolean;
   wait?: number;
   next?: (() => void) | null;
-  done?: boolean;
-}
-
-interface Squad {
-  tr: Trip;
-  a: Agent;
-  ph: "go" | "wait" | "hit" | "back";
-  paid?: boolean;
-  coin?: boolean;
-  w?: number;
-  f: Agent[];
   done?: boolean;
 }
 
@@ -154,7 +153,34 @@ type Fx =
   | { k: "boom" | "coin"; x: number; y: number; t0: number }
   | { k: "lbl"; wx: number; wy: number; text: string; col: string; t0: number };
 
-const INK = { water: "#4aa8cc", foam: "#a6dcea", gold: "#f2c14e", goldD: "#c8922a" };
+/** The guards driving the attackers back, or being overrun. */
+interface Fight {
+  farm: FarmId;
+  side: "long" | "short";
+  at: number;
+  overrun: boolean;
+  t0: number;
+}
+
+interface SeaTrip {
+  k: string;
+  a: Pt;
+  b: Pt;
+  t0: number;
+  dur: number;
+}
+
+const FIRES = [
+  [-90, -30, 1],
+  [70, -50, 4],
+  [-20, 40, 2],
+  [100, 30, 5],
+  [0, -80, 6],
+];
+
+type Add = (x: number, y: number, f: (sx: number, sy: number) => void) => void;
+
+const INK = { gold: "#f2c14e", goldD: "#c8922a" };
 const agent0 = (): Agent => ({ pts: [], segs: [], L: 0, s: 0, dir: 1, carry: false, wait: 0, spd: 0 });
 
 export class Island {
@@ -178,23 +204,24 @@ export class Island {
   private projKey: string | null = null;
   private wPat: CanvasPattern | null = null;
   private foamC: HTMLCanvasElement | null = null;
-  /** Gutter trench path per farm, ground px: farm to the nearest sea tile. */
-  private TR: Partial<Record<FarmId, number[][]>> = {};
   private parts: { x: number; y: number; vx: number; vy: number; life: number; col: string }[] = [];
   private fx: Fx[] = [];
   private flows: Partial<Record<FarmId, Flow>> = {};
   private shop = { stock: {} as Partial<Record<FarmId, number>>, cust: [] as Agent[], spawn: 800 };
   private trips: Trip[] = [];
-  private gobs: Squad[] = [];
+  private fights: Fight[] = [];
+  private seaTrips: SeaTrip[] = [];
+  private nextSea = 0;
   private coll: Collector[] = [];
-  private bees: { k: number; t0: number; tx: number; ty: number }[] = [];
-  private bolts: { pts: Pt[]; t0: number }[] = [];
+  private bandits: { k: number; t0: number }[] = [];
   private rings: Partial<Record<FarmId, number>> = {};
-  private trench: Partial<Record<FarmId, { prog: number; dig: boolean }>> = {};
+  /** The danger shown, easing toward the real one. */
+  private shown = 0;
+  private ashAt = 0;
+  private trollT = -1e9;
+  private fontUi = "sans-serif";
   private gateOpen = 0;
-  private flashL = 0;
   private shHit: { t0: number; col: string } | null = null;
-  private flash = 0;
   private lastT = 0;
   private lastFrame = 0;
   private raf = 0;
@@ -206,7 +233,7 @@ export class Island {
     [0.82, 560, 1],
   ];
   /** Store events already played (keyed on their time) and the last position seen. */
-  private seen = { opening: 0, fill: 0, visit: 0, close: 0, sandbags: 0, init: false };
+  private seen = { opening: 0, fill: 0, visit: 0, close: 0, added: 0, init: false };
   private lastPos: IslandView["position"] = null;
   private disposed = false;
   private readonly off: (() => void)[] = [];
@@ -219,6 +246,8 @@ export class Island {
     private readonly getView: () => IslandView,
   ) {
     this.ctx = canvas.getContext("2d")!;
+    // Canvas text cannot read CSS variables: take the resolved font names.
+    this.fontUi = getComputedStyle(canvas).fontFamily;
     this.loadImages();
     const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, k: K, f: (e: WindowEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
@@ -481,15 +510,12 @@ export class Island {
   };
 
   // ---------- effects ----------
-  /** Particles over a farm when a trade ends; a splash and blue screen tint for a flood. */
-  private burst(farm: IslandFarm, kind: "flood" | "win" | "loss") {
+  /** Particles over a farm when a trade ends; an explosion for a burn-down. */
+  private burst(farm: IslandFarm, kind: "burn" | "win" | "loss") {
     const q = this.ground(farm.x, farm.y);
-    if (kind === "flood") {
-      this.fx.push({ k: "boom", x: q[0], y: q[1], t0: performance.now() });
-      this.flash = 30;
-    }
+    if (kind === "burn") this.fx.push({ k: "boom", x: q[0], y: q[1], t0: performance.now() });
     for (let i = 0; i < 22; i++) {
-      const col = kind === "flood" ? (i % 2 ? INK.water : INK.foam) : kind === "loss" ? (i % 2 ? "#9a8f80" : "#c9bfae") : i % 2 ? INK.gold : INK.goldD;
+      const col = kind === "burn" ? (i % 2 ? "#e8730c" : "#3b3230") : kind === "loss" ? (i % 2 ? "#9a8f80" : "#c9bfae") : i % 2 ? INK.gold : INK.goldD;
       this.parts.push({ x: q[0] / 4 + Math.random() * 16 - 8, y: (q[1] - 60) / 4, vx: (Math.random() - 0.5) * 2.2, vy: -1.6 - Math.random() * 2, life: 24 + Math.random() * 16, col });
     }
   }
@@ -511,8 +537,9 @@ export class Island {
       S.fill = view.lastFill?.at ?? 0;
       S.visit = view.rentVisit?.at ?? 0;
       S.close = view.lastClose?.at ?? 0;
-      S.sandbags = pos?.sandbags ?? 0;
-      if (pos?.sandbags) this.rings[pos.farm] = 1;
+      S.added = pos?.addedMargin ?? 0;
+      if (pos?.addedMargin) this.rings[pos.farm] = 1;
+      this.shown = pos ? Math.min(pos.danger, pos.stop ?? 1) : 0;
       this.lastPos = pos;
       return;
     }
@@ -546,11 +573,6 @@ export class Island {
     if (!view.opening && !pos) {
       for (const tr of this.trips)
         if (tr.kind === "out" && !tr.receipt) {
-          const sq = this.gobs.find((x) => x.tr === tr);
-          if (sq) {
-            sq.ph = "back";
-            sq.coin = false;
-          }
           const q = this.tripPos(tr, 0);
           tr.kind = "back";
           tr.holding = false;
@@ -563,9 +585,9 @@ export class Island {
       S.visit = view.rentVisit.at;
       this.rentVisit(view.rentVisit.amount);
     }
-    // Sandbags.
-    if (pos && pos.sandbags > S.sandbags + 1e-9) this.mkTrip(pos.farm, "sand", [...HOMEP, ...PAST[pos.farm]], 1);
-    S.sandbags = pos?.sandbags ?? 0;
+    // Fence.
+    if (pos && pos.addedMargin > S.added + 1e-9) this.mkTrip(pos.farm, "fence", [...HOMEP, ...PAST[pos.farm]], 1);
+    S.added = pos?.addedMargin ?? 0;
     // The farm closed.
     const was = this.lastPos;
     if (was && (!pos || pos.farm !== was.farm)) {
@@ -573,24 +595,26 @@ export class Island {
       const farm = view.farms.find((f) => f.id === was.farm);
       if (lc && lc.at !== S.close) {
         S.close = lc.at;
-        if (farm) this.burst(farm, lc.reason === "liquidated" ? "flood" : lc.win ? "win" : "loss");
+        if (farm) this.burst(farm, lc.reason === "liquidated" ? "burn" : lc.win ? "win" : "loss");
+        const burned = lc.reason === "liquidated";
+        if (burned) this.ashAt = performance.now();
+        if (lc.reason === "stopLoss" || (burned && was.stop != null)) this.fights.push({ farm: was.farm, side: was.side, at: was.stop ?? 0.5, overrun: burned, t0: performance.now() });
         if (lc.reason === "bell" && farm) this.shHit = { t0: performance.now(), col: farm.colour };
         const lastRent = lc.funding - was.funding;
         if (Math.abs(lastRent) > 1e-9) this.rentVisit(lastRent);
       }
       this.clearFlow(was.farm);
       this.rings[was.farm] = 0;
-      delete this.trench[was.farm];
-      this.trips = this.trips.filter((tr) => !(tr.id === was.farm && (tr.kind === "out" || tr.kind === "sand" || tr.kind === "build")));
+      this.shown = 0;
+      this.trips = this.trips.filter((tr) => !(tr.id === was.farm && (tr.kind === "out" || tr.kind === "fence")));
     }
     this.lastPos = pos;
   }
 
-  // ---------- trips: toll gate, goblins, bees, sandbags, builder ----------
+  // ---------- trips: toll gate, bandits, fence ----------
   private mkTrip(id: FarmId, kind: Trip["kind"], pts: number[][], n: number) {
     const tr: Trip = { id, kind, n, a: this.mkAgent(pts, 0.12), lag: 34, stage: 0, f: [] };
     this.trips.push(tr);
-    if (kind === "out" || kind === "home") this.gobs.push({ tr, a: this.mkAgent(GOBP, 0.3), ph: "go", f: [] });
     return tr;
   }
   private newLeg(tr: Trip, pts: number[][]) {
@@ -651,30 +675,7 @@ export class Island {
     }
     this.coll = this.coll.filter((co) => !co.done);
     const pn = performance.now();
-    this.bees = this.bees.filter((b) => pn - b.t0 < 3000);
-    for (const sq of this.gobs) {
-      if (sq.ph === "go") {
-        sq.a.s += sq.a.spd * dt;
-        if (sq.a.s >= sq.a.L) {
-          sq.a.s = sq.a.L;
-          sq.ph = "wait";
-        }
-      }
-      if (sq.ph === "wait" && sq.paid) {
-        sq.ph = "hit";
-        sq.w = 800;
-      } else if (sq.ph === "hit") {
-        sq.w! -= dt;
-        if (sq.w! <= 0) {
-          sq.ph = "back";
-          sq.coin = true;
-        }
-      } else if (sq.ph === "back") {
-        sq.a.s -= sq.a.spd * dt;
-        if (sq.a.s <= 0) sq.done = true;
-      }
-    }
-    this.gobs = this.gobs.filter((sq) => !sq.done);
+    this.bandits = this.bandits.filter((b) => pn - b.t0 < 2200);
   }
   private tripArrive(tr: Trip) {
     if (tr.kind === "out") {
@@ -685,28 +686,23 @@ export class Island {
     } else if (tr.kind === "home") {
       if (tr.stage === 0) this.gateBeat(tr);
       else tr.done = true;
-    } else if (tr.kind === "sand") {
+    } else if (tr.kind === "fence") {
       tr.done = true;
       this.rings[tr.id] = Math.min(3, (this.rings[tr.id] ?? 0) + 1);
-    } else if (tr.kind === "build") {
-      tr.done = true;
-      const tn = this.trench[tr.id];
-      if (tn) tn.dig = true;
     } else tr.done = true;
   }
-  /** At the gate: it opens, goblins take the toll, bees take the slippage, then the crew walks on. */
+  /** At the gate: the troll takes the toll and lifts it, bandits grab the slippage, then the crew walks on. */
   private gateBeat(tr: Trip) {
     const r = tr.receipt ?? { fee: 0, bps: 0, slip: 0, est: false }, home = tr.kind === "home";
     this.gateOpen = performance.now() + 3200;
     this.coinAt(GATE[0] - 24, GATE[1]);
     if (r.fee > 0) this.label(GATE[0], GATE[1] - 30, `${r.est ? "~" : ""}−${fa(r.fee)} toll`, "#ffb3a6");
-    const nb = beeCount(r.bps);
-    const sq = this.gobs.find((x) => x.tr === tr);
-    if (sq) sq.paid = true;
-    if (nb && r.slip > 0) {
-      const t0 = performance.now() + 200;
-      for (let k = 0; k < nb * 5; k++) this.bees.push({ k, t0: t0 + k * 45, tx: GATE[0] + 70, ty: GATE[1] });
-      setTimeout(() => this.label(GATE[0] + 110, GATE[1] + 60, `−${fa(r.slip)} bees`, "#ffe38a"), 1100);
+    this.trollT = performance.now();
+    const nb = r.slip > 0 ? banditCount(r.bps) : 0;
+    if (nb) {
+      const t0 = performance.now() + 300;
+      for (let k = 0; k < nb; k++) this.bandits.push({ k, t0: t0 + k * 160 });
+      setTimeout(() => this.label(GATE[0] + 150, GATE[1] + 70, `−${fa(r.slip)} bandits`, "#ffb3a6"), 1000);
     }
     tr.wait = nb ? 2500 : 1100;
     tr.next = () => {
@@ -714,22 +710,6 @@ export class Island {
       this.newLeg(tr, home ? HOME_BACK : [[-110, 690], ...PAST[tr.id]]);
     };
   }
-  private syncTrench(pos: IslandView["position"], dt: number) {
-    for (const id of Object.keys(this.trench) as FarmId[])
-      if (!pos || pos.farm !== id || !pos.hasStop) {
-        delete this.trench[id];
-        this.trips = this.trips.filter((tr) => !(tr.id === id && tr.kind === "build"));
-      }
-    if (!pos) return;
-    const id = pos.farm;
-    if (pos.hasStop && !this.trench[id] && !this.trips.some((tr) => tr.id === id && tr.kind === "out")) {
-      this.trench[id] = { prog: 0, dig: false };
-      this.mkTrip(id, "build", [...HOMEP, ...PAST[id]], 1);
-    }
-    const tn = this.trench[id];
-    if (tn?.dig) tn.prog = Math.min(1, tn.prog + dt / 6500);
-  }
-
   // ---------- harvest → storefront ----------
   private mkAgent(pts: number[][], spd: number): Agent {
     const segs: number[] = [];
@@ -974,36 +954,6 @@ export class Island {
     fx.drawImage(f1, 0, 0);
     fx.drawImage(f2, 0, 0);
     this.foamC = fc;
-    // Gutter trenches: from each farm to the nearest sea tile, not cutting through home, the storefront or the gate.
-    this.TR = {};
-    for (const [id, x0, y0] of [
-      ["lumber", 175, 95],
-      ["meat", 140, 205],
-      ["gold", 360, 80],
-    ] as [FarmId, number, number][]) {
-      const fxx = x0 * 4, fy = y0 * 4 + 40;
-      let best: Pt | null = null, bd = 1e9;
-      for (let y = Y0; y < Y1; y++)
-        for (let x = X0; x < X1; x++) {
-          if (lv(x, y) >= 0 || lv(x, y - 1) >= 1) continue;
-          if (!([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).some(([dx, dy]) => lv(x + dx, y + dy) >= 0)) continue;
-          const cx = x * 64 + 32, cy = y * 64 + 32;
-          let d = Math.hypot(cx - fxx, cy - fy);
-          for (const [ox, oy] of TRENCH_AVOID) {
-            const vx = cx - fxx, vy = cy - fy, L2 = vx * vx + vy * vy || 1, k = Math.max(0, Math.min(1, ((ox - fxx) * vx + (oy - fy) * vy) / L2));
-            if (Math.hypot(fxx + vx * k - ox, fy + vy * k - oy) < 130) d += 5000;
-          }
-          if (d < bd) {
-            bd = d;
-            best = [cx, cy];
-          }
-        }
-      if (!best) continue;
-      bd = Math.hypot(best[0] - fxx, best[1] - fy);
-      const pts: number[][] = [], n = Math.max(2, Math.round(bd / 24));
-      for (let i = 0; i <= n; i++) pts.push([fxx + ((best[0] - fxx) * i) / n, fy + ((best[1] - fy) * i) / n]);
-      this.TR[id] = pts;
-    }
   }
   private buildProj() {
     if (!this.layers) return null;
@@ -1116,13 +1066,11 @@ export class Island {
     c.textBaseline = "middle";
     c.fillText("TOLL", b[0], b[1] - 91);
   }
-  private bag(c: Ctx, x: number, y: number) {
+  private timber(c: Ctx, x: number, y: number) {
     c.fillStyle = "#2a2018";
-    c.fillRect(Math.round(x - 16), Math.round(y - 11), 32, 22);
-    c.fillStyle = "#c9a66b";
-    c.fillRect(Math.round(x - 13), Math.round(y - 8), 26, 16);
-    c.fillStyle = "#8a6a3c";
-    c.fillRect(Math.round(x - 2), Math.round(y - 8), 4, 16);
+    c.fillRect(Math.round(x - 24), Math.round(y - 7), 48, 14);
+    c.fillStyle = "#c4844c";
+    c.fillRect(Math.round(x - 22), Math.round(y - 5), 44, 10);
   }
   private ledger(c: Ctx, x: number, y: number, f: number) {
     const lx = Math.round(x + f * 16 - 10), ly = Math.round(y - 62);
@@ -1134,176 +1082,307 @@ export class Island {
     c.fillRect(lx + 5, ly + 7, 10, 2);
     c.fillRect(lx + 5, ly + 12, 10, 2);
   }
-  private sandRings(c: Ctx, view: IslandView) {
+  /** One wooden fence ring per margin add, up to three. */
+  private fences(c: Ctx, view: IslandView) {
     for (const f of view.farms) {
-      const n = this.rings[f.id] ?? 0;
-      if (!n) continue;
       const cx = f.x * 4, cy = f.y * 4 + 10, z = zAt(cx, cy);
-      for (const [dz, fill] of [
-        [0, "#7a5a30"],
-        [9, "#d9b57a"],
-      ] as const) {
+      for (let k = (this.rings[f.id] ?? 0) - 1; k >= 0; k--) {
+        const r = 120 + k * 28, N = Math.round((Math.PI * 2 * r) / 42);
+        const q = Array.from({ length: N + 1 }, (_, j) => this.P(cx + Math.cos((j / N) * Math.PI * 2) * r, cy + Math.sin((j / N) * Math.PI * 2) * r, z));
         c.save();
-        c.setTransform(...this.aff(z + dz));
-        c.fillStyle = fill;
-        c.strokeStyle = "#2a2018";
-        c.lineWidth = 3;
-        for (let k = 0; k < n; k++) {
-          const r = 112 + k * 24, nb = Math.round((Math.PI * 2 * r) / 30);
-          for (let j = 0; j < nb; j++) {
-            const an = ((j + (k % 2) * 0.5) / nb) * Math.PI * 2;
-            c.save();
-            c.translate(cx + Math.cos(an) * r, cy + Math.sin(an) * r);
-            c.rotate(an + Math.PI / 2);
-            c.beginPath();
-            if (c.roundRect) c.roundRect(-13, -8, 26, 16, 5);
-            else c.rect(-13, -8, 26, 16);
-            c.fill();
-            c.stroke();
-            c.restore();
-          }
+        c.lineJoin = "round";
+        for (const dy of [12, 24]) {
+          c.beginPath();
+          q.forEach((p, i) => (i ? c.lineTo(p[0], p[1] - dy) : c.moveTo(p[0], p[1] - dy)));
+          c.strokeStyle = "#2a2018";
+          c.lineWidth = 7;
+          c.stroke();
+          c.strokeStyle = "#c4844c";
+          c.lineWidth = 3;
+          c.stroke();
+        }
+        for (const p of q) {
+          c.fillStyle = "#2a2018";
+          c.fillRect(Math.round(p[0] - 5), Math.round(p[1] - 32), 10, 34);
+          c.fillStyle = "#935c33";
+          c.fillRect(Math.round(p[0] - 3), Math.round(p[1] - 30), 6, 30);
         }
         c.restore();
       }
     }
   }
-  private path(c: Ctx, pts: number[][], k: number) {
-    const n = Math.max(1, Math.round((pts.length - 1) * k));
+  // ---------- liquidity: ground and light rain ----------
+  private liquidityGround(c: Ctx, view: IslandView) {
+    for (const f of view.farms) {
+      const lv = view.liquidity[f.id], cx = f.x * 4, cy = f.y * 4 + 20;
+      if (lv === "unknown") continue; // neutral ground: never guess
+      c.save();
+      c.setTransform(...this.aff(zAt(cx, cy) + 1));
+      c.beginPath();
+      c.ellipse(cx, cy, 190, 150, 0, 0, Math.PI * 2);
+      c.fillStyle = lv === "deep" ? "rgba(60,160,70,.26)" : lv === "thin" ? "rgba(214,170,96,.42)" : "rgba(150,170,90,.12)";
+      c.fill();
+      if (lv === "thin") {
+        c.strokeStyle = "rgba(110,68,37,.7)";
+        c.lineWidth = 3;
+        for (let i = 0; i < 9; i++) {
+          const r0 = 40 + ((i * 37) % 110);
+          let x = cx + Math.cos(i * 0.7) * r0, y = cy + Math.sin(i * 0.7) * r0 * 0.8;
+          c.beginPath();
+          c.moveTo(x, y);
+          for (let k = 0; k < 3; k++) {
+            x += 14 + ((k * 7) % 9);
+            y += k % 2 ? 8 : -6;
+            c.lineTo(x, y);
+          }
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+  }
+  /** Never over a farm that is burning, so rain does not look like it fights fires. */
+  private rain(c: Ctx, view: IslandView, t: number) {
+    for (const f of view.farms) {
+      const lv = view.liquidity[f.id];
+      if (lv === "thin" || lv === "unknown" || view.ash === f.id || (view.position?.farm === f.id && this.shown >= 0.5)) continue;
+      const g = this.ground(f.x, f.y), n = lv === "deep" ? 34 : 12;
+      c.save();
+      c.strokeStyle = "rgba(200,225,255,.55)";
+      c.lineWidth = 2;
+      c.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = g[0] + ((i * 97) % 400) - 200, y = g[1] - 300 + ((t * 0.5 + i * 71) % 320);
+        c.moveTo(x, y);
+        c.lineTo(x - 4, y + 14);
+      }
+      c.stroke();
+      c.restore();
+    }
+  }
+
+  // ---------- danger: attackers, guards, fire ----------
+  /** The track from the attackers' home (D) over the farm's fence line (F, danger 0.5) to the farm's wall (E, danger 1). Kept clear of the building so it never hides the animals. */
+  private track(f: IslandFarm, side: "long" | "short") {
+    const D = side === "long" ? DEN : HILLS, C: Pt = [f.x * 4, f.y * 4 + 20], dx = D[0] - C[0], dy = D[1] - C[1], L = Math.hypot(dx, dy) || 1;
+    const F: Pt = [C[0] + (dx / L) * 340, C[1] + (dy / L) * 340], E: Pt = [C[0] + (dx / L) * 160, C[1] + (dy / L) * 160];
+    const at = (d: number): Pt => {
+      const [A, B, k] = d <= 0.5 ? [D, F, d / 0.5] : [F, E, (d - 0.5) / 0.5];
+      return [A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k];
+    };
+    return { F, C, at, nx: -dy / L, ny: dx / L, fwd: C[0] >= D[0] ? 1 : -1 };
+  }
+  private groundLine(c: Ctx, a: Pt, b: Pt) {
+    const n = Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 24));
     c.beginPath();
     for (let i = 0; i <= n; i++) {
-      const p = pts[i], q = this.P(p[0], p[1], zAt(p[0], p[1]) + 2);
+      const q = this.onGround(a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n);
       if (i) c.lineTo(q[0], q[1]);
       else c.moveTo(q[0], q[1]);
     }
   }
-  /** The flood on the ground: a pond spreading from the farm and a stream to the sea; a dug gutter drains it. */
-  private groundWater(c: Ctx, view: IslandView, t: number) {
+  private trackGround(c: Ctx, view: IslandView) {
     const pos = view.position;
-    for (const f of view.farms) {
-      const pts = this.TR[f.id], tn = this.trench[f.id], r = pos?.farm === f.id ? pos.flood : 0;
-      if (!pts) continue;
-      if (tn && tn.prog > 0) {
-        c.save();
-        c.lineCap = "round";
-        c.lineJoin = "round";
-        this.path(c, pts, tn.prog);
-        c.strokeStyle = "#2a2018";
-        c.lineWidth = 26;
-        c.stroke();
-        c.strokeStyle = "#6e4425";
-        c.lineWidth = 20;
-        c.stroke();
-        c.strokeStyle = "#3e2615";
-        c.lineWidth = 10;
-        c.stroke();
-        if (tn.prog >= 1 && r > 0.55) {
-          this.path(c, pts, 1);
-          c.strokeStyle = "rgba(90,170,220,.9)";
-          c.lineWidth = 9;
-          c.stroke();
-          c.setLineDash([10, 16]);
-          c.lineDashOffset = -t / 14;
-          c.strokeStyle = "#e9fbff";
-          c.lineWidth = 3;
-          c.stroke();
-        }
-        c.restore();
-      }
-      const k = Math.max(0, (r - 0.6) / 0.4) * (tn && tn.prog >= 1 ? 0.45 : 1);
-      if (k <= 0) continue;
-      const cx = f.x * 4, cy = f.y * 4 + 30, z = zAt(cx, cy) + 1, R = 50 + k * 230;
+    if (pos) {
+      const tk = this.track(view.farms.find((f) => f.id === pos.farm)!, pos.side);
       c.save();
-      c.setTransform(...this.aff(z));
-      c.beginPath();
-      c.ellipse(cx, cy, R, R * 0.8, 0, 0, Math.PI * 2);
-      c.fillStyle = "rgba(64,140,196,.62)";
-      c.fill();
-      c.lineWidth = 5;
-      c.strokeStyle = "rgba(233,251,255,.7)";
+      c.lineCap = "round";
+      c.lineJoin = "round";
+      this.groundLine(c, tk.at(0), tk.F);
+      c.strokeStyle = "rgba(110,68,37,.3)";
+      c.lineWidth = 22;
       c.stroke();
-      for (let i = 0; i < 10; i++) {
-        const ph = (t / 900 + i * 0.37) % 1, a = i * 2.4, rr = (0.2 + ((i * 37) % 70) / 100) * R;
-        c.beginPath();
-        c.ellipse(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.8, 4 + ph * 20, (4 + ph * 20) * 0.6, 0, 0, Math.PI * 2);
-        c.strokeStyle = `rgba(233,251,255,${((1 - ph) * 0.8).toFixed(2)})`;
-        c.lineWidth = 2;
+      if (pos.stop != null) {
+        const q = tk.at(pos.stop);
+        this.groundLine(c, [q[0] - tk.nx * 110, q[1] - tk.ny * 110], [q[0] + tk.nx * 110, q[1] + tk.ny * 110]);
+        c.strokeStyle = "#7fd88f";
+        c.lineWidth = 6;
+        c.setLineDash([14, 12]);
         c.stroke();
       }
       c.restore();
-      if (!(tn && tn.prog >= 1) && k > 0.3) {
+    }
+    if (view.ash && performance.now() - this.ashAt > 2600)
+      for (const [x, y] of this.ashSpots(view)) {
         c.save();
-        c.lineCap = "round";
-        c.lineJoin = "round";
-        this.path(c, pts, 1);
-        c.strokeStyle = "rgba(64,140,196,.65)";
-        c.lineWidth = 12 + k * 40;
-        c.stroke();
-        c.setLineDash([14, 20]);
-        c.lineDashOffset = -t / 10;
-        c.strokeStyle = "rgba(233,251,255,.75)";
-        c.lineWidth = 4;
-        c.stroke();
+        c.setTransform(...this.aff(zAt(x, y) + 1));
+        c.fillStyle = "rgba(40,36,34,.8)";
+        c.beginPath();
+        c.ellipse(x, y, 190, 140, 0, 0, Math.PI * 2);
+        c.fill();
         c.restore();
       }
+  }
+  private ashSpots(view: IslandView): Pt[] {
+    const f = view.farms.find((x) => x.id === view.ash);
+    return f ? [[f.x * 4, f.y * 4 + 20], [SPOTS.shop.x, SPOTS.shop.y + 20]] : [];
+  }
+  private smoke(c: Ctx, view: IslandView) {
+    if (!view.ash) return;
+    const pn = performance.now();
+    for (const [x, y] of this.ashSpots(view)) {
+      const q = this.onGround(x, y);
+      for (let i = 0; i < 4; i++) {
+        const k = (pn / 2400 + i / 4) % 1;
+        c.fillStyle = `rgba(120,116,112,${((1 - k) * 0.5).toFixed(2)})`;
+        c.beginPath();
+        c.arc(q[0] - 60 + i * 40, q[1] - 30 - k * 160, 16 + k * 22, 0, Math.PI * 2);
+        c.fill();
+      }
     }
   }
-  private hive(c: Ctx, x: number, y: number, t: number) {
-    const L = [
-      [0, -60, 20],
-      [0, -44, 26],
-      [0, -26, 30],
-      [0, -8, 24],
+  private animal(c: Ctx, kind: Animal, mode: "idle" | "run" | "atk", fr: number, x: number, y: number, face: number, alpha = 1) {
+    const S =
+      kind === "bear"
+        ? { idle: ["bearI", 8], run: ["bearR", 5], atk: ["bearA", 9], f: 256, ay: 172, s: 0.8 }
+        : { idle: ["bullI", 16], run: ["bullW", 8], atk: ["bullA", 12], f: 320, ay: 205, s: 0.75 };
+    const [k, n] = S[mode] as [string, number];
+    c.save();
+    c.globalAlpha = Math.max(0, alpha);
+    this.blit(c, k, (fr % n) * S.f, 0, S.f, S.f, x, y, S.f / 2, S.ay, S.s, face < 0);
+    c.restore();
+  }
+  /** The stable yard beside a farm: always there, so it is always clear whether anyone is on guard. */
+  private station(c: Ctx, x: number, y: number) {
+    const pts = [
+      [-56, -6],
+      [56, -6],
+      [56, 26],
+      [-56, 26],
     ];
-    for (const [dx, dy, w] of L) {
+    c.save();
+    for (const dy of [10, 20]) {
+      c.beginPath();
+      pts.forEach(([a, b], i) => (i ? c.lineTo(x + a, y + b - dy) : c.moveTo(x + a, y + b - dy)));
+      c.closePath();
+      c.strokeStyle = "#2a2018";
+      c.lineWidth = 6;
+      c.stroke();
+      c.strokeStyle = "#c4844c";
+      c.lineWidth = 2;
+      c.stroke();
+    }
+    for (const [a, b] of pts) {
       c.fillStyle = "#2a2018";
-      c.fillRect(Math.round(x + dx - w - 3), Math.round(y + dy - 3), (w + 3) * 2, 20);
+      c.fillRect(x + a - 4, y + b - 30, 8, 32);
+      c.fillStyle = "#935c33";
+      c.fillRect(x + a - 2, y + b - 28, 4, 28);
     }
-    L.forEach(([dx, dy, w], i) => {
-      c.fillStyle = i % 2 ? "#c8922a" : "#f2c14e";
-      c.fillRect(Math.round(x + dx - w), Math.round(y + dy), w * 2, 14);
-    });
+    c.restore();
+  }
+  /** Drawn over the trees: whether anyone is on guard must always be readable. */
+  private stationSign(c: Ctx, x: number, y: number, label: string, bg: string) {
+    c.save();
+    c.font = `700 18px ${this.fontUi}`;
+    const w = c.measureText(label).width + 18;
     c.fillStyle = "#2a2018";
-    c.fillRect(Math.round(x - 6), Math.round(y - 24), 12, 9);
-    for (let i = 0; i < 3; i++) {
-      const a = t / 300 + i * 2.1;
-      this.bee(c, x + Math.cos(a) * 34, y - 40 + Math.sin(a * 1.3) * 16, t + i * 50);
+    c.fillRect(x - 3, y - 70, 6, 46);
+    c.fillRect(Math.round(x - w / 2 - 3), y - 104, Math.round(w + 6), 36);
+    c.fillStyle = bg;
+    c.fillRect(Math.round(x - w / 2), y - 101, Math.round(w), 30);
+    c.fillStyle = "#161c2e";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(label, x, y - 85);
+    c.restore();
+  }
+  private stationSigns(c: Ctx, view: IslandView) {
+    for (const f of view.farms) {
+      const p = view.position?.farm === f.id ? view.position : null, who = herd(defenderOf(p?.side ?? "long"));
+      const label = !p ? "Bull station" : p.stop != null ? `${who} on guard` : `No ${who.toLowerCase()} on guard`;
+      const q = this.onGround(f.x * 4 + 180, f.y * 4 - 120);
+      this.stationSign(c, q[0], q[1], label, !p ? "#e6d3a6" : p.stop != null ? "#7fd88f" : "#f2c14e");
     }
   }
-  private bee(c: Ctx, x: number, y: number, t: number) {
-    x = Math.round(x);
-    y = Math.round(y);
-    c.fillStyle = "#2a2018";
-    c.fillRect(x - 6, y - 4, 12, 9);
-    c.fillStyle = "#f2c14e";
-    c.fillRect(x - 4, y - 2, 3, 5);
-    c.fillRect(x + 1, y - 2, 3, 5);
-    c.fillStyle = Math.floor(t / 60) % 2 ? "#e9fbff" : "rgba(233,251,255,.5)";
-    c.fillRect(x - 3, y - 9, 6, 5);
+  private attack(add: Add, c: Ctx, view: IslandView, fr: number, dt: number) {
+    const pn = performance.now(), pos = view.position;
+    const fire = (x: number, y: number, s: number, o: number) => add(x, y + 2, (sx, sy) => this.blit(c, "fire", ((fr + o) % 7) * 128, 0, 128, 128, sx, sy, 64, 112, s));
+    for (const f of view.farms) add(f.x * 4 + 180, f.y * 4 - 120, (x, y) => this.station(c, x, y));
+    if (pos) {
+      // Nothing gets past the guards: the scene stops at their line.
+      const target = Math.min(pos.danger, pos.stop ?? 1);
+      this.shown += (target - this.shown) * Math.min(1, dt / 600);
+      const d = this.shown, moving = Math.abs(target - d) > 0.008, tk = this.track(view.farms.find((f) => f.id === pos.farm)!, pos.side);
+      const face = target < d - 0.008 ? -tk.fwd : tk.fwd, atk = attackerOf(pos.side), n = ATTACKERS[dangerStage(d)];
+      for (let k = 0; k < n; k++) {
+        const row = Math.ceil(k / 2), q = tk.at(Math.max(0, d - row * 0.05)), side = (k % 2 ? 1 : -1) * row * 40;
+        add(q[0] + tk.nx * side, q[1] + tk.ny * side, (x, y) => this.animal(c, atk, moving ? "run" : d >= 0.5 ? "atk" : "idle", fr + k * 2, x, y, face));
+      }
+      if (pos.stop != null) {
+        const q = tk.at(pos.stop), fight = n > 0 && d >= pos.stop - 0.03;
+        for (let k = -1; k <= 1; k++) add(q[0] + tk.nx * k * 60, q[1] + tk.ny * k * 60 + 12, (x, y) => this.animal(c, defenderOf(pos.side), fight ? "atk" : "idle", fr + k + 1, x, y, -tk.fwd));
+      }
+      if (d >= 0.5) for (const s of [-50, 50]) fire(tk.F[0] + tk.nx * s, tk.F[1] + tk.ny * s, 0.55 + (d - 0.5), s > 0 ? 3 : 0);
+      if (d >= 0.75) {
+        for (const [dx, dy, o] of FIRES) fire(tk.C[0] + dx, tk.C[1] + dy, 0.9, o);
+        const F = FLOW[pos.farm]; // the pile and the path to the desk
+        for (const [i, p] of [F.pile, ...F.route.slice(0, -1)].entries()) fire(p[0] * 4 + 30, p[1] * 4, 0.6, i * 2);
+      }
+    }
+    this.fights = this.fights.filter((h) => pn - h.t0 < 2800);
+    for (const h of this.fights) {
+      const e = (pn - h.t0) / 2800, tk = this.track(view.farms.find((f) => f.id === h.farm)!, h.side), alpha = e > 0.7 ? (1 - e) / 0.3 : 1;
+      const loser = h.overrun ? defenderOf(h.side) : attackerOf(h.side), winner = h.overrun ? attackerOf(h.side) : defenderOf(h.side);
+      // Held: both move back toward the forest, attackers fleeing first. Overrun: both move to the farm, guards fleeing.
+      const run = (v: number) => Math.max(0, Math.min(1, h.at + (h.overrun ? 1 : -1) * v)), dir = h.overrun ? tk.fwd : -tk.fwd;
+      const lq = tk.at(run(e * 1.1 + 0.03)), wq = tk.at(run(e * 0.7));
+      for (let k = -1; k <= 1; k++) {
+        add(lq[0] + tk.nx * k * 40, lq[1] + tk.ny * k * 40, (x, y) => this.animal(c, loser, "run", fr + k + 1, x, y, dir, alpha));
+        add(wq[0] + tk.nx * k * 60, wq[1] + tk.ny * k * 60 + 12, (x, y) => {
+          this.animal(c, winner, "atk", fr + k + 1, x, y, dir, alpha);
+          if (e < 0.5) {
+            c.fillStyle = `rgba(230,214,170,${(0.6 - e).toFixed(2)})`;
+            c.beginPath();
+            c.arc(x + dir * 50, y - 10, 26 + e * 40, 0, Math.PI * 2);
+            c.fill();
+          }
+        });
+      }
+    }
+    if (view.ash && pn - this.ashAt < 3200) for (const [x, y] of this.ashSpots(view)) for (const [dx, dy, o] of FIRES) fire(x + dx, y + dy + 60, 1.1, o);
   }
-  private drawBees(c: Ctx, t: number) {
-    const pn = performance.now(), H = this.P(HIVE[0], HIVE[1] - 40, zAt(...HIVE));
-    for (const b of this.bees) {
+  private drawBandits(c: Ctx, fr: number) {
+    const pn = performance.now(), [gx, gy] = GATE;
+    for (const b of this.bandits) {
       const e = pn - b.t0;
       if (e < 0) continue;
-      const T = this.onGround(b.tx, b.ty);
-      T[1] -= 50;
-      let p: Pt;
-      const wob = Math.sin(e / 90 + b.k) * 14;
-      if (e < 1000) {
-        const k = e / 1000;
-        p = [H[0] + (T[0] - H[0]) * k + wob, H[1] + (T[1] - H[1]) * k - Math.sin(k * Math.PI) * 120];
-      } else if (e < 1800) {
-        const a = e / 160 + b.k;
-        p = [T[0] + Math.cos(a) * (26 + (b.k % 4) * 8), T[1] + Math.sin(a) * 18];
-      } else {
-        const k = (e - 1800) / 1200;
-        p = [T[0] + (H[0] - T[0]) * k + wob, T[1] + (H[1] - T[1]) * k - Math.sin(k * Math.PI) * 120];
-      }
-      this.bee(c, p[0], p[1], t + b.k * 30);
-      if (e >= 1800 && b.k % 3 === 0) {
-        c.fillStyle = "#f2c14e";
-        c.fillRect(Math.round(p[0]) - 3, Math.round(p[1]) + 6, 6, 6);
-      }
+      const H = this.onGround(gx + 190 + b.k * 40, gy + 120), T = this.onGround(gx + 70 + b.k * 26, gy + 14), A = this.onGround(gx + 300 + b.k * 50, gy + 220);
+      const away = e >= 1000, k = away ? Math.min(1, (e - 1000) / 1200) : Math.min(1, e / 500), from = away ? T : H, to = away ? A : T;
+      const x = from[0] + (to[0] - from[0]) * k, y = from[1] + (to[1] - from[1]) * k;
+      c.save();
+      c.globalAlpha = e > 1800 ? Math.max(0, (2200 - e) / 400) : 1;
+      this.blit(c, e >= 500 && !away ? "thiefA" : "thiefR", ((fr + b.k) % 6) * 192, 0, 192, 192, x, y, 96, 128, 0.85, !away);
+      if (away) this.blit(c, "Gs", 0, 0, 128, 128, x, y - 60, 64, 96, 0.5);
+      c.restore();
+    }
+  }
+  /** Boats and the odd shark pass by. Decoration only. */
+  private sea(c: Ctx, t: number) {
+    const pn = performance.now(), S = -SLAB;
+    const pt = this.P(2180, 820, S);
+    this.blit(c, "pirT", (Math.floor(t / 140) % 8) * 128, 0, 128, 192, pt[0], pt[1], 64, 170, 1);
+    const bt = this.P(2120, 300 + Math.sin(t / 4000) * 80, S);
+    this.blit(c, "boat", (Math.floor(t / 150) % 8) * 256, 0, 256, 256, bt[0], bt[1], 128, 170, 0.7);
+    if (pn > this.nextSea) {
+      this.nextSea = pn + 4000 + Math.random() * 7000;
+      const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+      const lane = pick<[Pt, Pt]>([
+        [[-900, 1580], [2300, 1580]],
+        [[2260, -500], [2260, 1500]],
+        [[-800, -640], [2200, -640]],
+        [[-980, 260], [-980, 1450]],
+      ]);
+      const [a, b] = Math.random() < 0.5 ? lane : [lane[1], lane[0]];
+      this.seaTrips.push({ k: pick(["sbIdle", "sbBomb", "sbHarp", "sbPad", "shark"]), a, b, t0: pn, dur: 18000 + Math.random() * 9000 });
+    }
+    this.seaTrips = this.seaTrips.filter((e) => pn - e.t0 < e.dur);
+    for (const e of this.seaTrips) {
+      const u = (pn - e.t0) / e.dur, q = this.P(e.a[0] + (e.b[0] - e.a[0]) * u, e.a[1] + (e.b[1] - e.a[1]) * u + Math.sin(pn / 600) * 6, S);
+      const left = this.P(e.b[0], e.b[1], S)[0] < this.P(e.a[0], e.a[1], S)[0];
+      c.save();
+      c.globalAlpha = Math.max(0, Math.min(1, u * 8, (1 - u) * 8));
+      this.blit(c, e.k, (Math.floor(t / 120) % (e.k === "shark" ? 7 : 8)) * 192, 0, 192, 192, q[0], q[1], 96, 140, 0.95, left);
+      c.restore();
     }
   }
   private shieldAt(c: Ctx, x: number, y: number, col: string, prog: number, t: number, hit: boolean) {
@@ -1389,82 +1468,6 @@ export class Island {
       }
     }
   }
-  /** Storm clouds over the farm from flood 0.5, rain from 0.75; lightning, and with no gutter it can hit the lookout. */
-  private storm(c: Ctx, view: IslandView, t: number) {
-    const pn = performance.now(), pos = view.position;
-    if (pos && pos.flood >= 0.5) {
-      const r = pos.flood, f = view.farms.find((x) => x.id === pos.farm)!;
-      const g = this.ground(f.x, f.y), a = Math.min(1, (r - 0.5) / 0.25), cx = g[0], cy = g[1] - 330;
-      if (r >= 0.75) {
-        const n = Math.round(40 + (r - 0.75) * 360);
-        c.save();
-        c.strokeStyle = "rgba(200,225,255,.75)";
-        c.lineWidth = 3;
-        c.beginPath();
-        for (let i = 0; i < n; i++) {
-          const x = cx + ((i * 97) % 440) - 220, y = cy + 30 + ((t * 0.9 + i * 53) % 320);
-          c.moveTo(x, y);
-          c.lineTo(x - 7, y + 20);
-        }
-        c.stroke();
-        c.restore();
-        if (Math.random() < 0.01 + (r - 0.75) * 0.06) {
-          const toTower = !pos.hasStop && Math.random() < 0.35;
-          const tg: Pt = toTower ? this.P(-640, 640, zAt(-640, 860) + 200) : [cx + (Math.random() - 0.5) * 200, g[1] - 10];
-          const pts: Pt[] = [[cx + (Math.random() - 0.5) * 80, cy + 20]];
-          for (let i = 1; i <= 6; i++) pts.push([pts[0][0] + ((tg[0] - pts[0][0]) * i) / 6 + (i < 6 ? (Math.random() - 0.5) * 60 : 0), pts[0][1] + ((tg[1] - pts[0][1]) * i) / 6]);
-          this.bolts.push({ pts, t0: pn });
-          this.flashL = 1;
-        }
-      }
-      c.save();
-      c.globalAlpha = 0.35 + a * 0.6;
-      const blobs = [
-        [0, 0, 70],
-        [-80, 16, 52],
-        [82, 14, 56],
-        [-30, -36, 50],
-        [38, -32, 54],
-        [130, 26, 36],
-        [-130, 28, 34],
-      ];
-      for (const [fill, gr, oy] of [
-        ["#161c2e", 4, 0],
-        ["#3b4256", 0, 0],
-        ["#545c72", 0, -8],
-      ] as const) {
-        c.fillStyle = fill;
-        for (const [dx, dy, rr] of blobs) {
-          c.beginPath();
-          c.arc(cx + dx + Math.sin(t / 900 + dx) * 4, cy + dy + oy * (dy < 10 ? 1 : 0), Math.max(1, rr + gr - (oy ? 8 : 0)), 0, Math.PI * 2);
-          c.fill();
-        }
-      }
-      c.restore();
-    }
-    this.bolts = this.bolts.filter((b) => pn - b.t0 < 220);
-    for (const b of this.bolts) {
-      c.save();
-      c.lineJoin = "miter";
-      c.beginPath();
-      b.pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
-      c.strokeStyle = "#faee6d";
-      c.lineWidth = 12;
-      c.stroke();
-      c.strokeStyle = "#ffffff";
-      c.lineWidth = 5;
-      c.stroke();
-      c.restore();
-    }
-    if (this.flashL > 0) {
-      c.save();
-      c.setTransform(1, 0, 0, 1, 0, 0);
-      c.fillStyle = `rgba(255,255,255,${(0.22 * this.flashL).toFixed(2)})`;
-      c.fillRect(0, 0, WORLD_W, WORLD_H);
-      c.restore();
-      this.flashL = Math.max(0, this.flashL - 0.34);
-    }
-  }
   private drawClouds(c: Ctx, t: number) {
     const W = WORLD_W + 700;
     for (const [o, y, s] of this.clouds) {
@@ -1536,6 +1539,7 @@ export class Island {
       c.drawImage(this.foamC, TX0 * 64, TY0 * 64);
       c.restore();
     }
+    this.sea(c, t);
     const pj = this.buildProj();
     if (pj) c.drawImage(pj, 0, 0);
 
@@ -1546,9 +1550,8 @@ export class Island {
     const mood = pos && pos.margin ? Math.max(-0.6, Math.min(2.5, (pos.pnl / pos.margin) * 40)) : 0;
     this.stepFlow(dt, !!pos, mood);
     this.stepTrips(dt);
-    if (this.flash > 0) this.flash--;
 
-    // Rings around the open farm (wider with sandbags) and the farm the trade sheet is on.
+    // Rings around the open farm (wider with a fence) and the farm the trade sheet is on.
     for (const s of view.farms) {
       const sel = view.selected === s.id, open = pos?.farm === s.id;
       if (!sel && !open) continue;
@@ -1565,13 +1568,13 @@ export class Island {
       c.stroke();
       c.restore();
     }
-    this.sandRings(c, view);
-    this.syncTrench(pos, dt);
-    this.groundWater(c, view, t);
+    this.liquidityGround(c, view);
+    this.trackGround(c, view);
+    this.fences(c, view);
 
     // Everything standing on the ground, back to front.
     const sp: { y: number; f: () => void }[] = [], fr = Math.floor(t / 100);
-    const add = (x: number, y: number, f: (sx: number, sy: number) => void) => {
+    const add: Add = (x, y, f) => {
       const q = this.onGround(x, y);
       sp.push({ y: this.depth(x, y), f: () => f(q[0], q[1]) });
     };
@@ -1588,29 +1591,20 @@ export class Island {
     add(SPOTS.tower.x, SPOTS.tower.y, (x, y) => {
       this.blit(c, "tower", 0, 0, 128, 256, x, y, 64, 223);
       this.blit(c, "arch", (fr % 6) * 192, 0, 192, 192, x + 2, y - 126, 96, 122);
-      // No gutter on an open farm: the lookout catches fire (and burns harder once the storm is up).
-      if (pos && !pos.hasStop) {
-        const hot = pos.flood >= 0.5;
-        for (const [dx, dy, o] of hot
-          ? [
-              [-26, -150, 0],
-              [22, -176, 3],
-              [0, -214, 5],
-              [-10, -96, 2],
-            ]
-          : [
-              [14, -170, 0],
-              [-18, -120, 4],
-            ])
-          this.blit(c, "fire", ((fr + o) % 7) * 128, 0, 128, 128, x + dx, y + dy, 64, 110, 0.75);
-      }
     });
-    for (const [hx, hy] of GOB_HOUSES) add(hx, hy, (x, y) => this.blit(c, "gobHouse", 0, 0, 128, 192, x, y, 64, 172));
-    if (!this.gobs.length) {
-      add(-90, 1050, (x, y) => this.pawn(c, "gob", 0, fr, x, y, 1));
-      add(-210, 1030, (x, y) => this.pawn(c, "gob", 0, fr + 3, x, y, -1));
-    }
-    add(HIVE[0], HIVE[1], (x, y) => this.hive(c, x, y, t));
+    add(...CAVE, (x, y) => this.blit(c, "cave", (Math.floor(t / 160) % 8) * 192, 0, 192, 192, x, y, 96, 168, 1.3));
+    add(...DEN, (x, y) => this.blit(c, "deadTree", 0, 0, 384, 320, x, y, 192, 300, 0.8));
+    for (const [x0, y0] of [
+      [1540, -250],
+      [1720, -240],
+    ])
+      add(x0, y0, (x, y) => this.blit(c, "skull", 0, 0, 64, 128, x, y, 32, 120, 0.8));
+    add(GATE[0] + 40, GATE[1] - 74, (x, y) => {
+      const e = performance.now() - this.trollT;
+      if (e < 900) this.blit(c, "trollW", Math.min(4, Math.floor(e / 180)) * 384, 0, 384, 384, x, y, 192, 285, 0.5, true);
+      else this.blit(c, "trollI", (fr % 12) * 384, 0, 384, 384, x, y, 192, 285, 0.5, true);
+    });
+    this.attack(add, c, view, fr, dt);
     add(-560, 900, (x, y) => this.pawn(c, "war", 0, fr + 2, x, y, 1));
     add(-700, 880, (x, y) => this.pawn(c, "war", 0, fr + 4, x, y, -1));
     add(-570, 790, (x, y) => this.pawn(c, "war", 0, fr + 1, x, y, 1));
@@ -1665,23 +1659,14 @@ export class Island {
     }
     {
       const pn = performance.now();
-      const near = this.trips.some((tr) => (tr.kind === "sand" || tr.kind === "back" || tr.kind === "build") && Math.hypot(this.tripPos(tr, 0)[0] - GATE[0], this.tripPos(tr, 0)[1] - GATE[1]) < 90);
+      const near = this.trips.some((tr) => (tr.kind === "fence" || tr.kind === "back") && Math.hypot(this.tripPos(tr, 0)[0] - GATE[0], this.tripPos(tr, 0)[1] - GATE[1]) < 90);
       add(GATE[0], GATE[1], () => this.gateDraw(c, pn < this.gateOpen || near));
       for (const tr of this.trips)
         for (let k = 0; k < tr.n; k++) {
           const q = this.tripPos(tr, k), mv = !(tr.holding || (tr.wait ?? 0) > 0 || tr.arrived), ag = tr.f[k] ?? (tr.f[k] = agent0()), fc = this.faceOf(ag, q[0]);
           add(q[0], q[1], (x, y) => {
-            this.pawn(c, "pB", tr.kind === "sand" ? (mv ? 5 : 4) : mv ? 1 : 0, fr + k * 2, x, y, fc);
-            if (tr.kind === "sand") this.bag(c, x, y - 64);
-          });
-        }
-      for (const sq of this.gobs)
-        for (let k = 0; k < 2; k++) {
-          const a2 = sq.a, back = sq.ph === "back", q = this.at({ ...a2, s: Math.max(0, Math.min(a2.L, a2.s + (back ? k : -k) * 30)) }), ag = sq.f[k] ?? (sq.f[k] = agent0()), fc = this.faceOf(ag, q[0]);
-          const row = sq.ph === "hit" ? 2 : sq.ph === "wait" ? 0 : 1;
-          add(q[0] + k * 26, q[1] - k * 8, (x, y) => {
-            this.pawn(c, "gob", row, fr + k * 2, x, y, sq.ph === "wait" || sq.ph === "hit" ? 1 : fc);
-            if (back && sq.coin) this.blit(c, "Gs", 0, 0, 128, 128, x, y - 62, 64, 96, 0.5);
+            this.pawn(c, "pB", tr.kind === "fence" ? (mv ? 5 : 4) : mv ? 1 : 0, fr + k * 2, x, y, fc);
+            if (tr.kind === "fence") this.timber(c, x, y - 64);
           });
         }
       for (const co of this.coll) {
@@ -1691,12 +1676,6 @@ export class Island {
           this.ledger(c, x, y, fc);
           if (coin) this.blit(c, "Gs", 0, 0, 128, 128, x, y - 70, 64, 96, 0.5);
         });
-      }
-      for (const id of Object.keys(this.trench) as FarmId[]) {
-        const tn = this.trench[id]!, pts = this.TR[id];
-        if (!tn.dig || !pts) continue;
-        const p = pts[Math.min(pts.length - 1, Math.round((pts.length - 1) * tn.prog))], f = pts[pts.length - 1][0] >= pts[0][0] ? 1 : -1;
-        add(p[0] + 10, p[1] + 14, (x, y) => this.pawn(c, "pB", tn.prog < 1 ? 2 : 0, fr, x, y, f));
       }
       // Coins on the storefront counter: more while the farm is in profit.
       if (pos) {
@@ -1708,8 +1687,10 @@ export class Island {
     }
     sp.sort((a, b) => a.y - b.y).forEach((s) => s.f());
     this.shields(c, view, t);
-    this.storm(c, view, t);
-    this.drawBees(c, t);
+    this.stationSigns(c, view);
+    this.smoke(c, view);
+    this.rain(c, view, t);
+    this.drawBandits(c, fr);
     this.drawClouds(c, t);
 
     const now = performance.now();
@@ -1720,7 +1701,7 @@ export class Island {
         const q = this.onGround(e.wx, e.wy), y = q[1] - 130 - Math.min(1, el / 700) * 44;
         c.save();
         c.globalAlpha = el > 2000 ? (2600 - el) / 600 : 1;
-        c.font = '700 40px "Pixelify Sans", var(--font-pixel), sans-serif';
+        c.font = `700 40px ${this.fontUi}`;
         c.textAlign = "center";
         c.textBaseline = "alphabetic";
         c.lineJoin = "round";

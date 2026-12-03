@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cashStep, cashTone, crewForLeverage, crowdMood, crowdSize, deriveFarmView, floodStage } from "./mapping";
+import { cashStep, cashTone, crewForLeverage, crowdMood, crowdSize, deriveFarmView, dangerStage, attackerOf, defenderOf } from "./mapping";
 
 describe("crowd size: -0.5%..+0.5% onto 0..12 buyers", () => {
   it("maps the ends and the middle", () => {
@@ -35,15 +35,13 @@ describe("crowd mood", () => {
   });
 });
 
-describe("flood stages", () => {
-  it("clouds at 0.5, rain at 0.75, washed away at 1", () => {
-    expect(floodStage(0)).toBe("none");
-    expect(floodStage(0.49)).toBe("none");
-    expect(floodStage(0.5)).toBe("clouds");
-    expect(floodStage(0.74)).toBe("clouds");
-    expect(floodStage(0.75)).toBe("rain");
-    expect(floodStage(0.99)).toBe("rain");
-    expect(floodStage(1)).toBe("washed");
+describe("danger stages", () => {
+  it("quiet, prowling from 0.25, attacking from 0.5, ablaze from 0.75, destroyed at 1", () => {
+    expect([0, 0.2499, 0.25, 0.4999, 0.5, 0.75, 0.99, 1].map(dangerStage)).toEqual(["quiet", "quiet", "prowling", "prowling", "attacking", "ablaze", "ablaze", "destroyed"]);
+  });
+  it("bears attack a long and bulls guard it; a short swaps them", () => {
+    expect([attackerOf("long"), defenderOf("long")]).toEqual(["bear", "bull"]);
+    expect([attackerOf("short"), defenderOf("short")]).toEqual(["bull", "bear"]);
   });
 });
 
@@ -89,7 +87,7 @@ describe("deriveFarmView", () => {
     stopPrice: null,
     takeProfitPrice: null,
     openedAt: 0,
-    sandbagsUsdc: 0,
+    addedMarginUsdc: 0,
     feesPaid: 0,
     fundingPaid: 0,
     netPnl: -40,
@@ -100,7 +98,7 @@ describe("deriveFarmView", () => {
     expect(deriveFarmView(null, 0)).toBeNull();
   });
 
-  it("worked example at mark 196: clouds, cash stack one step below even, angry crowd on a falling price", () => {
+  it("worked example at mark 196: bears attacking, cash stack one step below even, angry crowd on a falling price", () => {
     expect(deriveFarmView(position, -0.0025)).toEqual({
       good: "SOL",
       side: "long",
@@ -108,14 +106,16 @@ describe("deriveFarmView", () => {
       leverage: 20,
       crowd: { count: 3, mood: "angry" },
       cash: { step: 1, tone: "loss", pnl: -40 },
-      flood: { value: 0.5, stage: "clouds", risk: expect.closeTo(1 - 4 / 196 / 0.3, 10) },
-      guards: { gutter: null, bell: false },
+      danger: { value: 0.5, stage: "attacking", attacker: "bear", attackers: 3, defender: "bull", stop: null },
     });
   });
 
-  it("places a gutter at 195 five eighths of the way to the farm (liq 192), and shows a hung bell", () => {
-    const v = deriveFarmView({ ...position, stopPrice: 195, takeProfitPrice: 205 }, 0);
-    expect(v?.guards.gutter).toBeCloseTo(0.625);
-    expect(v?.guards.bell).toBe(true);
+  it("stands the bulls at 0.625 for a stop at 195 (liquidation 192)", () => {
+    expect(deriveFarmView({ ...position, stopPrice: 195 }, 0)?.danger.stop).toBeCloseTo(0.625);
+  });
+
+  it("short: entry 200, liquidation 208, mark 204 is three bulls attacking", () => {
+    const v = deriveFarmView({ ...position, side: "short", liqPrice: 208, markPrice: 204 }, 0)!;
+    expect(v.danger).toMatchObject({ value: 0.5, stage: "attacking", attacker: "bull", attackers: 3 });
   });
 });

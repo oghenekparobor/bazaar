@@ -1,9 +1,10 @@
 // Paper engine: an in-memory simulator on live Phoenix prices (SPEC.md "Paper engine", SPEC-ADDONS.md).
 // 1,000 paper USDC, instant load/take-home, m = 0.01.
-// Costs are simulated from live Phoenix data: the toll (taker fee), bees (slippage from walking the public book)
-// and rent (funding, collected every RENT_VISIT_SEC). Sandbags add margin and move the flood line.
-// On every tick: update mark and PnL, then check bell, gutter, liquidation, in that order.
+// Costs are simulated from live Phoenix data: the fee (taker fee), slippage (from walking the public book)
+// and rent (funding, collected every RENT_VISIT_SEC). Added margin moves the liquidation line.
+// On every tick: update mark and PnL, then check bell, stop loss, liquidation, in that order.
 
+import { closeReason, legacyMargin } from "./legacy";
 import {
   PAPER_TAKER_FEE,
   RENT_VISIT_SEC,
@@ -11,11 +12,12 @@ import {
   effectiveLeverage,
   feeOf,
   fundingOf,
-  gutterHit,
+  stopHit,
   liqFromMargin,
   liquidationHit,
   marginOf,
   netPnl,
+  opposite,
   pnl,
   rentPerHour,
   slippageBps,
@@ -77,14 +79,13 @@ const initialState = (): EngineState => ({
 /** Round money to 1e-6 USDC so float dust never shows up as "0.0000001". */
 const usdc = (x: number) => Math.round(x * 1e6) / 1e6;
 
-const opposite = (s: Side): Side => (s === "long" ? "short" : "long");
 
-/** A saved position from before the add-ons loads with the new fields at zero. */
+/** A saved position from before the add-ons loads with the new fields at zero; old field names are carried over. */
 const withDefaults = (p: Position): Position => {
   const fees = p.feesPaid ?? 0, funding = p.fundingPaid ?? 0;
   return {
     ...p,
-    sandbagsUsdc: p.sandbagsUsdc ?? 0,
+    addedMarginUsdc: p.addedMarginUsdc ?? legacyMargin(p),
     feesPaid: fees,
     fundingPaid: funding,
     slippageUsdc: p.slippageUsdc ?? 0,
@@ -163,7 +164,7 @@ export class PaperEngine implements TradingEngine {
   async open(params: OpenParams): Promise<void> {
     const { good, side, collateralUsdc } = params;
     this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
-    this.check(!this.state.busy, "A crew is already waiting at the toll gate.");
+    this.check(!this.state.busy, "An order is already being filled. One moment.");
     this.check(collateralUsdc > 0, "Load some coins on the trader first.");
     this.check(
       collateralUsdc <= this.state.marketUsdc + 1e-9,
@@ -214,7 +215,7 @@ export class PaperEngine implements TradingEngine {
       stopPrice: null,
       takeProfitPrice: null,
       openedAt: at,
-      sandbagsUsdc: 0,
+      addedMarginUsdc: 0,
       feesPaid: fee,
       fundingPaid: 0,
       netPnl: 0,
@@ -240,7 +241,7 @@ export class PaperEngine implements TradingEngine {
     this.syncHeartbeat();
   }
 
-  async setGutter(price: number | null): Promise<void> {
+  async setStopLoss(price: number | null): Promise<void> {
     return this.setGuards(price, this.requirePosition().takeProfitPrice);
   }
 
@@ -254,18 +255,18 @@ export class PaperEngine implements TradingEngine {
     this.set({ position: { ...p, stopPrice: stop, takeProfitPrice: takeProfit }, error: null });
   }
 
-  async addSandbags(amount: number): Promise<void> {
+  async addMargin(amount: number): Promise<void> {
     const p = this.requirePosition();
-    this.check(!this.state.busy, "Wait for the crew at the toll gate first.");
-    this.check(amount > 0, "Pick how many coins to add as sandbags.");
+    this.check(!this.state.busy, "An order is still being filled. One moment.");
+    this.check(amount > 0, "Pick how many coins to add.");
     this.check(amount <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
-    const position = this.revalue({ ...p, sandbagsUsdc: usdc(p.sandbagsUsdc + amount) }, p.markPrice);
+    const position = this.revalue({ ...p, addedMarginUsdc: usdc(p.addedMarginUsdc + amount) }, p.markPrice);
     this.set({ position, marketUsdc: usdc(this.state.marketUsdc - amount), rent: this.rentOf(position, this.state.rent?.lastVisit ?? null), error: null });
   }
 
   async close(expectedPrice?: number): Promise<void> {
     const p = this.requirePosition();
-    this.check(!this.state.busy, "Wait for the crew at the toll gate first.");
+    this.check(!this.state.busy, "An order is still being filled. One moment.");
     const expected = expectedPrice ?? p.markPrice;
     this.set({ busy: "Filling your order", error: null }, false);
     let fill: number;
@@ -275,7 +276,7 @@ export class PaperEngine implements TradingEngine {
       this.set({ busy: null }, false);
     }
     const now = this.state.position;
-    if (!now) return; // the bell, gutter or flood got there first
+    if (!now) return; // the bell, stop loss or liquidation got there first
     this.settle(now, fill, "manual", expected);
   }
 
@@ -296,10 +297,10 @@ export class PaperEngine implements TradingEngine {
 
   // --- internals ---
 
-  /** Mark, PnL after costs and the flood line from the current margin. */
+  /** Mark, PnL after costs and the liquidation line from the current margin. */
   private revalue(p: Position, mark: number): Position {
     const unrealized = pnl(p.side, p.size, p.entryPrice, mark);
-    const margin = marginOf(p.collateralUsdc, p.sandbagsUsdc, p.feesPaid, p.fundingPaid);
+    const margin = marginOf(p.collateralUsdc, p.addedMarginUsdc, p.feesPaid, p.fundingPaid);
     return {
       ...p,
       markPrice: mark,
@@ -345,7 +346,7 @@ export class PaperEngine implements TradingEngine {
       const f = await this.feed.estimateFill?.(good, side, size);
       return f != null && f > 0 ? f : expected;
     } catch {
-      return expected; // book unreadable: fill at mark, no bees
+      return expected; // book unreadable: fill at mark, no slippage
     }
   }
 
@@ -389,7 +390,7 @@ export class PaperEngine implements TradingEngine {
     const mark = t.mark;
     const updated = this.revalue(p, mark);
     if (bellHit(p.side, mark, p.takeProfitPrice)) return this.settle(updated, p.takeProfitPrice!, "bell", p.takeProfitPrice!);
-    if (gutterHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "gutter", p.stopPrice!);
+    if (stopHit(p.side, mark, p.stopPrice)) return this.settle(updated, p.stopPrice!, "stopLoss", p.stopPrice!);
     if (liquidationHit(p.side, mark, updated.liqPrice)) return this.settle(updated, updated.liqPrice, "liquidated", updated.liqPrice);
     this.set({ position: updated, ready: true }, false); // ticks are not saved: the mark is live data
   }
@@ -397,7 +398,7 @@ export class PaperEngine implements TradingEngine {
   private settle(p: Position, exitPrice: number, reason: CloseReason, expected: number) {
     const at = this.now();
     const funding = usdc(p.fundingPaid + this.accrued(p, at)); // the collector's last visit
-    const stake = p.collateralUsdc + p.sandbagsUsdc;
+    const stake = p.collateralUsdc + p.addedMarginUsdc;
     const buy = p.side === "short"; // closing a short buys
     const closeFee = reason === "liquidated" ? 0 : usdc(feeOf(p.size * exitPrice, this.feeRates.get(p.good) ?? PAPER_TAKER_FEE));
     const closeSlip = reason === "manual" ? usdc(slippageUsdc(buy, expected, exitPrice, p.size)) : 0;
@@ -502,7 +503,7 @@ export class PaperEngine implements TradingEngine {
         marketUsdc: saved.marketUsdc,
         position,
         rent: position ? this.rentOf(position, null) : null,
-        lastClose: lc ? { feesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: lc.reason, realizedPnl: lc.realizedPnl, at: lc.at } : null,
+        lastClose: lc ? { feesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: closeReason(lc.reason), realizedPnl: lc.realizedPnl, at: lc.at } : null,
       };
     } catch {
       /* corrupt save: start fresh */

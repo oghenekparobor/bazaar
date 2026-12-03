@@ -1,16 +1,18 @@
 "use client";
 
-// Bottom HUD (Market Day v11, layout A "Ledger"): the open trade's numbers (net after costs, rent, flood)
-// with Gutter, Shield, Sandbags and Pack up; with no trade, the "Pick a farm" board.
+// Bottom HUD (Market Day v13, layout A "Ledger"): the open trade's numbers (net after costs, rent, danger)
+// with Station bulls, Shield, Build fence and Pack up; with no trade, the "Pick a farm" board.
 
 import { useEffect, useState } from "react";
-import { distanceToFloodPct } from "@/engine/math";
+import { opposite } from "@/engine/math";
 import { FARMS, FARM_ORDER } from "@/game/farms";
+import { defenderOf, herd, stageText } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { openGuard, pickFarm } from "./actions";
 import { useNarrow } from "./Chrome";
 import { dark, fa, fp, fu, lite, pc, sg, sgs } from "./format";
+import { useRainLine } from "./liquidity";
 
 /** Clock for countdowns (the rent collector's next visit). */
 function useNow(ms = 1000) {
@@ -32,28 +34,32 @@ const mmss = (ms: number) => {
 function usePositionView() {
   const engine = useGameStore((s) => s.engine);
   const now = useNow();
-  const risk = useGameStore((s) => s.farm?.flood.risk ?? 0);
+  const danger = useGameStore((s) => s.farm?.danger.value ?? 0);
   const phase = useGameStore((s) => s.crew.phase);
   const p = engine?.position;
+  const rain = useRainLine(p?.good, p ? opposite(p.side) : "long", p?.size ?? 0, true);
   if (!engine || !p) return null;
-  const f = FARMS[p.good];
-  const d = distanceToFloodPct(p.side, p.markPrice, p.liqPrice);
+  const f = FARMS[p.good], who = herd(defenderOf(p.side)), liq = p.liqPrice > 0;
   return {
     p,
     f,
     crates: p.side === "long" ? "Full" : "Empty",
     load: `${fu(p.collateralUsdc)} × ${p.leverage}`,
     pnl: `${sg(p.netPnl)} USDC`,
-    pnlPct: pc(p.netPnl / (p.collateralUsdc + p.sandbagsUsdc)),
+    pnlPct: pc(p.netPnl / (p.collateralUsdc + p.addedMarginUsdc)),
     costs: `price ${sg(p.unrealizedPnl)} · costs ${sgs(-(p.feesPaid + p.fundingPaid))}`,
     rent: rentLine(engine.rent?.perHourUsdc ?? 0, engine.rent?.isEstimate ?? false),
     rentSub: engine.rent && now ? `next visit ${mmss(engine.rent.nextVisitAt - now)}` : "",
-    bags: p.sandbagsUsdc > 0 ? `${fu(p.sandbagsUsdc)} added` : "add margin",
-    flood: d == null ? "No flood" : `${d.toFixed(1)}% away`,
-    floodSub: d == null ? "· safe at ×1 long" : `at ${fp(p.liqPrice)}`,
-    riskW: `${Math.round(Math.max(3, risk * 100))}%`,
-    riskColor: risk > 0.66 ? "#ff6b5c" : risk > 0.33 ? "#f2c14e" : "#7fcde6",
-    gutter: p.stopPrice != null ? fp(p.stopPrice) : "not set",
+    rain,
+    fence: p.addedMarginUsdc > 0 ? `${fu(p.addedMarginUsdc)} added` : "add margin",
+    danger: liq ? `${stageText(p.side, danger)}, ${Math.round(danger * 100)}% of the way to burn-down` : "No burn-down price",
+    burn: liq ? `farm burns down at ${fp(p.liqPrice)}` : "safe at ×1 long",
+    riskW: `${Math.round(Math.max(3, danger * 100))}%`,
+    riskColor: danger >= 0.75 ? "#ff6b5c" : danger >= 0.5 ? "#f08a3c" : danger >= 0.25 ? "#f2c14e" : "#7fd88f",
+    who,
+    guarded: p.stopPrice != null,
+    guards: p.stopPrice != null ? `${who} on guard at ${fp(p.stopPrice)}` : `No ${who.toLowerCase()} on guard`,
+    stop: p.stopPrice != null ? fp(p.stopPrice) : "none",
     shield: p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "not set",
     locked: phase !== "at-farm" || !!engine.busy,
   };
@@ -107,18 +113,18 @@ function GuardButtons({ v, className }: { v: V; className: string }) {
   return (
     <>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("stop")}>
-        <span className="text-base font-bold">Gutter</span>
-        <span className="text-[11px]">{v.gutter}</span>
+        <span className="whitespace-nowrap text-sm font-bold">Station {v.who.toLowerCase()}</span>
+        <span className="text-[11px]">{v.stop}</span>
         <span className="text-[10px] opacity-75">stop-loss</span>
       </button>
       <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("tp")}>
-        <span className="text-base font-bold">Shield</span>
+        <span className="text-sm font-bold">Shield</span>
         <span className="text-[11px]">{v.shield}</span>
         <span className="text-[10px] opacity-75">take-profit</span>
       </button>
-      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("bags")}>
-        <span className="text-base font-bold">Sandbags</span>
-        <span className="text-[11px]">{v.bags}</span>
+      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("fence")}>
+        <span className="whitespace-nowrap text-sm font-bold">Build fence</span>
+        <span className="text-[11px]">{v.fence}</span>
         <span className="text-[10px] opacity-75">margin</span>
       </button>
     </>
@@ -177,20 +183,30 @@ function LedgerWide({ v }: { v: V }) {
             <span className="whitespace-nowrap text-base font-semibold">{v.rent}</span>
             <span className={sub}>{v.rentSub}</span>
           </div>
-          <div className="flex min-w-[130px] flex-col gap-[3px]">
-            <span className={label}>Flood in</span>
-            <span className="text-base font-semibold">{v.flood}</span>
+          <div className="flex min-w-[200px] flex-col gap-[3px]">
+            <span className={label}>Danger · liquidation</span>
+            <span className="text-[15px] font-semibold leading-tight">{v.danger}</span>
             <RiskBar v={v} />
-            <span className={sub}>liquidation {v.floodSub}</span>
+            <span className={sub}>
+              {v.burn} · <Guarded v={v} />
+            </span>
+          </div>
+          <div className="flex min-w-[150px] max-w-[260px] flex-1 flex-col gap-[3px]">
+            <span className={label}>Rain · liquidity</span>
+            <span className="text-[13px] leading-snug">{v.rain}</span>
           </div>
         </div>
         <div className="flex items-stretch gap-2 p-2.5">
-          <GuardButtons v={v} className="flex min-h-14 min-w-[86px] flex-col items-center justify-center leading-tight" />
-          <PackUp v={v} className="flex min-h-14 min-w-28 flex-col items-center justify-center leading-tight" />
+          <GuardButtons v={v} className="flex min-h-[70px] min-w-[104px] flex-col items-center justify-center px-2 pb-1.5 leading-tight" />
+          <PackUp v={v} className="flex min-h-[70px] min-w-28 flex-col items-center justify-center leading-tight" />
         </div>
       </div>
     </div>
   );
+}
+
+function Guarded({ v }: { v: V }) {
+  return <span style={{ color: v.guarded ? "#7fd88f" : "#f2c14e" }}>{v.guards}</span>;
 }
 
 function RiskBar({ v }: { v: V }) {
@@ -247,16 +263,16 @@ function LedgerNarrow({ v }: { v: V }) {
             ))}
           </div>
           <div className="mt-3 flex flex-col gap-1">
-            <div className="flex justify-between">
-              <span className={label}>Flood in · liquidation</span>
-              <span className="text-[13px]">
-                {v.flood} · {v.floodSub}
-              </span>
-            </div>
+            <span className={label}>Danger · liquidation</span>
+            <span className="text-[13px]">{v.danger}</span>
             <RiskBar v={v} />
+            <span className={sub}>
+              {v.burn} · <Guarded v={v} />
+            </span>
+            <span className={sub}>{v.rain}</span>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2">
-            <GuardButtons v={v} className="flex min-h-[52px] flex-col items-center justify-center leading-tight" />
+            <GuardButtons v={v} className="flex min-h-[64px] flex-col items-center justify-center pb-1.5 leading-tight" />
           </div>
         </>
       )}

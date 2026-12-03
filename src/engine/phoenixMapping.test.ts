@@ -60,15 +60,15 @@ describe("inferCloseReason", () => {
   const p = { side: "long", stopPrice: 70, takeProfitPrice: 75, liqPrice: 69 } as Position;
   it("names the ending from the last mark", () => {
     expect(inferCloseReason(p, 75.2)).toBe("bell");
-    expect(inferCloseReason(p, 69.9)).toBe("gutter");
-    expect(inferCloseReason(p, 70.2)).toBe("gutter"); // within 0.5%: the trigger fired between ticks
-    expect(inferCloseReason(p, 68.9)).toBe("gutter"); // crossed the gutter on the way down
+    expect(inferCloseReason(p, 69.9)).toBe("stopLoss");
+    expect(inferCloseReason(p, 70.2)).toBe("stopLoss"); // within 0.5%: the trigger ran between ticks
+    expect(inferCloseReason(p, 68.9)).toBe("stopLoss"); // crossed the stop loss on the way down
     expect(inferCloseReason({ ...p, stopPrice: null }, 68.9)).toBe("liquidated");
-    expect(inferCloseReason({ ...p, stopPrice: null }, 69.5)).toBe("liquidated"); // within 1% of the flood
+    expect(inferCloseReason({ ...p, stopPrice: null }, 69.5)).toBe("liquidated"); // within 1% of liquidation
   });
 
-  it("does not call a close made elsewhere a flood", () => {
-    // Seen live: a 1x short packed up in another tab, mark nowhere near the gutter, bell or flood.
+  it("does not call a close made elsewhere a liquidation", () => {
+    // Seen live: a 1x short packed up in another tab, mark nowhere near the stop loss, bell or liquidation.
     const short = { side: "short", stopPrice: 89.92, takeProfitPrice: null, liqPrice: 144.04 } as Position;
     expect(inferCloseReason(short, 71.9)).toBe("manual");
     expect(inferCloseReason({ ...p, liqPrice: -1, stopPrice: null, takeProfitPrice: null }, 50)).toBe("manual");

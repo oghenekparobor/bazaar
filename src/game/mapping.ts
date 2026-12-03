@@ -1,8 +1,8 @@
 // Engine state -> what the scene shows. Pure functions (SPEC.md "Game mapping").
-// Three rules: buyer queue means price, cash stack means money, flood means danger.
+// Three rules: buyer queue means price, cash stack means money, bears mean danger (bulls on a short).
 
-import { clamp01, crewOf, flood, floodRisk } from "@/engine/math";
-import type { Good, Position, Side } from "@/engine/types";
+import { clamp01, crewOf, danger, slipTier, stopDanger } from "@/engine/math";
+import type { Good, LiquidityLevel, Position, Side } from "@/engine/types";
 
 export const MAX_BUYERS = 12;
 /** change60s range mapped onto the crowd: -0.5% .. +0.5%. */
@@ -21,14 +21,35 @@ export const crowdMood = (side: Side, change60s: number): CrowdMood => {
   return favourable ? "happy" : "angry";
 };
 
-export type FloodStage = "none" | "clouds" | "rain" | "washed";
+// --- danger: the attack (SPEC-CORRECTION-1.md) ---
 
-export const CLOUDS_AT = 0.5;
-export const RAIN_AT = 0.75;
+export type DangerStage = "quiet" | "prowling" | "attacking" | "ablaze" | "destroyed";
 
-/** Flood stage from the flood value (0..1). "washed" = at liquidation. */
-export const floodStage = (flood: number): FloodStage =>
-  flood >= 1 ? "washed" : flood >= RAIN_AT ? "rain" : flood >= CLOUDS_AT ? "clouds" : "none";
+export const dangerStage = (d: number): DangerStage => (d >= 1 ? "destroyed" : d >= 0.75 ? "ablaze" : d >= 0.5 ? "attacking" : d >= 0.25 ? "prowling" : "quiet");
+
+/** Attackers on the path at each stage. */
+export const ATTACKERS: Record<DangerStage, number> = { quiet: 0, prowling: 1, attacking: 3, ablaze: 5, destroyed: 5 };
+
+export type Animal = "bear" | "bull";
+
+/** The animal that matches the price direction that hurts the trade attacks; the other one guards. */
+export const attackerOf = (side: Side): Animal => (side === "long" ? "bear" : "bull");
+export const defenderOf = (side: Side): Animal => (side === "long" ? "bull" : "bear");
+
+/** "Bears" / "Bulls". */
+export const herd = (a: Animal) => (a === "bear" ? "Bears" : "Bulls");
+
+/** "Bears prowling", "Farm ablaze", "Quiet". */
+export const stageText = (side: Side, d: number) => {
+  const st = dangerStage(d), who = herd(attackerOf(side));
+  return { quiet: "Quiet", prowling: `${who} prowling`, attacking: `${who} attacking`, ablaze: "Farm ablaze", destroyed: "Burned down" }[st];
+};
+
+/** Bandits at the gate for a fill: 0 to 3, from its slippage. */
+export const banditCount = slipTier;
+
+/** What a market's liquidity looks like on its farm. */
+export const RAIN: Record<LiquidityLevel, string> = { deep: "Steady rain", normal: "Light rain", thin: "Dry spell", unknown: "Liquidity unknown" };
 
 export const CASH_STEPS = 5;
 
@@ -63,16 +84,15 @@ export interface FarmView {
   leverage: number;
   crowd: { count: number; mood: CrowdMood };
   cash: { step: number; tone: CashTone; pnl: number };
-  /** value: adverse move / move to liquidation. risk: 0 until the flood line is 30% away, 1 at it (drives the island's flood). */
-  flood: { value: number; stage: FloodStage; risk: number };
-  /** Gutter: where the dug channel sits on the flood's path (0 = flood edge, 1 = farm), or null if none. Bell: hung or not. */
-  guards: { gutter: number | null; bell: boolean };
+  /** value: adverse move / move to liquidation. stop: the guards' line on the same scale, null with no stop loss. */
+  danger: { value: number; stage: DangerStage; attacker: Animal; attackers: number; defender: Animal; stop: number | null };
 }
 
 /** Derive the scene's view of the open position. null when the crew has no position. */
 export function deriveFarmView(position: Position | null, change60s: number): FarmView | null {
   if (!position) return null;
-  const f = flood(position.side, position.entryPrice, position.markPrice, position.liqPrice);
+  const { side, entryPrice: entry, liqPrice: liq } = position;
+  const value = danger(side, entry, position.markPrice, liq), stage = dangerStage(value);
   return {
     good: position.good,
     side: position.side,
@@ -84,13 +104,14 @@ export function deriveFarmView(position: Position | null, change60s: number): Fa
       tone: cashTone(position.unrealizedPnl),
       pnl: position.unrealizedPnl,
     },
-    flood: { value: f, stage: floodStage(f), risk: floodRisk(position.side, position.markPrice, position.liqPrice) },
-    guards: {
-      gutter:
-        position.stopPrice == null
-          ? null
-          : flood(position.side, position.entryPrice, position.stopPrice, position.liqPrice) || 0.5, // no liq price: draw it midway
-      bell: position.takeProfitPrice != null,
+    danger: {
+      value,
+      stage,
+      attacker: attackerOf(side),
+      attackers: ATTACKERS[stage],
+      defender: defenderOf(side),
+      // No liquidation price, so no scale: the guards stand midway.
+      stop: position.stopPrice == null ? null : (stopDanger(side, entry, position.stopPrice, liq) ?? 0.5),
     },
   };
 }

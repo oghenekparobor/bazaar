@@ -10,5 +10,5 @@ export const SITE_NAME = "Bazaar · Market Day";
 export const SITE_SHORT = "Market Day";
 export const SITE_TITLE = "Bazaar · Market Day — trade Solana perps as a pixel farm";
 export const SITE_DESCRIPTION =
-  "Trade real Solana perpetual futures as a pixel-art village. Each farm is a live Phoenix market (SOL, BTC, ETH): fill crates to go long, empty them to go short, dig a gutter (stop-loss), hang a bell (take-profit) and watch the flood (liquidation). Practice free with paper coins, or go Live with USDC.";
+  "Trade real Solana perpetual futures as a pixel-art village. Each farm is a live Phoenix market (SOL, BTC, ETH): fill crates to go long, empty them to go short, station bulls (stop-loss), set a shield (take-profit) and keep the bears off the farm (liquidation). Practice free with paper coins, or go Live with USDC.";
 export const THEME = "#47aba9";

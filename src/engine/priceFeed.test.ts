@@ -177,4 +177,28 @@ describe("PhoenixPriceFeed", () => {
     ok = true;
     expect(await feed.getMaxLeverage("BTC")).toBe(40);
   });
+
+  it("liquidity: two readings must agree before the level changes; an empty book is unknown at once", async () => {
+    let spread = 0.03;
+    let empty = false;
+    const fetchFn = (async () => ({
+      ok: true,
+      json: async () => (empty ? { bids: [], asks: [] } : { asks: [[200 + spread, 1000]], bids: [[199.98, 1000]] }),
+    })) as unknown as typeof fetch;
+    const feed = new PhoenixPriceFeed({ apiUrl: "https://api.test", createSocket: (u) => new FakeSocket(u) as never, fetchFn, now: () => now });
+    feed.subscribe("SOL", () => {});
+    FakeSocket.instances[0].emit([{ symbol: "SOL", markPrice: 200 }]);
+    const levels: string[] = [];
+    const off = feed.subscribeLiquidity("SOL", (l) => levels.push(l.level));
+    await vi.advanceTimersByTimeAsync(0);
+    spread = 0.5; // 25 bps
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    empty = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(levels).toEqual(["deep", "deep", "thin", "unknown"]);
+    off();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(levels).toHaveLength(4);
+  });
 });

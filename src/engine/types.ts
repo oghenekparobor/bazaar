@@ -4,7 +4,7 @@
 export type Good = "SOL" | "BTC" | "ETH";
 export type Side = "long" | "short";
 export type Mode = "paper" | "live";
-export type CloseReason = "manual" | "gutter" | "bell" | "liquidated";
+export type CloseReason = "manual" | "stopLoss" | "bell" | "liquidated";
 
 export const GOODS: readonly Good[] = ["SOL", "BTC", "ETH"];
 
@@ -21,15 +21,15 @@ export interface Position {
   stopPrice: number | null;
   takeProfitPrice: number | null;
   openedAt: number; // ms
-  // --- SPEC-ADDONS.md: costs and sandbags ---
-  sandbagsUsdc: number; // total added since open
+  // --- SPEC-ADDONS.md: costs and added margin ---
+  addedMarginUsdc: number; // total added since open
   feesPaid: number; // USDC, fees charged so far on this position
   fundingPaid: number; // USDC, positive = paid, negative = received
   netPnl: number; // unrealizedPnl - feesPaid - fundingPaid
-  slippageUsdc: number; // bees so far (open fill); already inside unrealizedPnl
+  slippageUsdc: number; // slippage so far (open fill); already inside unrealizedPnl
 }
 
-/** One fill at the toll gate (SPEC-ADDONS.md "Interface additions"). The scene plays it once, keyed on `at`. */
+/** One fill (SPEC-ADDONS.md "Interface additions"). The scene plays it once, keyed on `at`. */
 export interface FillReceipt {
   kind: "open" | "close";
   good: Good;
@@ -64,7 +64,7 @@ export interface LastClose {
   feesPaid: number; // open plus close
   fundingPaid: number;
   slippageUsdc: number; // open plus close
-  /** Coins put in: load plus sandbags. */
+  /** Coins put in: load plus added margin. */
   stakeUsdc: number;
 }
 
@@ -86,7 +86,7 @@ export interface OpenParams {
   side: Side;
   collateralUsdc: number;
   leverage: number;
-  /** Mark shown to the player at click time (for the bees: slippage). Defaults to the engine's mark. */
+  /** Mark shown to the player at click time (for the slippage: slippage). Defaults to the engine's mark. */
   expectedPrice?: number;
 }
 
@@ -96,14 +96,14 @@ export interface TradingEngine {
   loadCoins(usdc: number): Promise<void>; // deposit; first-time setup in live
   takeCoinsHome(usdc: number): Promise<void>; // withdraw
   open(params: OpenParams): Promise<void>;
-  setGutter(price: number | null): Promise<void>;
+  setStopLoss(price: number | null): Promise<void>;
   setBell(price: number | null): Promise<void>;
-  /** Gutter and bell together, in one step (one wallet approval in Live). */
+  /** Stop loss and bell together, in one step (one wallet approval in Live). */
   setGuards(stop: number | null, takeProfit: number | null): Promise<void>;
   /** Pack up. expectedPrice: the mark the player saw when they clicked. */
   close(expectedPrice?: number): Promise<void>;
-  /** Sandbags: add coins to the open position's margin. */
-  addSandbags(usdc: number): Promise<void>;
+  /** Added margin: add coins to the open position's margin. */
+  addMargin(usdc: number): Promise<void>;
   dispose(): void;
 }
 
@@ -119,6 +119,16 @@ export interface Candle {
   close: number; // mark close
 }
 
+/** How much can be traded right now without moving the price (SPEC-CORRECTION-1.md, build step C6). */
+export type LiquidityLevel = "deep" | "normal" | "thin" | "unknown";
+
+export interface Liquidity {
+  level: LiquidityLevel;
+  /** Slippage a 10,000 USDC market order would suffer, worse side, in bps. null when the book cannot be read. */
+  refSlipBps: number | null;
+  at: number; // ms
+}
+
 export interface PriceFeed {
   subscribe(good: Good, listener: (t: PriceTick) => void): () => void;
   getCandles(good: Good, minutes: number): Promise<Candle[]>;
@@ -129,4 +139,6 @@ export interface PriceFeed {
   getTakerFeeRate?(good: Good): Promise<number | null>;
   /** Average fill price for a market order of `size` units, walking the public book. null when the book cannot be read. */
   estimateFill?(good: Good, side: Side, size: number): Promise<number | null>;
+  /** Liquidity level, refreshed every 15 s. A level changes only after two readings in a row agree. */
+  subscribeLiquidity?(good: Good, listener: (l: Liquidity) => void): () => void;
 }

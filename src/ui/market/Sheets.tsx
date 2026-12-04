@@ -729,7 +729,7 @@ function SettingsSheet() {
   };
   const lines = [
     "Live trades made in the game are recorded: the wallet, the trade and the fees. These are already public on Solana.",
-    "Usage data shows which parts of the game work. It holds no wallet address and no exact amounts, and you can switch it off above.",
+    "Usage data shows which parts of the game work, with your country, your device, browser and language, and the site you came from. It holds no wallet address and no exact amounts, and you can switch it off above.",
     "Bazaar never has access to your funds or your keys.",
     ...(PRIVY_APP_ID ? ["If you sign in with email, that sign-in is handled by Privy. Bazaar's records do not hold your email."] : []),
     "Bazaar does not sell data. The World shows open positions that are public on Phoenix, yours included, wherever they were made.",

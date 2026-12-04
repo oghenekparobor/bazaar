@@ -450,6 +450,12 @@ Mixpanel answers the questions the trade log cannot: what players do before they
 - Results go as: large loss, loss, flat, profit, large profit.
 - Exact amounts live only in Bazaar's own database.
 
+**Sent with every event** (`src/analytics/visitor.ts`)
+
+- `mp_country_code`, `device_type`, `$os`, `$browser`, `$browser_version`, `$screen_width`, `$screen_height`, `language`.
+- `$initial_referring_domain` and any `utm_` tags, kept from the first visit.
+- Never the region, the city, or the page's full address, which can hold a wallet.
+
 **Who is who**
 
 - Before a wallet connects, Mixpanel's own anonymous device ID is used.
@@ -482,7 +488,10 @@ Mixpanel answers the questions the trade log cannot: what players do before they
 | Exact trade amounts and fees | Yes | No, ranges only |
 | Which features a player used | No | Yes |
 | Paper activity | No | Yes |
-| IP address | No | Mixpanel's own handling, with location lookup switched off in the project settings |
+| IP address | No | Not recorded. Mixpanel's own location lookup is off (`ip=0`) |
+| Country | No | Yes, two letters, worked out by Vercel from the connection (`/api/country`) |
+| Device type, browser, system, screen size, language | No | Yes |
+| The site and campaign that first brought the player | No | Yes, the site's name only |
 | Email from a Privy sign-in | No | No |
 | Seed phrases or private keys | Never, anywhere | Never |
 
@@ -491,7 +500,7 @@ Mixpanel answers the questions the trade log cannot: what players do before they
 A short privacy note, linked from Settings and from the connect screen:
 
 - Bazaar keeps a record of Live trades made through the game: the wallet, the trade, and the fees. These are already public on Solana.
-- Bazaar uses anonymous usage data to see which parts of the game work. It can be switched off in Settings.
+- Bazaar uses usage data to see which parts of the game work, with the country, device, browser, language and the site the player came from. It can be switched off in Settings.
 - Bazaar never has access to your funds, your keys, or your email.
 - Bazaar does not sell data or show your activity to other players.
 

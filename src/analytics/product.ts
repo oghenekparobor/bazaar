@@ -1,5 +1,8 @@
 // The one door to Mixpanel (SPEC-ANALYTICS.md). Nothing else in the app knows about it, and no money figure comes from it.
-// It sends by itself what Mixpanel's own library would: no automatic capture, no session replay, no location lookup.
+// It sends by itself what Mixpanel's own library would: no automatic capture, no session replay.
+// ip=0: Mixpanel does not look up a location itself. The country alone comes from visitor.ts.
+import { visitor } from "./visitor";
+
 const TOKEN = process.env.NEXT_PUBLIC_MIXPANEL_TOKEN || "";
 // The project is stored in the EU: the US address would accept events and drop them.
 const URL = "https://api-eu.mixpanel.com/track/?ip=0";
@@ -45,8 +48,8 @@ export function track(event: string, props: Props = {}) {
   if (!TOKEN || typeof window === "undefined" || !sharing()) return;
   const time = Date.now(), who = player;
   void (async () => {
-    const user = await who, id = device();
-    const properties = { ...props, token: TOKEN, time, $insert_id: crypto.randomUUID(), $device_id: id, distinct_id: user ?? `$device:${id}`, ...(user && { $user_id: user }) };
+    const [user, about] = await Promise.all([who, visitor()]), id = device();
+    const properties = { ...about, ...props, token: TOKEN, time, $insert_id: crypto.randomUUID(), $device_id: id, distinct_id: user ?? `$device:${id}`, ...(user && { $user_id: user }) };
     await fetch(URL, { method: "POST", body: new URLSearchParams({ data: JSON.stringify([{ event, properties }]) }), keepalive: true });
   })().catch(() => {}); // blocked or offline: nothing depends on it
 }

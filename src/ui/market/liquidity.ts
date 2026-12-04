@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import type { Good, Side } from "@/engine/types";
-import { FARMS } from "@/game/farms";
 import { RAIN, banditCount } from "@/game/mapping";
 import { gameStore, levelOf, useGameStore } from "@/store/gameStore";
 import { fa } from "./format";
@@ -33,7 +32,7 @@ export function useRainLine(good: Good | undefined, side: Side, size: number, cl
   const mark = useGameStore((s) => (good ? s.prices[good]?.mark : undefined));
   const cost = useSlipCost(good, side, size);
   if (!good || level === "unknown") return `${RAIN.unknown}.`;
-  const head = closing ? RAIN[level] : `${RAIN[level]} on ${FARMS[good].produce.toLowerCase()}`;
+  const head = closing ? RAIN[level] : `${RAIN[level]} on ${good}`;
   if (cost == null || !mark) return `${head}.`;
   if (banditCount((cost / (size * mark)) * 1e4) === 0) return closing ? `${head}: the road home is clear.` : `${head}: the road is clear for this crew.`;
   return closing ? `${head}: packing up now would cost about ${fa(cost)} to bandits.` : `${head}: this crew would lose about ${fa(cost)} to bandits.`;

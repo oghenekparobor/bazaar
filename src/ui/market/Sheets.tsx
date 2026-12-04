@@ -6,19 +6,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Good, Position } from "@/engine/types";
 import { BUILDER, MAX_BUILDER_BPS } from "@/engine/builder";
 import { ADD_STEPS, PART_STEPS, grown, shrunk } from "@/engine/resize";
-import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STACKS, STOP_PRESETS, bellAt, crewOf, effectiveLeverage, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
+import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STOP_PRESETS, bellAt, crewLeverage, crewOf, effectiveLeverage, gameMax, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { setSharing, sharing } from "@/analytics/product";
-import { FARMS, FARM_ORDER } from "@/game/farms";
+import { hoursOf } from "@/engine/markets";
+import { FARM_ORDER, PLACES, farmIdOf } from "@/game/farms";
 import { attackerOf, defenderOf, herd } from "@/game/mapping";
-import { gameStore, useGameStore } from "@/store/gameStore";
+import { gameStore, marketOf, useGameStore, working } from "@/store/gameStore";
 import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
-import { availableCoins, openLoad, pickFarm, startTrade } from "./actions";
+import { availableCoins, openLoad, openPicker, pickFarm, startTrade } from "./actions";
+import { CLASS_NAME, PackUpAll, farmState, useFarmOf, useNow, useOnFarms } from "./farms";
+import { Picker, usePickerTitle } from "./Picker";
 import { PriceChart, TimeframePicker } from "../Chart";
 import { PRIVY_APP_ID, walletStore } from "@/store/walletStore";
 import { TapButton } from "../oneTapGuard";
 import { short, useDisconnect, useNarrow } from "./Chrome";
-import { dark, fa, fp, fu, pc, sg } from "./format";
+import { dark, dur, fa, fp, fu, pc, sg } from "./format";
 import { islandRef } from "./islandRef";
 import { useRainLine } from "./liquidity";
 import { crowdLine, useWindLine } from "./weather";
@@ -52,6 +55,7 @@ export function SheetHost() {
         {sheet === "wallet" && <WalletSheet />}
         {sheet === "toll" && <TollSheet />}
         {sheet === "settings" && <SettingsSheet />}
+        {sheet === "picker" && <PickerSheet />}
       </div>
     </>
   );
@@ -84,6 +88,15 @@ function Field({ name, term, children }: { name: string; term: string; children:
   );
 }
 
+function PickerSheet() {
+  return (
+    <>
+      <Head title={usePickerTitle()} sub="which market this farm trades" />
+      <Picker key={useUi((s) => s.pickFor)} />
+    </>
+  );
+}
+
 // ---------- trade ----------
 
 function TradeSheet() {
@@ -99,16 +112,17 @@ function TradeSheet() {
   const rain = useRainLine(good ?? undefined, trip.side, tick ? +((Math.min(trip.coins, availableCoins()) * draftLev) / tick.mark).toPrecision(3) : 0);
   const draftLiq = tick && !(trip.side === "long" && draftLev <= 1) ? liqPrice(trip.side, tick.mark, draftLev) : null;
   const wind = useWindLine(good ?? undefined, tick?.mark, draftLiq);
-  if (!good) return null;
-  const f = FARMS[good], guardsAre = herd(defenderOf(trip.side)), foes = herd(attackerOf(trip.side)).toLowerCase();
+  const id = useGameStore((s) => farmIdOf(s.assigned, good)), market = useGameStore((s) => (good ? marketOf(s, good) : undefined));
+  const now = useNow(30_000), hours = hoursOf(now ? market : undefined, now);
+  if (!good || !id) return null;
+  const f = PLACES[id], levels = crewLeverage(maxLev ?? 20), guardsAre = herd(defenderOf(trip.side)), foes = herd(attackerOf(trip.side)).toLowerCase();
   const { setTrip } = gameStore.getState();
   const mark = tick?.mark;
   const paper = engine?.mode === "paper";
   const avail = availableCoins();
   const coins = Math.min(trip.coins, avail);
   const lev = draftLev;
-  const open = engine?.position;
-  const blocked = open ? `One farm at a time: pack up the ${FARMS[open.good].name.toLowerCase()} first.` : phase !== "home" ? "The crew is still on its way. One moment." : null;
+  const blocked = engine?.position ? "This farm is already working. Pack it up first." : phase !== "home" ? "The crew is still on its way. One moment." : null;
   const liq = draftLiq;
   const stopAt = mark && trip.stop != null ? stopPrice(trip.side, mark, lev, trip.stop) : null;
   const tpAt = mark && trip.tp != null ? bellAt(trip.side, mark, trip.tp) : null;
@@ -135,6 +149,17 @@ function TradeSheet() {
         </div>
         {mark && <CopyNotes good={good} mark={mark} lev={lev} liq={liq} />}
         {blocked && <div className="bg-[#161c2e] px-3 py-2.5 text-sm text-[#fff6e3]">{blocked}</div>}
+        {!hours.open && (
+          <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px] leading-snug">
+            This market is closed{hours.next ? ` and reopens in ${dur(hours.next - now)}` : ""}. You can still trade, but the price is held near its last outside price until then, and it can jump when the market reopens.
+          </div>
+        )}
+        <button className="md-btn flex min-h-11 items-center justify-between px-3 text-left text-sm font-semibold" onClick={() => openPicker(id)}>
+          <span>
+            Trading {good} {market && <span className="font-medium text-[#5b4a36]">{market.name === good ? CLASS_NAME[market.assetClass] : market.name}</span>}
+          </span>
+          <span className="underline">Change</span>
+        </button>
         <Field name="Crates" term="position side">
           <div className="grid grid-cols-2 gap-1.5">
             {(
@@ -178,12 +203,12 @@ function TradeSheet() {
             </button>
           )}
         </Field>
-        <Field name="Stack" term="leverage">
+        <Field name="Crew" term="leverage">
           <div className="grid grid-cols-3 gap-1.5">
-            {STACKS.map((v) => {
-              const n = crewOf(v);
+            {levels.map((v, i) => {
+              const n = i + 1;
               return (
-                <button key={v} {...seg(trip.lev === v)} disabled={maxLev != null && v > maxLev} onClick={() => setTrip({ lev: v })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
+                <button key={v} {...seg(trip.lev === v)} disabled={i > 0 && v === levels[i - 1]} onClick={() => setTrip({ lev: v })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
                   <span className="text-[17px] font-bold">×{v}</span>
                   <span className="text-[12px] opacity-80">
                     {n} farmhand{n > 1 ? "s" : ""}
@@ -192,7 +217,7 @@ function TradeSheet() {
               );
             })}
           </div>
-          <span className="text-xs text-[#5f5140]">Bigger stacks send a bigger crew. They move faster, burn down sooner and meet more bandits on the road.</span>
+          <span className="text-xs text-[#5f5140]">{good} allows up to ×{levels[2]} here. A bigger crew moves faster, burns down sooner and meets more bandits on the road.</span>
         </Field>
         <Field name={`Station ${guardsAre.toLowerCase()}`} term="stop-loss">
           <Steps steps={STOP_PRESETS} value={trip.stop} sign="" onPick={(stop) => setTrip({ stop })} />
@@ -211,7 +236,7 @@ function TradeSheet() {
           <span className="border-t-2 border-[#c9b48a] pt-1 text-[13px] leading-snug">{rain}</span>
           <span className="text-[13px] leading-snug">{wind}</span>
         </div>
-        {pastLiq && <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px]">This line sits past the burn-down price, so the {foes} would win first. Pick a tighter line or a smaller stack.</div>}
+        {pastLiq && <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px]">This line sits past the burn-down price, so the {foes} would win first. Pick a tighter line or a smaller crew.</div>}
         {!paper && engine && (
           <p className="text-xs text-[#a8322a]">
             {oneTap ? "Live, one-tap: this places a real order at once, with no wallet popup." : <>Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "stop-loss and shield" : trip.stop != null ? "stop-loss" : "shield") : ""}.</>}
@@ -229,7 +254,7 @@ function TradeSheet() {
         >
           <span className="text-xl font-bold">Start harvest · {fu(coins)}</span>
           <span className="text-[12px] opacity-90">
-            open position · {crewOf(trip.lev)} farmhand{crewOf(trip.lev) > 1 ? "s" : ""} · ×{lev}
+            open position · {crewOf(lev, maxLev)} farmhand{crewOf(lev, maxLev) > 1 ? "s" : ""} · ×{lev}
           </span>
         </TapButton>
       </div>
@@ -293,6 +318,7 @@ function LoadSheet() {
   const needsSetup = useGameStore((s) => s.needsSetup);
   const connected = useGameStore((s) => !!s.walletAddress);
   const oneTap = useGameStore((s) => s.oneTap);
+  const anyWorking = useGameStore((s) => working(s).length > 0);
   const [amt, setAmt] = useState<number | null>(null);
   if (!engine) {
     return (
@@ -381,7 +407,7 @@ function LoadSheet() {
             <span className="text-[12px]">market → home · withdraw</span>
           </button>
         )}
-        {!live && !engine.position && (
+        {!live && !anyWorking && (
           <button className="text-sm underline" onClick={() => gameStore.getState().resetPaper()}>
             Reset paper coins to 1,000
           </button>
@@ -399,8 +425,8 @@ function GuardSheet() {
   const busy = useGameStore((s) => !!s.engine?.busy);
   const engine = useGameStore((s) => s.engine);
   const oneTap = useGameStore((s) => s.oneTap);
+  const f = useFarmOf(p?.good ?? "");
   if (!p || !engine) return null;
-  const f = FARMS[p.good];
   const stop = kind === "stop", who = herd(defenderOf(p.side)), foes = herd(attackerOf(p.side)).toLowerCase();
   const tabs = (
     <div className="grid grid-cols-4 gap-1.5">
@@ -422,7 +448,7 @@ function GuardSheet() {
   if (kind === "crew") return <CrewTab p={p} tabs={tabs} />;
   if (kind === "fence") {
     const live = engine.mode === "live";
-    const avail = live ? engine.walletUsdc : engine.marketUsdc + engine.walletUsdc;
+    const avail = engine.marketUsdc + engine.walletUsdc;
     const margin = marginOf(p.collateralUsdc, p.addedMarginUsdc, p.feesPaid, p.fundingPaid);
     const l0 = liqFromMargin(p.side, p.entryPrice, p.size, margin);
     return (
@@ -446,7 +472,7 @@ function GuardSheet() {
               </TapButton>
             );
           })}
-          {live && <p className="text-xs text-[#a8322a]">Shared account: coins already at market protect this farm, so fences are paid from coins at home as a new deposit{oneTap ? "" : " (1 approval)"}.</p>}
+          {live && <p className="text-xs text-[#a8322a]">Fences are paid from coins at market first, then from home{oneTap ? "" : " (1 approval)"}. They protect this farm only.</p>}
           {busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
           <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
             Done
@@ -509,7 +535,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
   const locked = useGameStore((s) => s.crew.phase !== "at-farm" || !!s.engine?.busy);
   const max = useGameStore((s) => s.maxLeverage[p.good] ?? 0);
   const fee = useGameStore((s) => s.rates[p.good]?.fee ?? PAPER_TAKER_FEE);
-  const f = FARMS[p.good], who = herd(defenderOf(p.side)).toLowerCase();
+  const f = useFarmOf(p.good), who = herd(defenderOf(p.side)).toLowerCase();
   const row = "md-seg flex min-h-[56px] items-center justify-between gap-2.5 px-3 py-1.5 text-left";
   const toll = (size: number) => feeOf(size * p.markPrice, fee + engine.builderRate);
   return (
@@ -520,14 +546,14 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
         <Field name="Send extra crew" term="increase position">
           <p className="text-[13px] leading-snug">More size, no extra coins: leverage rises and burn-down ({p.liqPrice > 0 ? fp(p.liqPrice) : "none now"}) comes closer.</p>
           {ADD_STEPS.map((k) => {
-            const n = grown(p, p.size * k, p.markPrice, toll(p.size * k)), over = max > 0 && n.leverage > max;
+            const n = grown(p, p.size * k, p.markPrice, toll(p.size * k)), over = max > 0 && n.leverage > gameMax(max);
             const past = p.stopPrice != null && stopPastLiq(p.side, p.stopPrice, n.liqPrice), dead = liquidationHit(p.side, p.markPrice, n.liqPrice);
             return (
               <TapButton key={k} {...seg(false)} risk={p.collateralUsdc * k} disabled={locked || over || dead} onAct={() => gameStore.getState().addCrew(k)} className={`${row} flex-wrap`}>
                 <span className="flex flex-col leading-tight">
                   <span className="text-[17px] font-bold">Add {Math.round(k * 100)}%</span>
                   <span className="text-xs opacity-85">
-                    {over ? `over this market's ×${max} limit` : dead ? "would burn down at once" : `burn-down ${n.liqPrice ? fp(n.liqPrice) : "none"} · entry ${fp(n.entryPrice)}`}
+                    {over ? `over this market's ×${gameMax(max)} limit` : dead ? "would burn down at once" : `burn-down ${n.liqPrice ? fp(n.liqPrice) : "none"} · entry ${fp(n.entryPrice)}`}
                   </span>
                   {past && !over && !dead && <span className="text-xs font-semibold text-[#a8322a]">burns down before your {who} act</span>}
                 </span>
@@ -551,7 +577,7 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
             );
           })}
         </Field>
-        {engine.mode === "live" && <p className="text-xs text-[#a8322a]">Real orders{oneTap ? "" : ", 1 wallet approval each"}. Burn-down prices here are estimates: Phoenix counts every coin at market.</p>}
+        {engine.mode === "live" && <p className="text-xs text-[#a8322a]">Real orders{oneTap ? "" : ", 1 wallet approval each"}. Burn-down prices here are estimates.</p>}
         {engine.busy && <p className="text-sm font-semibold text-[#a8322a]">{engine.busy}…</p>}
         {engine.error && <p className="text-sm font-semibold text-[#a8322a]">{engine.error}</p>}
         <button className="md-btn min-h-[52px] text-lg font-bold" onClick={uiStore.getState().close}>
@@ -563,30 +589,29 @@ function CrewTab({ p, tabs }: { p: Position; tabs: ReactNode }) {
 }
 
 function StallsSheet() {
-  const prices = useGameStore((s) => s.prices);
-  const open = useGameStore((s) => s.engine?.position?.good);
+  const s = useGameStore((x) => x), now = useNow(5000);
   return (
     <>
-      <Head title="Farms" sub="markets · live prices" />
+      <Head title="Farms" sub="each farm trades one market, with its own coins" />
       <div className="flex flex-col gap-2 px-3.5 pb-4 pt-3">
-        {FARM_ORDER.map((g) => {
-          const f = FARMS[g], t = prices[g];
+        {FARM_ORDER.map((id) => {
+          const f = PLACES[id], v = farmState(s, id, now), t = s.prices[v.good];
           return (
-            <button key={g} className="md-btn flex min-h-[60px] items-center gap-3 px-3 py-1.5 text-left" onClick={() => pickFarm(g)}>
-              <span className="h-7 w-7 flex-none border-[3px] border-[#161c2e]" style={{ background: f.colour }} />
-              <span className="flex flex-1 flex-col leading-tight">
-                <span className="text-lg font-bold">{f.name}</span>
-                <span className="text-xs text-[#5b4a36]">
-                  {g} market {open === g ? "· harvesting" : ""}
+            <div key={id} className="flex gap-2">
+              <button className="md-btn flex min-h-[60px] flex-1 items-center gap-3 px-3 py-1.5 text-left" onClick={() => pickFarm(id)}>
+                <span className="h-7 w-7 flex-none border-[3px] border-[#161c2e]" style={{ background: f.colour }} />
+                <span className="flex flex-1 flex-col leading-tight">
+                  <span className="text-lg font-bold">
+                    {v.good} <span className="text-[13px] font-medium">{f.name}</span>
+                  </span>
+                  <span className="text-xs text-[#5b4a36]">{v.text}</span>
                 </span>
-              </span>
-              <span className="flex flex-col items-end leading-tight">
                 <span className="text-[17px] font-semibold">{t ? fp(t.mark) : "…"}</span>
-                <span className="text-xs" style={{ color: dark(t?.change60s ?? 0) }}>
-                  {t ? pc(t.change60s) : ""}
-                </span>
-              </span>
-            </button>
+              </button>
+              <button className="md-btn px-2.5 text-sm font-semibold" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
+                Change
+              </button>
+            </div>
           );
         })}
       </div>
@@ -597,9 +622,7 @@ function StallsSheet() {
 // ---------- storefront ----------
 
 function ShopSheet() {
-  const p = useGameStore((s) => s.engine?.position);
-  const locked = useGameStore((s) => s.crew.phase !== "at-farm" || !!s.engine?.busy);
-  const tot = p?.unrealizedPnl ?? 0;
+  const s = useGameStore((x) => x), { coins, net, n } = useOnFarms();
   return (
     <>
       <Head swatch="#e8730c" title="Storefront" sub="every farm sells here" />
@@ -607,40 +630,45 @@ function ShopSheet() {
         <div className="flex flex-wrap items-end justify-between gap-2.5 bg-[#161c2e] p-3 text-[#fff6e3]">
           <div className="flex flex-col">
             <span className="md-label text-[11px] text-[#b8c4d6]">Total takings</span>
-            <span className="text-[28px] font-bold leading-tight" style={{ color: tot >= 0 ? "#6fe08a" : "#ff7b6b" }}>
-              {sg(tot)} USDC
+            <span className="text-[28px] font-bold leading-tight" style={{ color: net >= 0 ? "#6fe08a" : "#ff7b6b" }}>
+              {sg(net)} USDC
             </span>
-            <span className="text-[12px] text-[#a3afc4]">profit / loss · {p ? pc(tot / p.collateralUsdc) : "—"}</span>
+            <span className="text-[12px] text-[#a3afc4]">net after costs · {coins ? pc(net / coins) : "—"}</span>
           </div>
           <div className="flex flex-col items-end">
-            <span className="text-base font-bold">{fu(p?.collateralUsdc ?? 0)} USDC</span>
-            <span className="text-[12px] text-[#a3afc4]">load in use · margin</span>
+            <span className="text-base font-bold">{fu(coins)} USDC</span>
+            <span className="text-[12px] text-[#a3afc4]">coins at risk · margin</span>
           </div>
         </div>
-        {!p && <div className="text-sm leading-snug">No farm is supplying the store yet. Start a harvest at any farm and its goods are carried here and sold.</div>}
-        {p && (
-          <div className="md-panel flex items-center gap-2.5 py-2 pl-2.5 pr-2">
-            <span className="h-6 w-6 flex-none border-[3px] border-[#161c2e]" style={{ background: FARMS[p.good].colour }} />
-            <div className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="text-base font-bold">
-                {FARMS[p.good].name} · {p.good}
-              </span>
-              <span className="text-xs text-[#5b4a36]">
-                {p.side === "long" ? "Full crates" : "Empty crates"} ({p.side}) ×{p.leverage}
-              </span>
-              <span className="text-[15px] font-bold" style={{ color: dark(tot) }}>
-                {sg(tot)} USDC <span className="text-[12px] font-medium">{pc(tot / p.collateralUsdc)}</span>
-              </span>
+        {!n && <div className="text-sm leading-snug">No farm is supplying the store yet. Start a harvest at any farm and its goods are carried here and sold.</div>}
+        {working(s).map((id) => {
+          const p = s.farms[id].engine!.position!, f = PLACES[id];
+          return (
+            <div key={id} className="md-panel flex items-center gap-2.5 py-2 pl-2.5 pr-2">
+              <span className="h-6 w-6 flex-none border-[3px] border-[#161c2e]" style={{ background: f.colour }} />
+              <div className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className="text-base font-bold">
+                  {f.name} · {p.good}
+                </span>
+                <span className="text-xs text-[#5b4a36]">
+                  {p.side === "long" ? "Full crates" : "Empty crates"} ({p.side}) ×{p.leverage}
+                </span>
+                <span className="text-[15px] font-bold" style={{ color: dark(p.netPnl) }}>
+                  {sg(p.netPnl)} USDC <span className="text-[12px] font-medium">{pc(p.netPnl / (p.collateralUsdc + p.addedMarginUsdc))}</span>
+                </span>
+              </div>
+              <button className="md-btn min-h-11 px-2.5 text-sm font-semibold" onClick={() => pickFarm(id)}>
+                View
+              </button>
+              <button className="md-btn-red min-h-11 px-2.5 text-sm font-bold" disabled={s.farms[id].crew.phase !== "at-farm" || !!s.farms[id].engine?.busy} onClick={() => void s.packUp(id)}>
+                Pack up
+              </button>
             </div>
-            <button className="md-btn min-h-11 px-2.5 text-sm font-semibold" onClick={() => pickFarm(p.good)}>
-              View
-            </button>
-            <button className="md-btn-red min-h-11 px-2.5 text-sm font-bold" disabled={locked} onClick={() => void gameStore.getState().packUp()}>
-              Pack up
-            </button>
-          </div>
-        )}
-        {!p && (
+          );
+        })}
+        {n > 0 && <p className="text-[13px] leading-snug">Each farm has its own coins. If one burns down, the others and your coins at market are not touched.</p>}
+        <PackUpAll className="flex min-h-[52px] flex-col items-center justify-center leading-tight" />
+        {n < 3 && (
           <button className="md-btn flex min-h-[52px] flex-col items-center justify-center leading-tight" onClick={() => uiStore.getState().open("stalls")}>
             <span className="text-base font-bold">Open a farm</span>
             <span className="text-[12px]">new trade</span>
@@ -657,11 +685,13 @@ const GLOSS: [string, string, string][] = [
   ["Coins at home", "Wallet balance", "USDC in your connected wallet (pretend coins in Paper). Not trading."],
   ["Coins at market", "Trading balance", "USDC deposited to Phoenix, ready for trades."],
   ["Load coins", "Deposit / withdraw", "Move USDC between home and the market chest."],
-  ["Farm", "Market", "The gold mine is SOL, the tree park (lumber) is BTC, the meat farm is ETH. The tag shows the live Phoenix price."],
+  ["Farm", "Market", "Three farms, each trading one market with its own coins. All three can work at once. If one burns down, only its coins are lost."],
+  ["Change the sign", "Choose the market", "Any idle farm can trade any Phoenix market: crypto, stocks, ETFs, commodities or FX. Tap Change on its sign. It is free."],
+  ["Closed", "Market hours", "Stocks, ETFs, commodities and FX keep hours. When a market is shut the farm shows a lantern, and its price is held within a set range until it reopens. Crypto never closes."],
   ["Fill crates", "Long", "You profit when the price goes up."],
   ["Empty crates", "Short", "You profit when the price goes down."],
   ["Load", "Margin", "Coins you put into one trade."],
-  ["Stack", "Leverage", "Multiplies your load. ×5 means five times the gains and the losses."],
+  ["Crew size", "Leverage", "Multiplies your load. ×5 means five times the gains and the losses. Each market has its own limit, never above ×20 here."],
   ["Takings", "Profit / loss", "What you would get back over your load if you packed up now, after tolls and rent."],
   ["Station bulls", "Stop-loss", "Bulls leave the station beside the farm and stand on the path of the bears. If the price reaches your stop, they drive the bears back and the farm packs up. With no stop set, the sign reads No bulls on guard."],
   ["Shield", "Take-profit", "Hovers over the storefront and fills as the price nears your target. When it is full the farm packs up and keeps the profit."],
@@ -675,8 +705,8 @@ const GLOSS: [string, string, string][] = [
   ["Wind", "Volatility", "How much the price is moving compared with a normal day. Each farm's flag shows it: limp when calm, straight out in strong wind, torn in a gale. Strong wind can carry the price to your burn-down sooner. It does not tell you which way the price will go."],
   ["Stampede", "Sudden price move", "The price moved unusually far within a minute. Buyers run to the storefront when it jumps and away when it drops. The banner is green when the move helps your trade and red when it hurts."],
   ["Bears", "Liquidation risk", "As the price moves against you, bears leave the forest. A quarter of the way, one prowls. Halfway, they reach the fence and light fires. Three quarters, the farm is ablaze. At the burn-down price the farm burns down and the load is lost. On an empty-crates (short) trade, bulls attack and bears guard."],
-  ["Storefront", "Your position", "Farmhands carry goods from the open farm here. Customers buy faster while you are in profit."],
-  ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest."],
+  ["Storefront", "Your positions", "Each farm has its own counter here. Farmhands carry its goods to it. Customers buy faster while you are in profit."],
+  ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest. With two or more farms working, Pack up all closes them in turn."],
   ["Lookout", "Price charts", "Tap the tower for a large chart of any market, from 1-minute to 1-day candles."],
   ["The World", "Other traders", "Visit real open positions on Phoenix. You can copy a trader's market and side, then set your own coins and leverage."],
   ["Town hall", "Trading records", "Every trade, order, cost and coin movement, for Paper and Live. Tap the building or the Rec button. Any list can be exported for a spreadsheet."],

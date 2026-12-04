@@ -1,8 +1,9 @@
 // UI actions shared by the island, the ledger and the sheets.
 
-import type { Good } from "@/engine/types";
-import { FARMS } from "@/game/farms";
-import { gameStore } from "@/store/gameStore";
+import type { FarmId } from "@/engine/types";
+import { crewLeverage } from "@/engine/math";
+import { FARM_ORDER, PLACES, farmIdOf } from "@/game/farms";
+import { canSwitch, gameStore } from "@/store/gameStore";
 import { showToast, uiStore } from "@/store/uiStore";
 import { worldStore } from "@/store/worldStore";
 import { islandRef } from "./islandRef";
@@ -14,12 +15,13 @@ export const availableCoins = () => {
   return Math.floor((e.marketUsdc + (e.mode === "paper" ? e.walletUsdc : 0)) * 100) / 100;
 };
 
-/** Tap on a farm: the open farm shows its ledger; any other farm opens the trade sheet. */
-export function pickFarm(good: Good) {
+/** Tap on a farm: a working farm shows its ledger; an idle one opens the trade sheet. */
+export function pickFarm(id: FarmId) {
   worldStore.setState({ draft: null });
   const s = gameStore.getState();
-  const f = FARMS[good];
-  if (s.engine?.position?.good === good) {
+  const f = PLACES[id], good = s.assigned[id];
+  if (s.farms[id].engine?.position) {
+    s.focusFarm(id);
     uiStore.setState({ sheet: null, expanded: true });
     islandRef.current?.focusFarm(f.x, f.y, false);
     return;
@@ -27,9 +29,17 @@ export function pickFarm(good: Good) {
   s.selectGood(good);
   const avail = availableCoins();
   // Default load: a quarter of what is available (at least 1, never more than there is).
-  s.setTrip({ coins: Math.min(avail, Math.max(1, Math.floor(avail * 0.25 * 100) / 100)) });
+  // Crew sizes follow the market: a leverage it does not offer goes back to one farmhand.
+  const steps = crewLeverage(s.maxLeverage[good] ?? 20), lev = steps.includes(s.trip.lev) ? s.trip.lev : steps[0];
+  s.setTrip({ lev, coins: Math.min(avail, Math.max(1, Math.floor(avail * 0.25 * 100) / 100)) });
   uiStore.setState({ sheet: "trade" });
   islandRef.current?.focusFarm(f.x, f.y, true);
+}
+
+/** The farm's sign: choose another market for it. */
+export function openPicker(id: FarmId) {
+  uiStore.setState({ sheet: "picker", pickFor: id });
+  islandRef.current?.focusFarm(PLACES[id].x, PLACES[id].y, true);
 }
 
 export function openLoad(dir: "in" | "out") {
@@ -43,27 +53,29 @@ export function openGuard(kind: "stop" | "tp" | "fence" | "crew") {
 
 export async function startTrade() {
   const s = gameStore.getState();
-  const good = s.selectedGood;
+  const good = s.selectedGood, id = farmIdOf(s.assigned, good);
   uiStore.setState({ sheet: null, expanded: false });
   await s.startHarvest();
-  const p = gameStore.getState().engine?.position;
+  const p = id && gameStore.getState().farms[id].engine?.position;
   const d = worldStore.getState().draft;
   if (good && p?.good === good) worldStore.getState().setCopiedFrom(d && d.good === good && d.side === p.side ? { authority: d.authority, good, side: p.side } : null);
   worldStore.setState({ draft: null });
-  if (good && p?.good === good) islandRef.current?.focusFarm(FARMS[good].x, FARMS[good].y, false);
+  if (id && p) islandRef.current?.focusFarm(PLACES[id].x, PLACES[id].y, false);
 }
 
 /** Open the trade sheet for a trade copied from the World: market and side only. The player sets the rest. */
 export function landCopy() {
   const draft = worldStore.getState().draft;
   if (!draft) return;
-  const s = gameStore.getState(), open = s.engine?.position;
-  if (open) {
+  const s = gameStore.getState(), has = farmIdOf(s.assigned, draft.good);
+  // The farm that has this market, or the first idle one takes it.
+  const id = has ?? FARM_ORDER.find((f) => canSwitch(s, f));
+  if (!id || s.farms[id].engine?.position || (!has && !s.assignFarm(id, draft.good))) {
     worldStore.setState({ draft: null });
-    showToast("One farm at a time", `Pack up the ${FARMS[open.good].name.toLowerCase()} first, then copy the trade.`, "#ff9a8a");
+    showToast(has ? `${draft.good} is already on a farm` : "Every farm is working", `Pack up ${has ? `the ${PLACES[has].name.toLowerCase()}` : "one"} first, then copy the trade.`, "#ff9a8a");
     return;
   }
-  pickFarm(draft.good);
+  pickFarm(id);
   s.setTrip({ side: draft.side });
   worldStore.setState({ draft });
 }

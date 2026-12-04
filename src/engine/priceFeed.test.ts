@@ -63,7 +63,7 @@ describe("PhoenixPriceFeed", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("opens one socket for all goods and subscribes to marketStatsV2", () => {
+  it("opens one socket, asks for the markets in use, and adds new ones later", () => {
     const feed = make();
     feed.subscribe("SOL", () => {});
     feed.subscribe("BTC", () => {});
@@ -73,8 +73,11 @@ describe("PhoenixPriceFeed", () => {
     ws.open();
     expect(JSON.parse(ws.sent[0])).toEqual({
       type: "subscribe",
-      subscription: { channel: "marketStatsV2", symbols: ["SOL", "BTC", "ETH"] },
+      subscription: { channel: "marketStatsV2", symbols: ["SOL", "BTC"] },
     });
+    feed.subscribe("NVDA", () => {});
+    expect(JSON.parse(ws.sent[1]).subscription.symbols).toEqual(["NVDA"]);
+    expect(FakeSocket.instances).toHaveLength(1);
   });
 
   it("routes ticks to the right listeners with change60s", () => {
@@ -92,7 +95,7 @@ describe("PhoenixPriceFeed", () => {
     expect(sol[1].change60s).toBeCloseTo(0.01, 10);
     expect(eth).toHaveLength(1);
     expect(eth[0].change60s).toBe(0);
-    expect(feed.latest("BTC")?.mark).toBe(60000);
+    expect(feed.latest("BTC")).toBeNull(); // nobody asked for it
   });
 
   it("ignores junk messages", () => {

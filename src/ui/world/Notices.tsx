@@ -4,7 +4,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { FARMS } from "@/game/farms";
+import { farmIdOf, homeFarm } from "@/game/farms";
 import { herd, attackerOf } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { loadWorldStore, useWorld, worldStore, type CopyDraft } from "@/store/worldStore";
@@ -37,7 +37,7 @@ function useWatch() {
       const now = new Map(plots.map((p) => [p.id, p]));
       for (const p of plots) {
         if (seen && known.has(p.authority) && !seen.has(p.id) && favourites.includes(p.authority)) {
-          notify({ text: `${short(p.authority)} opened a ${FARMS[p.good].name.toLowerCase()} · ${sideWord(p.side)}`, copy: draftOf(p) });
+          notify({ text: `${short(p.authority)} opened a ${homeFarm(p.good).name.toLowerCase()} · ${sideWord(p.side)}`, copy: draftOf(p) });
         }
       }
       const since = last - 10 * 60_000;
@@ -47,11 +47,11 @@ function useWatch() {
         // Gone from the map: ask Phoenix how it ended before saying anything.
         const end = (await getClosedTrades(p.authority).catch(() => [])).find((c) => c.symbol === p.good && c.side === p.side && c.closedAt > since);
         if (!end || stopped) continue;
-        const farm = FARMS[p.good].name.toLowerCase(), mine = gameStore.getState().engine?.position;
-        const copied = copiedFrom?.authority === p.authority && copiedFrom.good === p.good && copiedFrom.side === p.side && mine?.good === p.good;
+        const farm = homeFarm(p.good).name.toLowerCase(), g = gameStore.getState(), mine = farmIdOf(g.assigned, p.good);
+        const copied = copiedFrom?.authority === p.authority && copiedFrom.good === p.good && copiedFrom.side === p.side && mine && g.farms[mine].engine?.position;
         notify({
           text: end.liquidated ? `${short(p.authority)}'s ${farm} burned down: the ${herd(attackerOf(p.side)).toLowerCase()} won` : `${short(p.authority)} packed up a ${farm}${end.pnlPct == null ? "" : ` · ${pc(end.pnlPct)}`}`,
-          packUp: copied,
+          packUp: (copied && mine) || undefined,
         });
       }
       seen = now;
@@ -61,7 +61,8 @@ function useWatch() {
     const timer = setInterval(() => void check(), CHECK_MS);
     // The tag belongs to one position: drop it when that position ends.
     const off = gameStore.subscribe((s, prev) => {
-      if (prev.engine?.position && s.engine && !s.engine.position) worldStore.getState().setCopiedFrom(null);
+      const good = worldStore.getState().copiedFrom?.good, id = farmIdOf(s.assigned, good);
+      if (id && prev.farms[id].engine?.position && s.farms[id].engine && !s.farms[id].engine.position) worldStore.getState().setCopiedFrom(null);
     });
     return () => {
       stopped = true;
@@ -75,7 +76,7 @@ function useWatch() {
 export function Notices({ home }: { home?: boolean }) {
   useWatch();
   const notices = useWorld((s) => s.notices);
-  const atFarm = useGameStore((s) => s.crew.phase === "at-farm");
+  const farms = useGameStore((s) => s.farms);
   const router = useRouter();
   if (!notices.length) return null;
   const copy = (d: CopyDraft) => {
@@ -93,8 +94,8 @@ export function Notices({ home }: { home?: boolean }) {
               Copy
             </button>
           )}
-          {n.packUp && home && atFarm && (
-            <button className="md-btn-gold min-h-9 px-2.5 font-bold" onClick={() => (worldStore.getState().dismiss(n.id), void gameStore.getState().packUp())}>
+          {n.packUp && home && farms[n.packUp].crew.phase === "at-farm" && (
+            <button className="md-btn-gold min-h-9 px-2.5 font-bold" onClick={() => (worldStore.getState().dismiss(n.id), void gameStore.getState().packUp(n.packUp))}>
               Pack up
             </button>
           )}

@@ -8,13 +8,13 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useSyncExternalStore } from "react";
 import { track } from "@/analytics/product";
-import { FARMS } from "@/game/farms";
-import { burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
+import { anyBusy, burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { PRIVY_APP_ID, setKind, useWalletStore, walletStore } from "@/store/walletStore";
 import { LOW_SOL, useBalances } from "@/wallet/balances";
 import { openLoad } from "./actions";
-import { fu, INK, CREAM, short } from "./format";
+import { PackUpAll, useOnFarms } from "./farms";
+import { dark, fu, INK, CREAM, sg, short } from "./format";
 import { islandRef } from "./islandRef";
 
 export { short };
@@ -22,7 +22,7 @@ export { short };
 export function TopBar() {
   const mode = useGameStore((s) => s.mode);
   const address = useGameStore((s) => s.walletAddress);
-  const locked = useGameStore((s) => s.crew.phase !== "home" || !!s.engine?.position || !!s.engine?.busy);
+  const locked = useGameStore(anyBusy);
   const simulated = useGameStore((s) => Object.values(s.debug.offsets).some((o) => o));
   const openConnect = useConnect();
   const oneTap = useGameStore((s) => s.oneTap);
@@ -99,6 +99,7 @@ function Purse() {
   const open = useUi((s) => s.purse);
   const details = useUi((s) => s.expanded);
   const narrow = useNarrow();
+  const on = useOnFarms();
   const toggle = () => uiStore.setState({ purse: !open });
   if (!engine)
     return (
@@ -131,6 +132,20 @@ function Purse() {
         {balance("out", "Coins at home", engine.walletUsdc, "wallet")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
         {balance("in", "Coins at market", engine.marketUsdc, "trading balance")}
+        {on.n > 0 && (
+          <>
+            <div className="w-[3px] bg-[#161c2e] opacity-15" />
+            <button className="flex min-w-0 flex-col items-start text-left" onClick={() => uiStore.getState().open("shop")}>
+              <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins on farms</span>
+              <span className="whitespace-nowrap text-lg font-bold leading-tight">
+                {fu(on.coins)} <span className="text-[12px] font-medium">at risk</span>
+              </span>
+              <span className="whitespace-nowrap text-[12px] font-semibold" style={{ color: dark(on.net) }}>
+                {sg(on.net)} net · {on.n} working
+              </span>
+            </button>
+          </>
+        )}
       </div>
       {narrow && (
         <button onClick={toggle} aria-expanded aria-label="Hide my coins" className="md-btn flex h-11 w-11 flex-none items-center justify-center">
@@ -145,6 +160,7 @@ function Purse() {
         <span className="text-[15px] font-bold">Load coins</span>
         <span className="text-[11px]">deposit</span>
       </button>
+      <PackUpAll className="flex min-h-11 flex-[1_1_100%] flex-col items-center justify-center px-3 py-1 leading-tight min-[720px]:flex-none" />
     </div>
   );
 }
@@ -202,9 +218,9 @@ function useMessageTop() {
 
 /** Wallet or chain working, and plain-language errors from the engine. */
 export function StatusLines() {
-  const busy = useGameStore((s) => s.engine?.busy ?? null);
-  const error = useGameStore((s) => s.engine?.error ?? null);
-  const atGate = useGameStore((s) => !!s.opening || s.engine?.busy === "Filling your order" || s.engine?.busy === "Packing up");
+  const busy = useGameStore((s) => Object.values(s.farms).find((f) => f.engine?.busy)?.engine?.busy ?? null);
+  const error = useGameStore((s) => s.engine?.error ?? Object.values(s.farms).find((f) => f.engine?.error)?.engine?.error ?? null);
+  const atGate = useGameStore((s) => Object.values(s.farms).some((f) => f.opening || f.engine?.busy === "Filling your order" || f.engine?.busy === "Packing up"));
   const top = useMessageTop();
   return (
     <>
@@ -253,7 +269,7 @@ export function StampedeBanner() {
       className="pointer-events-none absolute left-1/2 z-[6] w-max max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-base font-bold text-[#fff6e3]"
       style={{ top, border: "3px solid #161c2e", background: !side ? "#161c2e" : helps ? "#1f6e3a" : "#a8322a" }}
     >
-      Stampede: {FARMS[good].produce.toLowerCase()} {burst.direction} {(burst.movePct * 100).toFixed(1)}% in a minute
+      Stampede: {good} {burst.direction} {(burst.movePct * 100).toFixed(1)}% in a minute
     </div>
   );
 }

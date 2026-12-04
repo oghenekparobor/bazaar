@@ -1,13 +1,10 @@
-// The three farms on the island (Market Day design). Each farm is one Phoenix market.
-// x, y are island units (the renderer multiplies by 4 for ground pixels).
+// The three farms on the island (Market Day design). A farm keeps its look; which Phoenix market it trades is the
+// player's choice (SPEC-UPDATE-2.md). x, y are island units (the renderer multiplies by 4 for ground pixels).
 
-import type { Good } from "@/engine/types";
+import { DEFAULT_ASSIGNMENTS, FARM_IDS, type FarmId, type Good } from "@/engine/types";
 
-export type FarmId = "gold" | "lumber" | "meat";
-
-export interface Farm {
+export interface Place {
   id: FarmId;
-  good: Good;
   /** What the farm produces, capitalised: "Gold". */
   produce: string;
   /** "Gold mine". */
@@ -18,15 +15,27 @@ export interface Farm {
   y: number;
 }
 
-export const FARMS: Record<Good, Farm> = {
-  BTC: { id: "lumber", good: "BTC", produce: "Lumber", name: "Tree park", colour: "#3f9a6a", x: 175, y: 95 },
-  ETH: { id: "meat", good: "ETH", produce: "Meat", name: "Meat farm", colour: "#d1453b", x: 140, y: 205 },
-  SOL: { id: "gold", good: "SOL", produce: "Gold", name: "Gold mine", colour: "#e0b42c", x: 360, y: 80 },
+export const PLACES: Record<FarmId, Place> = {
+  lumber: { id: "lumber", produce: "Wood", name: "Tree lot", colour: "#3f9a6a", x: 175, y: 95 },
+  meat: { id: "meat", produce: "Meat", name: "Cattle pen", colour: "#d1453b", x: 140, y: 205 },
+  gold: { id: "gold", produce: "Gold", name: "Gold mine", colour: "#e0b42c", x: 360, y: 80 },
 };
 
-/** Island order (left to right in the dock): lumber, meat, gold. */
-export const FARM_ORDER: Good[] = ["BTC", "ETH", "SOL"];
+/** Island order (left to right in the dock). */
+export const FARM_ORDER: readonly FarmId[] = ["lumber", "meat", "gold"];
 
-export const FARM_NAME: Record<Good, string> = { BTC: FARMS.BTC.name, ETH: FARMS.ETH.name, SOL: FARMS.SOL.name };
+export type Assigned = Record<FarmId, Good>;
 
-export const goodOfFarm = (id: FarmId): Good => FARM_ORDER.find((g) => FARMS[g].id === id)!;
+/** The farm a market is on, or null. */
+export const farmIdOf = (assigned: Assigned, good: string | null | undefined): FarmId | null => FARM_IDS.find((f) => assigned[f] === good) ?? null;
+
+/** How to name a market: by the farm it is on, else by its ticker (old records, other traders). */
+export const farmOf = (assigned: Assigned, good: Good): Pick<Place, "name" | "produce" | "colour"> => {
+  const id = farmIdOf(assigned, good);
+  return id ? PLACES[id] : { name: good, produce: good, colour: "#8a94a6" };
+};
+
+/** The markets the World shows, in island order. */
+export const WORLD_GOODS: Good[] = FARM_ORDER.map((f) => DEFAULT_ASSIGNMENTS[f]);
+/** The World draws every trader's markets on the farms they start on. */
+export const homeFarm = (good: Good) => farmOf(DEFAULT_ASSIGNMENTS, good);

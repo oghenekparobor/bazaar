@@ -1,14 +1,15 @@
 // Live mark prices from the Phoenix public API (no auth, no key).
-// One WebSocket for all goods (channel marketStatsV2, ~1 msg/s), REST for candles and max leverage.
-// Verified in Spike A (step 2): symbols "SOL" | "BTC" | "ETH", CORS open.
+// One WebSocket for every market in use (channel marketStatsV2, ~1 msg/s; symbols can be added later), REST for the rest.
 
 import { phoenixFetch } from "@/lib/phoenixFetch";
 import { LIQUIDITY_REF_USDC, change, liquidityLevel, refSlipBps } from "./math";
-import { GOODS, TIMEFRAME_MS, type Candle, type Good, type Liquidity, type LiquidityLevel, type Ohlc, type PriceFeed, type PriceTick, type Side, type Timeframe } from "./types";
+import { marketInfo, type ListedMarket } from "./markets";
+import { TIMEFRAME_MS, type MarketInfo, type Candle, type Good, type Liquidity, type LiquidityLevel, type Ohlc, type PriceFeed, type PriceTick, type Side, type Timeframe } from "./types";
 
 export const DEFAULT_API_URL = "https://perp-api.phoenix.trade";
 const WINDOW_MS = 60_000;
 const LIQUIDITY_MS = 15_000;
+const LIST_MS = 10 * 60_000;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 10_000;
 
@@ -47,6 +48,8 @@ export class PhoenixPriceFeed implements PriceFeed {
   private readonly now: () => number;
 
   private socket: WsLike | null = null;
+  private connected = false;
+  private list: { at: number; rows: Promise<ListedMarket[]> } | null = null;
   private reconnectDelay = RECONNECT_MIN_MS;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Map<Good, Set<(t: PriceTick) => void>>();
@@ -60,19 +63,21 @@ export class PhoenixPriceFeed implements PriceFeed {
     this.createSocket = opts.createSocket ?? ((url) => new WebSocket(url));
     this.fetchFn = opts.fetchFn ?? phoenixFetch;
     this.now = opts.now ?? Date.now;
-    for (const g of GOODS) {
-      this.listeners.set(g, new Set());
-      this.windows.set(g, new PriceWindow());
-    }
   }
 
   subscribe(good: Good, listener: (t: PriceTick) => void): () => void {
-    this.listeners.get(good)!.add(listener);
+    let set = this.listeners.get(good);
+    if (!set) {
+      this.listeners.set(good, (set = new Set()));
+      if (!this.windows.has(good)) this.windows.set(good, new PriceWindow());
+      if (this.connected) this.ask([good]);
+    }
+    set.add(listener);
     const last = this.latestTicks.get(good);
     if (last) listener(last);
     this.ensureSocket();
     return () => {
-      this.listeners.get(good)!.delete(listener);
+      set.delete(listener);
       if (this.listenerCount() === 0) this.disconnect();
     };
   }
@@ -104,6 +109,21 @@ export class PhoenixPriceFeed implements PriceFeed {
       .map((r) => ({ time: r.time, open: r.markOpen, high: r.markHigh, low: r.markLow, close: r.markClose }))
       .filter((c) => c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0)
       .sort((x, y) => x.time - y.time);
+  }
+
+  async listMarkets(): Promise<MarketInfo[]> {
+    const now = this.now();
+    if (!this.list || now - this.list.at > LIST_MS) {
+      const rows = this.get(`${this.apiUrl}/v1/view/exchange/markets`).then(async (res) => {
+        if (!res.ok) throw new Error(`Could not load the market list (HTTP ${res.status}).`);
+        return (await res.json()) as ListedMarket[];
+      });
+      rows.catch(() => (this.list = null));
+      this.list = { at: now, rows };
+    }
+    const [rows, stats] = await Promise.all([this.list.rows, this.stats().catch(() => [])]);
+    const by = new Map(stats.map((s) => [s.symbol, s]));
+    return rows.flatMap((m) => marketInfo(m, by.get(m.symbol)) ?? []);
   }
 
   /** Market settings (leverage tiers, fees, funding interval), cached; failures are not cached. */
@@ -218,13 +238,15 @@ export class PhoenixPriceFeed implements PriceFeed {
     this.socket = ws;
     ws.onopen = () => {
       this.reconnectDelay = RECONNECT_MIN_MS;
-      ws.send(JSON.stringify({ type: "subscribe", subscription: { channel: "marketStatsV2", symbols: [...GOODS] } }));
+      this.connected = true;
+      this.ask([...this.listeners.keys()]);
     };
     ws.onmessage = (ev) => this.handleMessage(ev.data);
     ws.onerror = () => ws.close();
     ws.onclose = () => {
       if (this.socket !== ws) return; // closed on purpose
       this.socket = null;
+      this.connected = false;
       if (this.listenerCount() === 0) return;
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;
@@ -239,7 +261,12 @@ export class PhoenixPriceFeed implements PriceFeed {
     this.reconnectTimer = null;
     const ws = this.socket;
     this.socket = null;
+    this.connected = false;
     ws?.close();
+  }
+
+  private ask(symbols: Good[]) {
+    this.socket?.send(JSON.stringify({ type: "subscribe", subscription: { channel: "marketStatsV2", symbols } }));
   }
 
   private handleMessage(data: unknown) {
@@ -268,6 +295,8 @@ interface Book {
 
 interface StatsRow {
   symbol: string;
+  mark_price?: number;
+  prev_day_mark_price?: number;
   current_funding_rate?: number | string;
   open_interest?: number | string;
 }

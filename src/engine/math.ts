@@ -10,9 +10,6 @@ export const MAINTENANCE_MARGIN = 0.01;
 export const LOAD_SIZES = { backpack: 1, cart: 5, caravan: 20 } as const;
 export type LoadSize = keyof typeof LOAD_SIZES;
 
-/** Stack choices (leverage) on the trade sheet, Market Day v11: ×1, ×5, ×20 send a crew of 1, 2 or 3. */
-export const STACKS = [1, 5, 20] as const;
-
 /** Bell (take profit) presets: a move of this share of the entry price in the position's favour. */
 export const GUARD_STEPS = [0.02, 0.05, 0.1] as const;
 
@@ -148,8 +145,31 @@ export const slippageUsdc = (buy: boolean, expected: number, fill: number, size:
 /** Slippage tier 0..3: under 1 bp none, 1–5 one, 5–20 two, over 20 three. */
 export const slipTier = (bps: number) => (bps < 1 ? 0 : bps < 5 ? 1 : bps < 20 ? 2 : 3);
 
-/** Crew for a stack: ×1 one worker, from ×5 two, from ×20 three. */
-export const crewOf = (leverage: number): 1 | 2 | 3 => (leverage >= 20 ? 3 : leverage >= 5 ? 2 : 1);
+// --- SPEC-UPDATE-1.md: leverage by asset ---
+
+/** The largest leverage the game offers on any market, for the player's safety. */
+export const MAX_GAME_LEVERAGE = 20;
+
+export const gameMax = (marketMax: number) => Math.min(marketMax, MAX_GAME_LEVERAGE);
+
+/** Leverage for a crew of one, two and three on a market with this maximum. */
+export const crewLeverage = (marketMax: number): [number, number, number] => {
+  const top = gameMax(marketMax);
+  return [1, Math.min(top, Math.max(2, Math.round(top / 4))), top];
+};
+
+/** Crew drawn for a leverage, as a share of what the market allows in the game. */
+export const crewOf = (leverage: number, marketMax = MAX_GAME_LEVERAGE): 1 | 2 | 3 => {
+  const share = leverage / gameMax(marketMax);
+  return leverage <= 1 || share < 0.15 ? 1 : share <= 0.5 ? 2 : 3;
+};
+
+/**
+ * The largest order `collateral` can back when the trade stands alone: Phoenix needs notional / marketMax as margin,
+ * and the fee and the slippage come out of the same coins first.
+ */
+export const roomFor = (collateral: number, leverage: number, marketMax: number, feeRate: number, slipRate: number) =>
+  Math.min(collateral * leverage, collateral / (1 / marketMax + feeRate + Math.max(0, slipRate) + 0.0005));
 
 // --- SPEC-CORRECTION-1.md: liquidity ---
 

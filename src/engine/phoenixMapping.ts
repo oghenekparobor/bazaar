@@ -2,7 +2,7 @@
 // why a position ended, and plain-language errors. Kept free of SDK calls so they can be tested.
 
 import { netPnl, pnl } from "./math";
-import type { CloseReason, Good, PartClose, Position, Side } from "./types";
+import type { CloseReason, FarmId, Good, PartClose, Position, Side } from "./types";
 
 export interface MarketParams {
   symbol: Good;
@@ -114,8 +114,14 @@ export function toPosition(
 }
 
 /** One row of Phoenix's /trades-history (only the fields the game reads). Newest first. */
+/** The isolated account of each farm. High numbers: Phoenix's own site takes the low ones. */
+export const FARM_ACCOUNT: Record<FarmId, number> = { gold: 91, lumber: 92, meat: 93 };
+/** Holds the coins that are free to trade, and trades from before farms had their own accounts. */
+export const SHARED_ACCOUNT = 0;
+
 export interface FillInput {
   marketSymbol: string;
+  subaccountIndex?: number;
   instructionType: string;
   tradeType: string;
   baseLotsBefore: string;
@@ -185,6 +191,7 @@ export function friendlyError(e: unknown): string {
   if (/0x5004|exceeds withdrawable|withdrawable/i.test(text)) return "That is more than you can take home right now.";
   if (/Not confirmed after|timed? ?out|Failed to fetch|NetworkError|ECONN|fetch failed/i.test(text))
     return "The network did not answer in time. Your coins are safe; check again in a moment.";
+  if (/0x5001\b|20481|MarginInsufficient/i.test(text)) return "That is too much for those coins on this market. Send a smaller crew, or load more coins.";
   if (/blockhash not found|block height exceeded/i.test(text)) return "The transaction expired before it landed. Please try again.";
   const short = (err?.message ?? String(e)).split("\n")[0].slice(0, 160);
   return `Phoenix did not accept that: ${short}`;

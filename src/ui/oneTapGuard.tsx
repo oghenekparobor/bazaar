@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSPropert
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { track } from "@/analytics/product";
-import { gameStore, useGameStore, warnedLive } from "@/store/gameStore";
+import { coinsOnFarms, gameStore, useGameStore, warnedLive } from "@/store/gameStore";
 import { showToast } from "@/store/uiStore";
 
 export interface Limits {
@@ -63,7 +63,7 @@ const guardName = (why: string) => (why.startsWith("today") ? "daily_loss" : why
 export function OneTapWatch() {
   const on = useGameStore((s) => s.oneTap && s.mode === "live");
   const address = useGameStore((s) => s.walletAddress);
-  const ended = useGameStore((s) => s.ending?.at);
+  const ended = useGameStore((s) => Math.max(...Object.values(s.farms).map((f) => f.ending?.at ?? 0)));
   const loss = useStore(guardStore, (s) => s.limits.loss);
   useEffect(() => {
     try {
@@ -165,7 +165,7 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & Act & { 
 
 export function TapButton({ risk, onAct, children, className = "", disabled, ...rest }: Props) {
   const guarded = useGameStore((s) => s.oneTap && s.mode === "live");
-  const atMarket = useGameStore((s) => (s.engine?.marketUsdc ?? 0) + (s.engine?.position ? s.engine.position.collateralUsdc + s.engine.position.addedMarginUsdc : 0));
+  const atMarket = useGameStore((s) => (s.engine?.marketUsdc ?? 0) + coinsOnFarms(s).coins);
   const limits = useStore(guardStore, (s) => s.limits), paused = useStore(guardStore, (s) => s.paused), lostDay = useStore(guardStore, (s) => s.lostDay);
   const [firing, setFiring] = useState(false), busy = useRef(false);
   const [today, setToday] = useState("");

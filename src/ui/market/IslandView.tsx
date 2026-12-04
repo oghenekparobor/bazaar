@@ -5,79 +5,87 @@
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import type { Good } from "@/engine/types";
+import { hoursOf } from "@/engine/markets";
+import type { FarmId, Good, Position } from "@/engine/types";
 import { crowdOf } from "@/engine/volatility";
-import { FARMS, FARM_ORDER } from "@/game/farms";
-import { RIVALS } from "@/game/mapping";
-import { Island, type IslandView as View } from "@/game/island/Island";
+import { FARM_ORDER, PLACES, farmIdOf } from "@/game/farms";
+import { RIVALS, crewForLeverage } from "@/game/mapping";
+import { Island, type IslandFarm, type IslandView as View } from "@/game/island/Island";
 import { GATE, SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
-import { burstOf, focusGood, gameStore, levelOf, useGameStore, windOf, type GameStore } from "@/store/gameStore";
+import { burstOf, focusGood, gameStore, levelOf, marketOf, useGameStore, windOf, type GameStore } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
-import { fp, fu, lite, pc, dark, sg } from "./format";
-import { openLoad, pickFarm } from "./actions";
+import { dur, fp, fu, lite, pc, dark, sg } from "./format";
+import { openLoad, openPicker, pickFarm } from "./actions";
+import { CLASS_NAME, FarmRows, useNow } from "./farms";
 import { islandRef } from "./islandRef";
-
-const FARM_LIST = FARM_ORDER.map((g) => ({ id: FARMS[g].id, x: FARMS[g].x, y: FARMS[g].y, colour: FARMS[g].colour }));
 
 const rivals = (s: GameStore, g: Good) => {
   const r = s.rates[g], c = r && crowdOf(r.funding, r.intervalSec);
   return c?.side ? { side: c.side, n: RIVALS[c.level] } : null;
 };
 
-function viewOf(): View {
-  const s = gameStore.getState(), u = uiStore.getState(), e = s.engine, p = e?.position;
-  const shield = (pp: NonNullable<typeof p>) => {
-    if (pp.takeProfitPrice == null) return null;
-    const span = pp.takeProfitPrice - pp.entryPrice;
-    return span ? Math.max(0, Math.min(1, (pp.markPrice - pp.entryPrice) / span)) : 0;
-  };
-  const fill = e?.lastFill, focus = focusGood(s), burst = focus ? burstOf(s, focus) : null;
+const shield = (p: Position) => {
+  if (p.takeProfitPrice == null) return null;
+  const span = p.takeProfitPrice - p.entryPrice;
+  return span ? Math.max(0, Math.min(1, (p.markPrice - p.entryPrice) / span)) : 0;
+};
+
+function farmView(s: GameStore, id: FarmId): IslandFarm {
+  const { x, y, colour } = PLACES[id], good = s.assigned[id], t = s.farms[id], e = t.engine, p = e?.position, fill = e?.lastFill;
+  const crew = (lev: number) => crewForLeverage(lev, s.maxLeverage[good]);
   return {
-    farms: FARM_LIST,
+    id, x, y, colour,
+    ticker: good,
+    closed: !hoursOf(marketOf(s, good), Date.now()).open,
     position: p
       ? {
-          farm: FARMS[p.good].id,
-          leverage: p.leverage,
+          crew: crew(p.leverage),
           pnl: p.netPnl,
           margin: p.collateralUsdc + p.addedMarginUsdc,
           side: p.side,
-          danger: s.farm?.danger.value ?? 0,
-          stop: s.farm?.danger.stop ?? null,
+          danger: t.farm?.danger.value ?? 0,
+          stop: t.farm?.danger.stop ?? null,
           shield: shield(p),
           addedMargin: p.addedMarginUsdc,
           funding: p.fundingPaid,
         }
       : null,
-    liquidity: { gold: levelOf(s, "SOL"), lumber: levelOf(s, "BTC"), meat: levelOf(s, "ETH") },
-    wind: { gold: windOf(s, "SOL"), lumber: windOf(s, "BTC"), meat: windOf(s, "ETH") },
-    rivals: { gold: rivals(s, "SOL"), lumber: rivals(s, "BTC"), meat: rivals(s, "ETH") },
-    focus: focus ? FARMS[focus].id : null,
-    stampede: burst ? { up: burst.direction === "up", since: burst.since } : null,
-    ash: s.ending?.reason === "liquidated" ? FARMS[s.ending.good].id : null,
-    selected: u.sheet === "trade" && s.selectedGood ? FARMS[s.selectedGood].id : null,
-    opening: s.opening ? { farm: FARMS[s.opening.good].id, leverage: s.opening.leverage, at: s.opening.at } : null,
-    lastFill: fill ? { farm: FARMS[fill.good].id, kind: fill.kind, fee: fill.feeUsdc, builder: fill.builderFeeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
+    liquidity: levelOf(s, good),
+    wind: windOf(s, good),
+    rivals: rivals(s, good),
+    ash: t.ending?.reason === "liquidated",
+    opening: t.opening ? { crew: crew(t.opening.leverage), at: t.opening.at } : null,
+    lastFill: fill ? { kind: fill.kind, fee: fill.feeUsdc, builder: fill.builderFeeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
     rentVisit: e?.rent?.lastVisit ? { amount: e.rent.lastVisit.amountUsdc, at: e.rent.lastVisit.at } : null,
-    lastClose:
-      e?.lastClose && s.ending
-        ? { farm: FARMS[s.ending.good].id, reason: e.lastClose.reason, win: s.ending.net >= 0, funding: e.lastClose.fundingPaid, at: e.lastClose.at }
-        : null,
+    lastClose: e?.lastClose && t.ending ? { reason: e.lastClose.reason, win: t.ending.net >= 0, funding: e.lastClose.fundingPaid, at: e.lastClose.at } : null,
+  };
+}
+
+function viewOf(): View {
+  const s = gameStore.getState(), focus = focusGood(s), burst = focus ? burstOf(s, focus) : null;
+  return {
+    farms: FARM_ORDER.map((id) => farmView(s, id)),
+    focus: farmIdOf(s.assigned, focus),
+    stampede: burst ? { up: burst.direction === "up", since: burst.since } : null,
+    selected: uiStore.getState().sheet === "trade" ? farmIdOf(s.assigned, s.selectedGood) : null,
   };
 }
 
 /** After a close the crew walks home through the toll gate on the island; the summary waits for it. */
 function useCrewTimers() {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timers: Partial<Record<FarmId, ReturnType<typeof setTimeout>>> = {};
     const off = gameStore.subscribe((s, prev) => {
-      if (s.crew.phase === "walking-home" && prev.crew.phase !== "walking-home") {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => gameStore.getState().crewArrived(), s.ending?.reason === "liquidated" ? 4600 : 4200);
+      for (const id of FARM_ORDER) {
+        const t = s.farms[id];
+        if (t.crew.phase !== "walking-home" || prev.farms[id].crew.phase === "walking-home") continue;
+        clearTimeout(timers[id]);
+        timers[id] = setTimeout(() => gameStore.getState().crewArrived(id), t.ending?.reason === "liquidated" ? 4600 : 4200);
       }
     });
     return () => {
       off();
-      if (timer) clearTimeout(timer);
+      Object.values(timers).forEach(clearTimeout);
     };
   }, []);
 }
@@ -117,8 +125,8 @@ export function IslandView() {
       <div ref={vp} className="absolute inset-0" style={{ touchAction: "none", cursor: "grab", background: "#47aba9" }}>
         <div ref={world} className="absolute left-0 top-0" style={{ width: WORLD_W, height: WORLD_H, transformOrigin: "0 0", willChange: "transform" }}>
           <canvas ref={canvas} width={WORLD_W} height={WORLD_H} className="absolute left-0 top-0" style={{ width: WORLD_W, height: WORLD_H, imageRendering: "pixelated" }} />
-          {FARM_ORDER.map((g) => (
-            <Hit key={g} x={FARMS[g].x * 4} y={FARMS[g].y * 4 + 30} w={300} h={210} title={`${FARMS[g].name} · ${g}`} onClick={tap(() => pickFarm(g))} />
+          {FARM_ORDER.map((id) => (
+            <Hit key={id} x={PLACES[id].x * 4} y={PLACES[id].y * 4 + 30} w={300} h={210} title={PLACES[id].name} onClick={tap(() => pickFarm(id))} />
           ))}
           <Hit {...SPOTS.hall} title="Town hall · all your records" onClick={tap(() => uiStore.setState({ hall: true, sheet: null }))} />
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
@@ -131,6 +139,7 @@ export function IslandView() {
       <div ref={overlay} className="pointer-events-none absolute inset-0 overflow-hidden">
         <Labels />
       </div>
+      <FarmRows />
     </>
   );
 }
@@ -144,7 +153,6 @@ const darkTag = { background: "#161c2e", color: "#fff6e3", padding: "3px 7px" } 
 
 function Labels() {
   const engine = useGameStore((s) => s.engine);
-  const p = engine?.position ?? null;
   const minor = (wx: number, wy: number, title: string, sub: string) => (
     <div data-wx={wx} data-wy={wy} data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
       <span className="md-label text-[11px]">{title}</span>
@@ -153,8 +161,8 @@ function Labels() {
   );
   return (
     <>
-      {FARM_ORDER.map((g) => (
-        <PriceTag key={g} good={g} />
+      {FARM_ORDER.map((id) => (
+        <Sign key={id} id={id} />
       ))}
       <div data-wx="-120" data-wy="155" data-oy="8" data-minor="1" className={`${dot} flex flex-col items-center`} style={darkTag}>
         <span className="md-label text-[11px]">Home</span>
@@ -202,49 +210,56 @@ function Labels() {
       {minor(-22, 268, "Troll's cave", "toll keeper · fees")}
       {minor(405, -70, "Bear den · hills", "danger comes from here")}
       {minor(-15, 172.5, "Toll gate", "trading fee")}
-      <div data-wx="240" data-wy="260" data-oy="-196" data-anchor="bottom" className={`${dot} flex flex-col items-center`} style={{ ...darkTag, padding: "3px 8px", border: "2px solid #e8730c" }}>
-        <span className="md-label text-[11px]">Storefront</span>
-        <span className="whitespace-nowrap text-sm font-bold" style={{ color: p ? lite(p.netPnl) : "#fff6e3" }}>
-          {p ? `${sg(p.netPnl)} USDC` : "No goods yet"}
-        </span>
-        <span className="whitespace-nowrap text-[11px] text-[#b8c4d6]">{p ? "1 farm supplying · net after costs" : "start a harvest to stock it"}</span>
-      </div>
-      {p && (
-        <div data-wx={FARMS[p.good].x} data-wy={FARMS[p.good].y} data-oy="-120" data-anchor="bottom" className={`${dot} flex flex-col items-center gap-0.5`}>
-          <div
-            className="whitespace-nowrap text-xl font-bold leading-none"
-            style={{
-              color: lite(p.netPnl),
-              textShadow: "3px 0 #161c2e,-3px 0 #161c2e,0 3px #161c2e,0 -3px #161c2e,3px 3px #161c2e,-3px -3px #161c2e,3px -3px #161c2e,-3px 3px #161c2e",
-            }}
-          >
-            {sg(p.netPnl)} USDC
-          </div>
-          <div className="md-label whitespace-nowrap text-[11px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
-            {FARMS[p.good].produce} · net after costs
-          </div>
-        </div>
-      )}
+      {FARM_ORDER.map((id) => (
+        <Result key={id} id={id} />
+      ))}
     </>
+  );
+}
+
+/** A working farm's result, floating over it. */
+function Result({ id }: { id: FarmId }) {
+  const net = useGameStore((s) => s.farms[id].engine?.position?.netPnl);
+  if (net == null) return null;
+  return (
+    <div data-wx={PLACES[id].x} data-wy={PLACES[id].y} data-oy="-120" data-anchor="bottom" className={`${dot} flex flex-col items-center gap-0.5`}>
+      <div
+        className="whitespace-nowrap text-xl font-bold leading-none"
+        style={{ color: lite(net), textShadow: "3px 0 #161c2e,-3px 0 #161c2e,0 3px #161c2e,0 -3px #161c2e,3px 3px #161c2e,-3px -3px #161c2e,3px -3px #161c2e,-3px 3px #161c2e" }}
+      >
+        {sg(net)} USDC
+      </div>
+      <div className="md-label whitespace-nowrap text-[11px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
+        {PLACES[id].produce} · net after costs
+      </div>
+    </div>
   );
 }
 
 const big = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
-function PriceTag({ good }: { good: Good }) {
+/** The farm's signboard: which market is behind it, its price, and the way to change it. */
+function Sign({ id }: { id: FarmId }) {
+  const good = useGameStore((s) => s.assigned[id]);
   const tick = useGameStore((s) => s.prices[good]);
   const oi = useGameStore((s) => s.rates[good]?.openInterest ?? 0);
-  const f = FARMS[good];
+  const market = useGameStore((s) => marketOf(s, good));
+  const now = useNow(30_000), hours = hoursOf(now ? market : undefined, now), f = PLACES[id];
   return (
-    <div data-wx={f.x} data-wy={f.y} data-oy="110" className={`${dot} md-panel flex min-w-[78px] flex-col items-center`} style={{ padding: "3px 8px 4px" }}>
+    <div data-wx={f.x} data-wy={f.y} data-oy="110" className={`${dot} md-panel flex min-w-[92px] flex-col items-center`} style={{ padding: "3px 8px 5px" }}>
       <div className="md-label whitespace-nowrap text-[11px] uppercase text-[#5b4a36]">
-        {f.name} · {good}
+        {f.name}
+        {market && market.assetClass !== "crypto" ? ` · ${CLASS_NAME[market.assetClass]}` : ""}
       </div>
-      <div className="text-lg font-bold leading-tight">{tick ? fp(tick.mark) : "…"}</div>
-      <div className="text-xs font-semibold" style={{ color: dark(tick?.change60s ?? 0) }}>
-        {tick ? `${pc(tick.change60s)} · 60s` : " "}
+      <div className="whitespace-nowrap text-2xl font-bold leading-none">{good}</div>
+      <div className="whitespace-nowrap text-[15px] font-semibold leading-tight">
+        {tick ? fp(tick.mark) : "…"} <span className="text-xs" style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span>
       </div>
+      {!hours.open && <div className="whitespace-nowrap bg-[#161c2e] px-1.5 text-[11px] font-semibold text-[#f2c14e]">Closed{hours.next ? ` · reopens in ${dur(hours.next - now)}` : ""}</div>}
       {tick && oi > 0 && <div className="whitespace-nowrap text-[11px] text-[#5b4a36]">Market size: {big(oi * tick.mark)}</div>}
+      <button className="md-btn pointer-events-auto mt-1 min-h-8 px-2.5 text-[12px] font-bold" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
+        Change
+      </button>
     </div>
   );
 }

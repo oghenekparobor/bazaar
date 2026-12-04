@@ -1,12 +1,14 @@
 // Live engine (SPEC.md "Live engine"): real orders on Phoenix perps, signed by the player's wallet.
 // Built from the step 3 and step 12 spikes on /spike. Every action is one wallet approval:
 //   loadCoins     first time: register (Phoenix submits it), then deposit. After that: deposit.
-//   open          market order, size = collateral * leverage / mark, in whole lots.
+//   open          moves the coins into the farm's own isolated account (made the first time), then a market order.
 //   setStopLoss  cancel the old trigger pair and place the new one (stop loss and take profit share one).
 //   setBell       same transaction shape as setStopLoss.
 //   close         cancel the trigger pair and send a reduce-only market order.
 //   addSize     market order on the same side. closePart: reduce-only market order for a share. The triggers cover 100% of whatever is open.
-//   addMargin   a deposit from the wallet: the account is cross margin (subaccount 0), so every deposited coin backs the farm.
+//   addMargin   moves coins into the farm's isolated account, from the market and then from the wallet.
+// One engine holds one farm's trade (SPEC-UPDATE-1.md). A trade opened before that sits on the shared account (subaccount 0):
+// the farm whose market it is keeps it until it is closed.
 // Costs (SPEC-ADDONS.md): the fee is read from Phoenix's fills (estimated from the taker rate until they show up),
 // slippage come from the fill price against the mark the player saw, and rent is estimated from the hourly funding rate.
 // State comes from the Phoenix trader snapshot (polled) plus the live mark from the price feed.
@@ -38,6 +40,7 @@ import {
   createPhoenixClient,
   decodeConditionalOrderCollection,
   flight,
+  MarginType,
   OrderFlags,
   priceUsdToTicksWithMarketParams,
   Side as PhoenixSide,
@@ -49,6 +52,8 @@ import {
   type TraderAddress,
 } from "@ellipsis-labs/rise";
 import {
+  FARM_ACCOUNT,
+  SHARED_ACCOUNT,
   closeFromFills,
   friendlyError,
   inferCloseReason,
@@ -65,10 +70,14 @@ import {
 import { MAX_BUILDER_BPS, NO_BUILDER, builderPartOf, sendRouted, type BuilderConfig } from "./builder";
 import { checkGuards } from "./guards";
 import { grown, shrunk, sumParts } from "./resize";
-import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
-import { GOODS, type CloseReason, type EngineState, type FillReceipt, type Good, type OpenParams, type Position, type PriceFeed, type RentState, type TradingEngine } from "./types";
+import { PAPER_TAKER_FEE, RENT_VISIT_SEC, feeOf, roomFor, fundingOf, netPnl, pnl, rentPerHour, slippageBps, slippageUsdc } from "./math";
+import { DEFAULT_ASSIGNMENTS, type CloseReason, type EngineState, type FarmId, type FillReceipt, type Good, type OpenParams, type Position, type PriceFeed, type RentState, type TradingEngine } from "./types";
 
 export interface PhoenixEngineOptions {
+  farm?: FarmId;
+  account?: PhoenixAccount;
+  /** The market to trade (default: the farm's own). */
+  good?: Good;
   apiUrl?: string;
   rpcUrl: string;
   storage?: Storage | null;
@@ -81,11 +90,36 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const RECORD_KEY = "bazaar.live.v1";
 const POLL_OPEN_MS = 3_000;
 const POLL_IDLE_MS = 15_000;
+/** Farms that read within this time of each other share one read. */
+const SHARE_MS = 2_000;
 const CONFIRM_TIMEOUT_MS = 60_000;
 /** Solana's maximum. A routed order uses about 190,000 units, and a busy book can take more than 600,000; the default limit is 200,000. */
 const ORDER_COMPUTE_UNITS = 1_400_000;
 
+const ACCOUNT = FARM_ACCOUNT, SHARED = SHARED_ACCOUNT;
+
 type Rpc = ReturnType<typeof createSolanaRpc>;
+type Snapshot = Awaited<ReturnType<ReturnType<PhoenixClient["api"]["traders"]>["getTraderStateSnapshot"]>>["snapshot"];
+type Subaccount = Snapshot["subaccounts"][number];
+type PositionRow = Subaccount["positions"][number];
+
+/** One wallet's accounts on Phoenix: read once and shared by the farms' engines. */
+export class PhoenixAccount {
+  readonly engines = new Set<PhoenixEngine>();
+  /** One order at a time, whichever farm it is for. */
+  busy = false;
+  private last: { at: number; read: Promise<readonly [Snapshot, number]> } | null = null;
+
+  read(maxAgeMs: number, load: () => Promise<readonly [Snapshot, number]>) {
+    const now = Date.now();
+    if (!this.last || now - this.last.at > maxAgeMs) {
+      const read = load(), mine = { at: now, read };
+      this.last = mine;
+      read.catch(() => this.last === mine && (this.last = null));
+    }
+    return this.last.read;
+  }
+}
 
 export class PhoenixEngine implements TradingEngine {
   private state: EngineState = {
@@ -111,6 +145,12 @@ export class PhoenixEngine implements TradingEngine {
   private readonly storage: Storage | null;
   private readonly now: () => number;
   private readonly authority: Authority;
+  private readonly account: PhoenixAccount;
+  private readonly farm: FarmId;
+  private good: Good;
+  /** The account the open trade is on: the farm's own, or the shared one for a trade from before. */
+  private sub: number;
+  private subaccounts: readonly Subaccount[] = [];
   private registered: boolean | null = null; // null until the first snapshot
   private accountCollateral = 0;
   private poll: ReturnType<typeof setTimeout> | null = null;
@@ -137,14 +177,12 @@ export class PhoenixEngine implements TradingEngine {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.now = opts.now ?? Date.now;
     this.authority = address(wallet.address) as Authority;
-    for (const good of GOODS) {
-      this.unsubs.push(
-        feed.subscribe(good, (t) => {
-          this.marks.set(good, t.mark);
-          this.onMark(good, t.mark);
-        }),
-      );
-    }
+    this.account = opts.account ?? new PhoenixAccount();
+    this.account.engines.add(this);
+    this.farm = opts.farm ?? "gold";
+    this.sub = ACCOUNT[this.farm];
+    this.good = opts.good ?? DEFAULT_ASSIGNMENTS[this.farm];
+    this.watch(this.good);
     void this.refresh();
     void this.loadRoute(opts.builder ?? NO_BUILDER);
   }
@@ -155,6 +193,40 @@ export class PhoenixEngine implements TradingEngine {
   }
 
   // --- TradingEngine ---
+
+  assign(good: Good): void {
+    const p = this.state.position;
+    this.check(!p || p.good === good, "Pack up this farm first, then change its market.");
+    this.good = good;
+    this.watch(good);
+    void this.refresh(POLL_IDLE_MS); // it may hold a trade on that market already
+  }
+
+  private watch(good: Good) {
+    if (this.marks.has(good)) return;
+    this.marks.set(good, NaN); // watched, no price yet
+    this.unsubs.push(
+      this.feed.subscribe(good, (t) => {
+        this.marks.set(good, t.mark);
+        this.onMark(good, t.mark);
+      }),
+    );
+  }
+
+  private mark(good: Good): number | undefined {
+    const m = this.marks.get(good);
+    return m && m > 0 ? m : undefined;
+  }
+
+  /** Coins left on a farm's account after Phoenix closed its trade go back to the shared account. */
+  private sweepIxs() {
+    return Promise.all(this.idle().map((s) => this.client.ixs.buildTransferCollateralChildToParent({ authority: this.authority, traderPdaIndex: 0, childSubaccountIndex: s.subaccountIndex })));
+  }
+
+  private idle() {
+    const ours = Object.values(ACCOUNT);
+    return this.subaccounts.filter((s) => ours.includes(s.subaccountIndex) && Number(s.collateral) > 0 && !s.positions.some((r) => Number(r.basePositionLots) !== 0));
+  }
 
   getState(): EngineState {
     return this.state;
@@ -200,36 +272,49 @@ export class PhoenixEngine implements TradingEngine {
       this.check(usdc > 0, "Pick an amount of coins above zero.");
       this.check(usdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} USDC can come home right now.`);
       const { instructions } = await this.client.ixs.buildWithdrawIxs({ authority: this.authority, amount: toMicro(usdc, "floor") });
-      await this.send(instructions);
+      await this.send([...(await this.sweepIxs()), ...instructions]);
     });
   }
 
   async open(params: OpenParams): Promise<void> {
     return this.action("Sending the trader", async () => {
       const { good, side, collateralUsdc, leverage } = params;
+      this.good = good;
+      this.watch(good);
       void this.refreshFunding(good);
       this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
       this.check(collateralUsdc > 0, "Load some coins first.");
       this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} USDC is at the market. Load more coins first.`);
       const max = await this.feed.getMaxLeverage(good);
       this.check(leverage >= 1 && leverage <= max, `This market allows at most ${max}x.`);
-      const mark = this.marks.get(good);
+      const mark = this.mark(good);
       this.check(mark != null, "Waiting for a live price. Try again in a moment.");
       const m = await this.market(good);
-      const lots = sizeInLots(collateralUsdc, leverage, mark!, m);
-      this.check(lots >= 1, `That is below Phoenix's smallest ${GOOD_WORD[good]} order (${lotsToUnits(1, m)} ${good}). Load more coins or a bigger load.`);
+      const want = (collateralUsdc * leverage) / mark!;
+      const [rate, fill] = await Promise.all([this.feed.getTakerFeeRate?.(good).catch(() => null), this.feed.estimateFill?.(good, side, want).catch(() => null)]);
+      const slip = fill ? slippageBps(side === "long", mark!, fill) / 10_000 : 0.002;
+      const lots = sizeInLots(roomFor(collateralUsdc, leverage, max, (rate ?? PAPER_TAKER_FEE) + (this.route?.rate ?? 0), slip), 1, mark!, m);
+      this.check(lots >= 1, `That is below Phoenix's smallest ${good} order (${lotsToUnits(1, m)} ${good}). Load more coins or send a bigger crew.`);
+      const at0 = { authority: this.authority, traderPdaIndex: 0, traderSubaccountIndex: ACCOUNT[this.farm] };
+      this.sub = ACCOUNT[this.farm];
       const orderPacket = await this.client.orderPackets.buildMarketOrderPacket({
         symbol: good,
         side: side === "long" ? PhoenixSide.Bid : PhoenixSide.Ask,
-        baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
+        baseUnits: units(lots, m),
       });
-      const ix = await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(good), orderPacket });
+      const ixs: Instruction[] = [
+        ...(await this.sweepIxs()),
+        ...(this.subaccounts.some((s) => s.subaccountIndex === this.sub) ? [] : [await this.client.ixs.buildRegisterTrader({ ...at0, marginType: MarginType.Isolated })]),
+        await this.client.ixs.buildSyncParentToChild({ traderWallet: this.authority, traderPdaIndex: 0, traderSubaccountIndex: this.sub }),
+        await this.client.ixs.buildTransferCollateral({ authority: this.authority, traderPdaIndex: 0, srcSubaccountIndex: SHARED, dstSubaccountIndex: this.sub, amount: toMicro(collateralUsdc, "floor") }),
+        await this.client.ixs.buildPlaceMarketOrder({ ...at0, symbol: phoenixSymbol(good), orderPacket }),
+      ];
       const at = this.now();
       const expected = params.expectedPrice ?? mark!;
       this.lastVisit = null;
       this.saveRecord({ good, side, collateralUsdc, leverage, openedAt: at, expectedPrice: expected, rentLastAt: at, rentNextAt: at + RENT_VISIT_SEC * 1000 });
       try {
-        await this.sendOrder([ix], false);
+        await this.sendOrder(ixs, false);
       } catch (e) {
         this.saveRecord(null);
         throw e;
@@ -266,12 +351,13 @@ export class PhoenixEngine implements TradingEngine {
       const orderPacket = await this.client.orderPackets.buildMarketOrderPacket({
         symbol: p.good,
         side: p.side === "long" ? PhoenixSide.Ask : PhoenixSide.Bid,
-        baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
+        baseUnits: units(lots, m),
         orderFlags: OrderFlags.ReduceOnly,
       });
       const ixs: Instruction[] = [
         ...(await this.cancelTriggerIxs(p.good)), // no stray stop loss or take profit left behind
-        await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket }),
+        await this.client.ixs.buildPlaceMarketOrder({ ...this.who(), symbol: phoenixSymbol(p.good), orderPacket }),
+        ...(this.sub === SHARED ? [] : [await this.client.ixs.buildTransferCollateralChildToParent({ authority: this.authority, traderPdaIndex: 0, childSubaccountIndex: this.sub })]),
       ];
       this.closing = { collateralBefore: this.accountCollateral, expected };
       try {
@@ -282,14 +368,17 @@ export class PhoenixEngine implements TradingEngine {
     });
   }
 
-  /** Added margin. Cross margin: coins already at market back the farm, so only a new deposit from home adds protection (1 approval). */
+  /** Added margin, one approval. On the shared account coins at market already back the trade, so only a deposit from home adds protection. */
   async addMargin(usdc: number): Promise<void> {
     return this.action("Adding margin", async () => {
       this.requirePosition();
       this.check(usdc > 0, "Pick how many coins to add.");
-      this.check(usdc <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc)} USDC at home.`);
-      const { instructions } = await this.client.ixs.buildDepositIxs({ authority: this.authority, amount: toMicro(usdc) });
-      await this.send(instructions);
+      const shared = this.sub === SHARED, fromHome = shared ? usdc : Math.max(0, usdc - this.state.marketUsdc);
+      this.check(fromHome <= this.state.walletUsdc + 1e-9, `You only have ${fmt(this.state.walletUsdc + (shared ? 0 : this.state.marketUsdc))} USDC to add.`);
+      const ixs: Instruction[] = shared ? [] : await this.sweepIxs();
+      if (fromHome > 0) ixs.push(...(await this.client.ixs.buildDepositIxs({ authority: this.authority, amount: toMicro(fromHome) })).instructions);
+      if (!shared) ixs.push(await this.client.ixs.buildTransferCollateral({ authority: this.authority, traderPdaIndex: 0, srcSubaccountIndex: SHARED, dstSubaccountIndex: this.sub, amount: toMicro(usdc, "floor") }));
+      await this.send(ixs);
       const r = this.loadRecord();
       if (r) this.saveRecord({ ...r, addedMarginUsdc: (r.addedMarginUsdc ?? 0) + usdc });
       await this.refresh();
@@ -323,10 +412,10 @@ export class PhoenixEngine implements TradingEngine {
     const orderPacket = await this.client.orderPackets.buildMarketOrderPacket({
       symbol: p.good,
       side: buy ? PhoenixSide.Bid : PhoenixSide.Ask,
-      baseUnits: lotsToUnits(lots, m).toFixed(m.baseLotsDecimals),
+      baseUnits: units(lots, m),
       ...(add ? {} : { orderFlags: OrderFlags.ReduceOnly }),
     });
-    await this.sendOrder([await this.client.ixs.buildPlaceMarketOrder({ authority: this.authority, symbol: phoenixSymbol(p.good), orderPacket })], !add);
+    await this.sendOrder([await this.client.ixs.buildPlaceMarketOrder({ ...this.who(), symbol: phoenixSymbol(p.good), orderPacket })], !add);
     const signature = this.sent;
     const cur = this.state.position;
     if (!cur) return; // a stop loss, take profit or liquidation closed it meanwhile
@@ -338,8 +427,7 @@ export class PhoenixEngine implements TradingEngine {
     let row: FillInput | null = null;
     for (let attempt = 0; attempt < 3 && !row && !this.disposed; attempt++) {
       try {
-        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: p.good, limit: 10 });
-        row = resizeFill(res.data as unknown as FillInput[], p.good, lotsToUnits(before, m), lotsToUnits(after, m));
+        row = resizeFill(await this.fills(p.good, 10), p.good, lotsToUnits(before, m), lotsToUnits(after, m));
       } catch {
         /* retry */
       }
@@ -372,8 +460,17 @@ export class PhoenixEngine implements TradingEngine {
     await this.refresh();
   }
 
+  private who = () => ({ authority: this.authority, traderPdaIndex: 0, traderSubaccountIndex: this.sub });
+
+  /** Newest fills on this trade's account. Another account of the wallet may trade the same market. */
+  private async fills(good: Good, limit: number): Promise<FillInput[]> {
+    const sub = this.sub, res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: good, limit: limit * 3 });
+    return (res.data as unknown as FillInput[]).filter((f) => (f.subaccountIndex ?? SHARED) === sub).slice(0, limit);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.account.engines.delete(this);
     for (const off of this.unsubs.splice(0)) off();
     if (this.poll) clearTimeout(this.poll);
     this.listeners.clear();
@@ -382,27 +479,40 @@ export class PhoenixEngine implements TradingEngine {
   // --- trader state ---
 
   /** Re-read Phoenix and the wallet, then derive the game state. Detects endings we did not cause. */
-  private async refresh(): Promise<void> {
-    if (this.disposed) return;
+  private async refresh(maxAgeMs = SHARE_MS): Promise<void> {
+    // One at a time: two reads that both find the trade gone would report its end twice.
+    if (this.reading && maxAgeMs > 0) return this.reading;
+    while (this.reading) await this.reading;
+    this.reading = this.readNow(maxAgeMs).finally(() => (this.reading = null));
+    await this.reading;
+  }
+  private reading: Promise<void> | null = null;
+
+  private async readNow(maxAgeMs: number): Promise<void> {
     if (this.poll) clearTimeout(this.poll);
     try {
-      const [snap, walletUsdc] = await Promise.all([
-        this.client.api.traders().getTraderStateSnapshot(this.authority, { traderPdaIndex: 0 }),
-        this.walletUsdcBalance(),
-      ]);
-      const sub = snap.snapshot.subaccounts?.[0];
-      this.registered = sub != null;
-      const before = this.state.position;
-      const collateral = sub ? Number(sub.collateral) / 1e6 : 0;
-      const free = uiNumber(sub?.margin?.withdrawableQuoteCollateral?.ui);
-      const row = sub?.positions?.find((r) => GOODS.includes(r.symbol as Good) && Number(r.basePositionLots) !== 0);
+      const [snap, walletUsdc] = await this.account.read(maxAgeMs, () =>
+        Promise.all([this.client.api.traders().getTraderStateSnapshot(this.authority, { traderPdaIndex: 0 }).then((r) => r.snapshot), this.walletUsdcBalance()] as const),
+      );
+      if (this.disposed) return;
+      this.subaccounts = snap.subaccounts ?? [];
+      const at = (i: number) => this.subaccounts.find((s) => s.subaccountIndex === i), cross = at(SHARED), own = at(ACCOUNT[this.farm]);
+      const openOn = (s: Subaccount | undefined, good?: Good): PositionRow | undefined => s?.positions?.find((r) => Number(r.basePositionLots) !== 0 && (!good || r.symbol === good));
+      this.registered = cross != null;
+      const before = this.state.position, coins = (s: Subaccount | undefined) => Number(s?.collateral ?? 0) / 1e6;
+      const collateral = coins(cross) + coins(own); // closing moves coins from one to the other
+      const free = uiNumber(cross?.margin?.withdrawableQuoteCollateral?.ui);
+      const mine = openOn(own), row = mine ?? openOn(cross, before && this.sub === SHARED ? before.good : this.good);
+      if (row) this.sub = mine ? ACCOUNT[this.farm] : SHARED;
+      const sub = row && !mine ? cross : own;
       let position = null;
       if (row) {
         const good = row.symbol as Good;
+        this.watch(good);
         position = toPosition(row, await this.market(good), {
-          mark: this.marks.get(good),
+          mark: this.mark(good),
           liqUi: sub?.margin?.positions?.[good]?.liquidationPrice?.ui,
-          accountCollateral: collateral,
+          accountCollateral: coins(sub),
           record: this.loadRecord(),
           now: this.now(),
         });
@@ -410,7 +520,7 @@ export class PhoenixEngine implements TradingEngine {
       const patch: Partial<EngineState> = {
         ready: true,
         walletUsdc,
-        marketUsdc: Number.isFinite(free) ? free : collateral,
+        marketUsdc: (Number.isFinite(free) ? free : coins(cross)) + this.idle().reduce((t, s) => t + coins(s), 0),
         position,
       };
       if (position) {
@@ -478,8 +588,7 @@ export class PhoenixEngine implements TradingEngine {
   ): Promise<{ reason: CloseReason; pricePnl: number; fees: number; closeFee: number; builderFee: number; exitPrice: number | null; estimate: boolean }> {
     for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       try {
-        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: before.good, limit: 20 });
-        const found = closeFromFills(res.data as unknown as FillInput[], before);
+        const found = closeFromFills(await this.fills(before.good, 20), before);
         if (found) {
           const notional = before.size * found.exitPrice, triggered = found.reason === "bell" || found.reason === "stopLoss";
           const inFee = triggered ? usdc6(builderPartOf(found.closeFee, notional, this.route?.rate ?? 0, PAPER_TAKER_FEE)) : 0;
@@ -499,7 +608,7 @@ export class PhoenixEngine implements TradingEngine {
       await new Promise((r) => setTimeout(r, 1_500));
     }
     // History not there yet: estimate. The close fee from the taker rate, the price result from the last mark.
-    const mark = this.marks.get(before.good) ?? before.markPrice;
+    const mark = this.mark(before.good) ?? before.markPrice;
     const rate = (await this.feed.getTakerFeeRate?.(before.good).catch(() => null)) ?? PAPER_TAKER_FEE;
     const closeFee = usdc6(feeOf(before.size * mark, rate));
     const paid = usdc6(before.feesPaid - (before.builderFeesPaid ?? 0)), fees = usdc6(paid + closeFee);
@@ -557,8 +666,7 @@ export class PhoenixEngine implements TradingEngine {
     let fill: FillInput | null = null;
     for (let attempt = 0; attempt < 3 && !fill && !this.disposed; attempt++) {
       try {
-        const res = await this.client.api.trades().getTraderTradesHistory(this.authority, { pdaIndex: 0, marketSymbol: p.good, limit: 10 });
-        fill = openingFill(res.data as unknown as FillInput[], p.good);
+        fill = openingFill(await this.fills(p.good, 10), p.good);
       } catch {
         /* retry */
       }
@@ -644,7 +752,7 @@ export class PhoenixEngine implements TradingEngine {
     const traderAccount = (await this.client.pda.getTraderAddress({
       authority: this.authority,
       traderPdaIndex: 0,
-      subaccountIndex: 0,
+      subaccountIndex: this.sub,
     })) as TraderAddress;
     const conditional = await this.client.pda.getConditionalOrdersAddress({ traderAccount });
     const { value } = await this.rpc.getAccountInfo(conditional, { encoding: "base64" }).send();
@@ -696,10 +804,10 @@ export class PhoenixEngine implements TradingEngine {
         stopLossPrice: stop == null ? null : priceUsdToTicksWithMarketParams(stop, params),
         takeProfitPrice: takeProfit == null ? null : priceUsdToTicksWithMarketParams(takeProfit, params),
       });
-      if (!acct.collection) ixs.push(await this.client.ixs.buildCreateConditionalOrdersAccount({ authority: this.authority, capacity: 8 }));
+      if (!acct.collection) ixs.push(await this.client.ixs.buildCreateConditionalOrdersAccount({ ...this.who(), capacity: 8 }));
       ixs.push(
         await this.client.ixs.buildPlacePositionConditionalOrder({
-          authority: this.authority,
+          ...this.who(),
           symbol: phoenixSymbol(p.good),
           greaterTriggerOrder: triggers.greaterTriggerOrder,
           lessTriggerOrder: triggers.lessTriggerOrder,
@@ -820,7 +928,7 @@ export class PhoenixEngine implements TradingEngine {
   private async settleRefresh() {
     const before = JSON.stringify([this.state.position?.size, this.state.position?.stopPrice, this.state.position?.takeProfitPrice, this.state.marketUsdc, this.state.walletUsdc]);
     for (let i = 0; i < 6; i++) {
-      await this.refresh();
+      await this.refresh(0);
       const after = JSON.stringify([this.state.position?.size, this.state.position?.stopPrice, this.state.position?.takeProfitPrice, this.state.marketUsdc, this.state.walletUsdc]);
       if (after !== before) return;
       await sleep(1000);
@@ -832,6 +940,11 @@ export class PhoenixEngine implements TradingEngine {
   /** Run an action: busy while it runs, plain error on failure (also thrown, like the paper engine). */
   private async action(label: string, fn: () => Promise<void>): Promise<void> {
     if (this.state.busy) throw new Error("Busy");
+    if (this.account.busy) {
+      this.set({ error: "Another farm's order is still going through. One moment." });
+      throw new Error("Busy");
+    }
+    this.account.busy = true;
     this.set({ busy: label, error: null });
     try {
       await fn();
@@ -841,6 +954,9 @@ export class PhoenixEngine implements TradingEngine {
       if (!(e instanceof PlainError)) console.error(label, e);
       this.set({ busy: null, error: message });
       throw new Error(message);
+    } finally {
+      this.account.busy = false;
+      for (const x of this.account.engines) if (x !== this) void x.refresh(POLL_OPEN_MS); // the coins moved
     }
   }
 
@@ -854,9 +970,12 @@ export class PhoenixEngine implements TradingEngine {
     return p!;
   }
 
+  /** A trade on the shared account keeps the record the one-trade version made for it. */
+  private recordKey = () => `${RECORD_KEY}.${this.wallet.address}${this.sub === SHARED ? "" : `.${this.farm}`}`;
+
   private saveRecord(r: LiveOpenRecord | null) {
     try {
-      const key = `${RECORD_KEY}.${this.wallet.address}`;
+      const key = this.recordKey();
       if (r) this.storage?.setItem(key, JSON.stringify(r));
       else this.storage?.removeItem(key);
     } catch {
@@ -866,7 +985,7 @@ export class PhoenixEngine implements TradingEngine {
 
   private loadRecord(): LiveOpenRecord | null {
     try {
-      const raw = this.storage?.getItem(`${RECORD_KEY}.${this.wallet.address}`);
+      const raw = this.storage?.getItem(this.recordKey());
       if (!raw) return null;
       const r = JSON.parse(raw) as LiveOpenRecord;
       return { ...r, addedMarginUsdc: r.addedMarginUsdc ?? legacyMargin(r) };
@@ -887,7 +1006,8 @@ class PlainError extends Error {}
 /** The transaction landed and failed: nothing in it happened. */
 class FailedOnChain extends Error {}
 
-const GOOD_WORD: Record<Good, string> = { SOL: "meat", BTC: "fish", ETH: "grain" };
+/** An order size as Phoenix wants it written. Some markets count in hundreds of units. */
+const units = (lots: number, m: MarketParams) => lotsToUnits(lots, m).toFixed(Math.max(0, m.baseLotsDecimals));
 
 const registerToKit = (ix: RegisterIxInstruction): Instruction => ({
   programAddress: address(ix.programId),

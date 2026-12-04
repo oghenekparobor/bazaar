@@ -1,4 +1,5 @@
 // Paper engine: an in-memory simulator on live Phoenix prices (SPEC.md "Paper engine", SPEC-ADDONS.md).
+// One engine holds one farm's trade, with its own coins. The engines share a purse: coins at home and coins at market.
 // 1,000 paper USDC, instant load/take-home, m = 0.01.
 // Costs are simulated from live Phoenix data: the fee (taker fee), slippage (from walking the public book)
 // and rent (funding, collected every RENT_VISIT_SEC). Added margin moves the liquidation line.
@@ -24,9 +25,11 @@ import {
   slippageUsdc,
 } from "./math";
 import {
-  GOODS,
+  DEFAULT_ASSIGNMENTS,
+  FARM_IDS,
   type CloseReason,
   type EngineState,
+  type FarmId,
   type FillReceipt,
   type Good,
   type LastClose,
@@ -51,9 +54,7 @@ const FUNDING_REFRESH_MS = 60_000;
 type Fees = Pick<FillReceipt, "feeUsdc" | "exchangeFeeUsdc" | "builderFeeUsdc">;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
-interface Saved {
-  walletUsdc: number;
-  marketUsdc: number;
+interface FarmSave {
   position: Position | null;
   lastClose: EngineState["lastClose"];
   /** Rent collector clock: when he last came and when he comes next (ms). */
@@ -61,7 +62,68 @@ interface Saved {
   rentNextAt?: number;
 }
 
+/** Saves from before SPEC-UPDATE-1.md hold one trade at the top level. */
+interface Saved extends Partial<FarmSave> {
+  walletUsdc: number;
+  marketUsdc: number;
+  farms?: Partial<Record<FarmId, FarmSave>>;
+}
+
+/** The coins every farm shares, and the one save they are all kept in. */
+export class PaperPurse {
+  walletUsdc = PAPER_START_USDC;
+  marketUsdc = 0;
+  farms: Partial<Record<FarmId, FarmSave>> = {};
+  readonly engines = new Set<PaperEngine>();
+  private off = () => {};
+
+  constructor(readonly storage: Storage | null = defaultStorage()) {
+    this.load();
+    // Another tab of the game (or /debug) saved a change: adopt it, so tabs never overwrite each other.
+    if (typeof window !== "undefined" && storage && storage === defaultStorage()) {
+      const onStorage = (e: StorageEvent) => {
+        if (e.key !== PAPER_STORAGE_KEY) return;
+        this.load();
+        for (const x of this.engines) x.reloadFromPurse();
+      };
+      window.addEventListener("storage", onStorage);
+      this.off = () => window.removeEventListener("storage", onStorage);
+    }
+  }
+
+  load() {
+    try {
+      const saved = JSON.parse(this.storage?.getItem(PAPER_STORAGE_KEY) ?? "null") as Partial<Saved> | null;
+      if (typeof saved?.walletUsdc !== "number" || typeof saved.marketUsdc !== "number") return;
+      this.walletUsdc = saved.walletUsdc;
+      this.marketUsdc = saved.marketUsdc;
+      const { position = null, lastClose = null, rentLastAt, rentNextAt } = saved;
+      const home = FARM_IDS.find((f) => DEFAULT_ASSIGNMENTS[f] === position?.good) ?? "gold";
+      this.farms = saved.farms ?? { [home]: { position, lastClose, rentLastAt, rentNextAt } };
+    } catch {
+      /* corrupt save: start fresh */
+    }
+  }
+
+  save() {
+    const { walletUsdc, marketUsdc, farms } = this;
+    try {
+      this.storage?.setItem(PAPER_STORAGE_KEY, JSON.stringify({ walletUsdc, marketUsdc, farms } satisfies Saved));
+    } catch {
+      /* storage full or blocked: paper play still works, it just won't survive a reload */
+    }
+  }
+
+  dispose() {
+    this.off();
+  }
+}
+
 export interface PaperEngineOptions {
+  farm?: FarmId;
+  purse?: PaperPurse;
+  /** The market to trade (default: the farm's own). */
+  good?: Good;
   storage?: Storage | null;
   now?: () => number;
   /** Seconds between rent visits (default RENT_VISIT_SEC). */
@@ -111,7 +173,9 @@ export class PaperEngine implements TradingEngine {
   private readonly feeRates = new Map<Good, number>();
   private readonly unsubs: (() => void)[] = [];
   private heartbeat: ReturnType<typeof setInterval> | null = null;
-  private readonly storage: Storage | null;
+  private readonly farm: FarmId;
+  private readonly purse: PaperPurse;
+  private readonly watched = new Set<Good>();
   private readonly now: () => number;
   private readonly visitMs: number;
   private readonly builder: BuilderConfig;
@@ -123,31 +187,32 @@ export class PaperEngine implements TradingEngine {
     private readonly feed: PriceFeed,
     opts: PaperEngineOptions = {},
   ) {
-    this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
+    this.farm = opts.farm ?? "gold";
+    this.purse = opts.purse ?? new PaperPurse(opts.storage);
+    this.purse.engines.add(this);
     this.now = opts.now ?? Date.now;
     this.visitMs = (opts.rentVisitSec ?? RENT_VISIT_SEC) * 1000;
     this.builder = opts.builder ?? NO_BUILDER;
     this.tell = opts.onEvent ?? (() => {});
     this.state.builderRate = builderFee(1, this.builder);
     this.restore();
-    for (const good of GOODS) this.unsubs.push(feed.subscribe(good, (t) => this.onTick(t)));
+    this.assign(this.state.position?.good ?? opts.good ?? DEFAULT_ASSIGNMENTS[this.farm]);
     this.syncHeartbeat();
     if (this.state.position) void this.refreshFunding(this.state.position.good);
+  }
 
-    // Another tab of the game (or /debug) saved a change: adopt it, so tabs never overwrite each other.
-    if (typeof window !== "undefined" && this.storage && this.storage === defaultStorage()) {
-      const onStorage = (e: StorageEvent) => {
-        if (e.key === PAPER_STORAGE_KEY) this.reloadFromStorage();
-      };
-      window.addEventListener("storage", onStorage);
-      this.unsubs.push(() => window.removeEventListener("storage", onStorage));
-    }
+  assign(good: Good) {
+    this.check(!this.state.position || this.state.position.good === good, "Pack up this farm first, then change its market.");
+    if (this.watched.has(good)) return;
+    this.watched.add(good);
+    this.unsubs.push(this.feed.subscribe(good, (t) => this.onTick(t)));
   }
 
   /** Re-read the save (written by another tab) and keep the live mark. */
-  reloadFromStorage() {
+  reloadFromPurse() {
     this.restore();
     const p = this.state.position;
+    if (p) this.assign(p.good);
     const mark = p ? this.marks.get(p.good) : undefined;
     if (p && mark != null) this.state = { ...this.state, position: this.revalue(p, mark) };
     this.syncHeartbeat();
@@ -180,6 +245,7 @@ export class PaperEngine implements TradingEngine {
 
   async open(params: OpenParams): Promise<void> {
     const { good, side, collateralUsdc } = params;
+    this.assign(good);
     this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
     this.check(!this.state.busy, "An order is already being filled. One moment.");
     this.check(collateralUsdc > 0, "Load some coins on the trader first.");
@@ -386,11 +452,12 @@ export class PaperEngine implements TradingEngine {
   reset() {
     this.state = { ...initialState(), ready: this.state.ready, builderRate: this.state.builderRate };
     this.syncHeartbeat();
-    this.persist();
-    this.emit();
+    this.set({ walletUsdc: PAPER_START_USDC, marketUsdc: 0 });
   }
 
   dispose() {
+    this.purse.engines.delete(this);
+    if (!this.purse.engines.size) this.purse.dispose();
     for (const off of this.unsubs.splice(0)) off();
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -573,8 +640,17 @@ export class PaperEngine implements TradingEngine {
   }
 
   private set(patch: Partial<EngineState>, save = true) {
-    this.state = { ...this.state, ...patch };
+    const before = this.state;
+    this.state = { ...before, ...patch };
     if (save) this.persist();
+    this.emit();
+    if (this.state.walletUsdc === before.walletUsdc && this.state.marketUsdc === before.marketUsdc) return;
+    for (const x of this.purse.engines) if (x !== this) x.readPurse();
+  }
+
+  /** Another farm moved coins. */
+  private readPurse() {
+    this.state = { ...this.state, walletUsdc: this.purse.walletUsdc, marketUsdc: this.purse.marketUsdc };
     this.emit();
   }
 
@@ -583,25 +659,17 @@ export class PaperEngine implements TradingEngine {
   }
 
   private persist() {
-    if (!this.storage) return;
     const { walletUsdc, marketUsdc, position, lastClose } = this.state;
-    try {
-      this.storage.setItem(
-        PAPER_STORAGE_KEY,
-        JSON.stringify({ walletUsdc, marketUsdc, position, lastClose, rentLastAt: this.rentLastAt, rentNextAt: this.rentNextAt } satisfies Saved),
-      );
-    } catch {
-      /* storage full or blocked: paper play still works, it just won't survive a reload */
-    }
+    Object.assign(this.purse, { walletUsdc, marketUsdc });
+    this.purse.farms[this.farm] = { position, lastClose, rentLastAt: this.rentLastAt, rentNextAt: this.rentNextAt };
+    this.purse.save();
   }
 
   private restore() {
-    if (!this.storage) return;
+    const { walletUsdc, marketUsdc } = this.purse, saved = this.purse.farms[this.farm];
+    this.state = { ...this.state, walletUsdc, marketUsdc };
+    if (!saved) return;
     try {
-      const raw = this.storage.getItem(PAPER_STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<Saved>;
-      if (typeof saved.walletUsdc !== "number" || typeof saved.marketUsdc !== "number") return;
       const position = saved.position ? withDefaults(saved.position) : null;
       const at = this.now();
       this.rentLastAt = saved.rentLastAt ?? position?.openedAt ?? at;
@@ -609,8 +677,6 @@ export class PaperEngine implements TradingEngine {
       const lc = saved.lastClose;
       this.state = {
         ...this.state,
-        walletUsdc: saved.walletUsdc,
-        marketUsdc: saved.marketUsdc,
         position,
         rent: position ? this.rentOf(position, null) : null,
         lastClose: lc ? { feesPaid: 0, builderFeesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: closeReason(lc.reason), realizedPnl: lc.realizedPnl, at: lc.at } : null,

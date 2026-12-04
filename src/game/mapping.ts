@@ -79,7 +79,8 @@ export const cashTone = (unrealizedPnl: number): CashTone =>
 
 export type CrewSize = 1 | 2 | 3;
 
-export const crewForLeverage = (leverage: number): CrewSize => crewOf(leverage);
+/** marketMax: the market's own leverage limit. The same leverage is a bigger crew on a market that allows less. */
+export const crewForLeverage = (leverage: number, marketMax?: number): CrewSize => crewOf(leverage, marketMax);
 
 // --- everything the scene needs for an open farm, in one object ---
 
@@ -96,14 +97,14 @@ export interface FarmView {
 }
 
 /** Derive the scene's view of the open position. null when the crew has no position. */
-export function deriveFarmView(position: Position | null, change60s: number): FarmView | null {
+export function deriveFarmView(position: Position | null, change60s: number, marketMax?: number): FarmView | null {
   if (!position) return null;
   const { side, entryPrice: entry, liqPrice: liq } = position;
   const value = danger(side, entry, position.markPrice, liq), stage = dangerStage(value);
   return {
     good: position.good,
     side: position.side,
-    crew: crewForLeverage(position.leverage),
+    crew: crewForLeverage(position.leverage, marketMax),
     leverage: position.leverage,
     crowd: { count: crowdSize(change60s), mood: crowdMood(position.side, change60s) },
     cash: {

@@ -2,9 +2,9 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Timeframe } from "@/engine/types";
+import type { FarmId, Timeframe } from "@/engine/types";
 
-export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | "toll" | "settings" | null;
+export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | "toll" | "settings" | "picker" | null;
 
 export interface Toast {
   title: string;
@@ -19,6 +19,8 @@ export interface UiStore {
   loadDir: "in" | "out";
   /** Guard sheet tab. */
   guard: "stop" | "tp" | "fence" | "crew";
+  /** The farm the market picker is for. */
+  pickFor: FarmId;
   /** The Town hall (all records) is open. */
   hall: boolean;
   /** Phones: the coins panel is open (otherwise a floating button). */
@@ -42,6 +44,7 @@ export const uiStore = createStore<UiStore>()((set) => ({
   sheet: null,
   loadDir: "in",
   guard: "stop",
+  pickFor: "gold",
   hall: false,
   purse: false,
   expanded: false,

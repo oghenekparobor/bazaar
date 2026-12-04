@@ -1,27 +1,25 @@
 // The Market Day island: canvas renderer, harvest animation and camera (port of the Market Day v13 design).
 // It reads a snapshot from the store each frame (getView) and never does trading maths itself.
-// Danger (SPEC-CORRECTION-1.md): attackers walk from the forest (or the hills, on a short) along a track to the open farm.
+// Danger (SPEC-CORRECTION-1.md): attackers walk from the forest (or the hills, on a short) along a track to each working farm.
 // How far they are is the danger number. Guards stand on the line where the stop loss sits, and nothing passes them.
 // Rain shows how deep a market is; it never has anything to do with danger.
 // Beats are played once per store event, keyed on its time:
 //   opening       the crew walks from home to the toll gate and waits there while the order confirms
 //   lastFill      the troll takes the toll and lifts the gate, bandits steal the slippage, the crew walks on (or home)
-//   rent visit    the rent collector walks to the storefront desk and takes (or drops) coins
+//   rent visit    the rent collector walks to the farm's counter and takes (or drops) coins
 //   added margin  a worker carries timber from home and a fence grows around the farm
 //   close         a stop loss: the guards drive the attackers back. A liquidation: the farm burns to ash
 // The world is a 3000 x 2060 canvas inside a CSS-transformed div; the camera pans, zooms and rotates it.
 // Overlay labels in the DOM carry data-wx / data-wy (island units) and are placed here every frame.
 
 import type { VolatilityLevel } from "@/engine/volatility";
-import { crewOf } from "@/engine/math";
-import type { LiquidityLevel } from "@/engine/types";
-import type { FarmId } from "../farms";
+import type { FarmId, LiquidityLevel } from "@/engine/types";
 import { attackerOf, banditCount, dangerStage, defenderOf, herd, ATTACKERS, type Animal } from "../mapping";
 import {
   CAVE,
+  COUNTER,
   DECO,
   DEN,
-  DESK,
   FLOW,
   GATE,
   HILLS,
@@ -46,58 +44,66 @@ import {
   WORLD_H,
   WORLD_W,
   ZL,
+  deskRoad,
   isStair,
   lv,
   okAt,
   zAt,
 } from "./world";
 
+export type Workers = 1 | 2 | 3;
+
+export interface IslandPosition {
+  crew: Workers;
+  /** Profit after costs. */
+  pnl: number;
+  margin: number;
+  side: "long" | "short";
+  /** 0..1: adverse move / move to liquidation. */
+  danger: number;
+  /** The guards' line on the same scale. null with no stop loss. */
+  stop: number | null;
+  /** Shield (take-profit) fill 0..1, null when none is set. */
+  shield: number | null;
+  addedMargin: number;
+  funding: number;
+}
+
+/** One farm this frame. Every farm has its own trade, so its own beats. */
 export interface IslandFarm {
   id: FarmId;
   x: number;
   y: number;
   colour: string;
+  /** The market behind it, on its counter. */
+  ticker: string;
+  /** That market is outside its trading hours. */
+  closed: boolean;
+  position: IslandPosition | null;
+  /** How deep the market is: rain and ground. */
+  liquidity: LiquidityLevel;
+  /** null: not known yet. */
+  wind: VolatilityLevel | null;
+  /** Rival crews on the crowded side: produce plots on the left, IOU plots on the right. */
+  rivals: { side: "long" | "short"; n: number } | null;
+  /** Burned down: ash until the summary is closed. */
+  ash: boolean;
+  /** A crew on its way to the toll gate (order sent, not filled yet). */
+  opening: { crew: Workers; at: number } | null;
+  lastFill: { kind: "open" | "close"; fee: number; builder: number; slip: number; bps: number; estimate: boolean; at: number } | null;
+  rentVisit: { amount: number; at: number } | null;
+  lastClose: { reason: string; win: boolean; funding: number; at: number } | null;
 }
 
 /** What the island draws this frame. */
 export interface IslandView {
   farms: IslandFarm[];
-  /** The open position, if any. */
-  position: {
-    farm: FarmId;
-    leverage: number;
-    /** Profit after costs. */
-    pnl: number;
-    margin: number;
-    side: "long" | "short";
-    /** 0..1: adverse move / move to liquidation. */
-    danger: number;
-    /** The guards' line on the same scale. null with no stop loss. */
-    stop: number | null;
-    /** Shield (take-profit) fill 0..1, null when none is set. */
-    shield: number | null;
-    addedMargin: number;
-    funding: number;
-  } | null;
-  /** How deep each market is: rain and ground on its farm. */
-  liquidity: Record<FarmId, LiquidityLevel>;
-  /** Wind on each farm (null: not known yet). */
-  wind: Record<FarmId, VolatilityLevel | null>;
-  /** Rival crews on the crowded side of each farm: produce plots on the left, IOU plots on the right. */
-  rivals: Record<FarmId, { side: "long" | "short"; n: number } | null>;
-  /** The farm the weather over the whole island follows: the open one, or the selected one. */
+  /** The farm the weather over the whole island follows: the one being looked at. */
   focus: FarmId | null;
   /** A sudden violent move on that farm: the herd runs. */
   stampede: { up: boolean; since: number } | null;
-  /** A liquidated farm, ash until the summary is closed. */
-  ash: FarmId | null;
   /** A farm the trade sheet is open on. */
   selected: FarmId | null;
-  /** A crew on its way to the toll gate (order sent, not filled yet). */
-  opening: { farm: FarmId; leverage: number; at: number } | null;
-  lastFill: { farm: FarmId; kind: "open" | "close"; fee: number; builder: number; slip: number; bps: number; estimate: boolean; at: number } | null;
-  rentVisit: { amount: number; at: number } | null;
-  lastClose: { farm: FarmId; reason: string; win: boolean; funding: number; at: number } | null;
 }
 
 type Img = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
@@ -117,6 +123,7 @@ interface Agent {
   face?: number;
   k?: string;
   stage?: number;
+  /** The counter a customer is going to, and whether they bought there. */
   good?: FarmId;
 }
 
@@ -151,6 +158,7 @@ interface Trip {
 }
 
 interface Collector {
+  id: FarmId;
   amt: number;
   a: Agent;
   ph: 0 | 1 | 2;
@@ -190,6 +198,8 @@ const FIRES = [
 ];
 
 type Add = (x: number, y: number, f: (sx: number, sy: number) => void) => void;
+
+const perFarm = <T>(make: () => T): Record<FarmId, T> => ({ lumber: make(), meat: make(), gold: make() });
 
 const INK = { gold: "#f2c14e", goldD: "#c8922a" };
 const agent0 = (): Agent => ({ pts: [], segs: [], L: 0, s: 0, dir: 1, carry: false, wait: 0, spd: 0 });
@@ -238,9 +248,9 @@ export class Island {
   private coll: Collector[] = [];
   private bandits: { k: number; t0: number }[] = [];
   private rings: Partial<Record<FarmId, number>> = {};
-  /** The danger shown, easing toward the real one. */
-  private shown = 0;
-  private ashAt = 0;
+  /** The danger shown at each farm, easing toward the real one. */
+  private shown = perFarm(() => 0);
+  private ashAt = perFarm(() => 0);
   private trollT = -1e9;
   private fontUi = "sans-serif";
   private gateOpen = 0;
@@ -256,9 +266,8 @@ export class Island {
     [0.63, 1080, 0.9],
     [0.82, 560, 1],
   ];
-  /** Store events already played (keyed on their time) and the last position seen. */
-  private seen = { opening: 0, fill: 0, visit: 0, close: 0, added: 0, init: false };
-  private lastPos: IslandView["position"] = null;
+  /** Per farm: store events already played (keyed on their time) and the last position seen. */
+  private seen = perFarm(() => ({ opening: 0, fill: 0, visit: 0, close: 0, added: 0, init: false, pos: null as IslandPosition | null }));
   private disposed = false;
   private readonly off: (() => void)[] = [];
 
@@ -391,7 +400,7 @@ export class Island {
           My = Math.max(My, q[1]);
         }
     const r = narrow ? [mx + (Mx - mx) * 0.36, my + (My - my) * 0.22, Mx - (Mx - mx) * 0.05, My] : [mx - 10, my - 150, Mx + 10, My + 60];
-    const hp = !!this.getView().position;
+    const hp = this.getView().farms.some((f) => f.position);
     const top = 76, bot = this.hudBottom(narrow ? 100 : hp ? 224 : 120), left = narrow ? 12 : 68;
     const aw = vw - left - 12, ah = Math.max(100, vh - top - bot);
     const s = this.clampS(Math.min(aw / (r[2] - r[0]), ah / (r[3] - r[1])));
@@ -556,34 +565,33 @@ export class Island {
   }
 
   // ---------- store events → beats ----------
-  private syncEvents(view: IslandView) {
-    const S = this.seen, pos = view.position;
+  private syncEvents(farm: IslandFarm) {
+    const S = this.seen[farm.id], pos = farm.position, { id, opening, lastFill: fill } = farm;
     if (!S.init) {
       // First frame (page load): adopt what is there without replaying old beats.
       S.init = true;
-      S.opening = view.opening?.at ?? 0;
-      S.fill = view.lastFill?.at ?? 0;
-      S.visit = view.rentVisit?.at ?? 0;
-      S.close = view.lastClose?.at ?? 0;
+      S.opening = opening?.at ?? 0;
+      S.fill = fill?.at ?? 0;
+      S.visit = farm.rentVisit?.at ?? 0;
+      S.close = farm.lastClose?.at ?? 0;
       S.added = pos?.addedMargin ?? 0;
-      if (pos?.addedMargin) this.rings[pos.farm] = 1;
-      this.shown = pos ? Math.min(pos.danger, pos.stop ?? 1) : 0;
-      this.lastPos = pos;
+      if (pos?.addedMargin) this.rings[id] = 1;
+      this.shown[id] = pos ? Math.min(pos.danger, pos.stop ?? 1) : 0;
+      S.pos = pos;
       return;
     }
     // A crew sets off for the gate.
-    if (view.opening && view.opening.at !== S.opening) {
-      S.opening = view.opening.at;
-      this.mkTrip(view.opening.farm, "out", HOMEP, crewOf(view.opening.leverage));
+    if (opening && opening.at !== S.opening) {
+      S.opening = opening.at;
+      this.mkTrip(id, "out", HOMEP, opening.crew);
       this.focusGate();
     }
     // The order went through (or not) at the gate.
-    const fill = view.lastFill;
     if (fill && fill.at !== S.fill) {
       S.fill = fill.at;
       const receipt = { fee: fill.fee, builder: fill.builder, bps: Math.max(0, fill.bps), slip: fill.slip, est: fill.estimate };
       if (fill.kind === "open") {
-        const tr = this.trips.find((x) => x.kind === "out" && x.id === fill.farm && !x.receipt);
+        const tr = this.trips.find((x) => x.kind === "out" && x.id === id && !x.receipt);
         if (tr) {
           tr.receipt = receipt;
           if (tr.holding) {
@@ -591,16 +599,12 @@ export class Island {
             this.gateBeat(tr);
           }
         }
-      } else {
-        const lev = this.lastPos?.leverage ?? 1;
-        const tr = this.mkTrip(fill.farm, "home", [...PAST[fill.farm]].reverse(), crewOf(lev));
-        tr.receipt = receipt;
-      }
+      } else this.mkTrip(id, "home", [...PAST[id]].reverse(), S.pos?.crew ?? 1).receipt = receipt;
     }
     // Rejected or failed before a fill: the crew turns round, no toll.
-    if (!view.opening) {
+    if (!opening) {
       for (const tr of this.trips)
-        if (tr.kind === "out" && !tr.receipt) {
+        if (tr.id === id && tr.kind === "out" && !tr.receipt) {
           const q = this.tripPos(tr, 0);
           tr.kind = "back";
           tr.holding = false;
@@ -609,34 +613,32 @@ export class Island {
         }
     }
     // Rent collector.
-    if (view.rentVisit && view.rentVisit.at !== S.visit) {
-      S.visit = view.rentVisit.at;
-      this.rentVisit(view.rentVisit.amount);
+    if (farm.rentVisit && farm.rentVisit.at !== S.visit) {
+      S.visit = farm.rentVisit.at;
+      this.rentVisit(id, farm.rentVisit.amount);
     }
     // Fence.
-    if (pos && pos.addedMargin > S.added + 1e-9) this.mkTrip(pos.farm, "fence", [...HOMEP, ...PAST[pos.farm]], 1);
+    if (pos && pos.addedMargin > S.added + 1e-9) this.mkTrip(id, "fence", [...HOMEP, ...PAST[id]], 1);
     S.added = pos?.addedMargin ?? 0;
     // The farm closed.
-    const was = this.lastPos;
-    if (was && (!pos || pos.farm !== was.farm)) {
-      const lc = view.lastClose;
-      const farm = view.farms.find((f) => f.id === was.farm);
+    const was = S.pos, lc = farm.lastClose;
+    if (was && !pos) {
       if (lc && lc.at !== S.close) {
         S.close = lc.at;
-        if (farm) this.burst(farm, lc.reason === "liquidated" ? "burn" : lc.win ? "win" : "loss");
         const burned = lc.reason === "liquidated";
-        if (burned) this.ashAt = performance.now();
-        if (lc.reason === "stopLoss" || (burned && was.stop != null)) this.fights.push({ farm: was.farm, side: was.side, at: was.stop ?? 0.5, overrun: burned, t0: performance.now() });
-        if (lc.reason === "bell" && farm) this.shHit = { t0: performance.now(), col: farm.colour };
+        this.burst(farm, burned ? "burn" : lc.win ? "win" : "loss");
+        if (burned) this.ashAt[id] = performance.now();
+        if (lc.reason === "stopLoss" || (burned && was.stop != null)) this.fights.push({ farm: id, side: was.side, at: was.stop ?? 0.5, overrun: burned, t0: performance.now() });
+        if (lc.reason === "bell") this.shHit = { t0: performance.now(), col: farm.colour };
         const lastRent = lc.funding - was.funding;
-        if (Math.abs(lastRent) > 1e-9) this.rentVisit(lastRent);
+        if (Math.abs(lastRent) > 1e-9) this.rentVisit(id, lastRent);
       }
-      this.clearFlow(was.farm);
-      this.rings[was.farm] = 0;
-      this.shown = 0;
-      this.trips = this.trips.filter((tr) => !(tr.id === was.farm && (tr.kind === "out" || tr.kind === "fence")));
+      this.clearFlow(id);
+      this.rings[id] = 0;
+      this.shown[id] = 0;
+      this.trips = this.trips.filter((tr) => !(tr.id === id && (tr.kind === "out" || tr.kind === "fence")));
     }
-    this.lastPos = pos;
+    S.pos = pos;
   }
 
   // ---------- trips: toll gate, bandits, fence ----------
@@ -653,8 +655,8 @@ export class Island {
     const a = tr.a;
     return this.at({ ...a, s: Math.max(0, Math.min(a.L, a.s - k * tr.lag)) });
   }
-  private rentVisit(amt: number) {
-    this.coll.push({ amt, a: this.mkAgent(DESK, 0.09), ph: 0, wait: 0 });
+  private rentVisit(id: FarmId, amt: number) {
+    this.coll.push({ id, amt, a: this.mkAgent(deskRoad(id), 0.09), ph: 0, wait: 0 });
   }
   private stepTrips(dt: number) {
     for (const tr of this.trips) {
@@ -691,7 +693,7 @@ export class Island {
           co.a.s = co.a.L;
           co.ph = 1;
           co.wait = 1600;
-          const D = DESK[1];
+          const D = deskRoad(co.id)[1];
           this.coinAt(D[0] - 30, D[1]);
           const text = Math.abs(co.amt) < 0.0001 ? "0.00 rent" : co.amt >= 0 ? `−${fa(co.amt)} rent` : `+${fa(co.amt)} rebate`;
           this.label(D[0], D[1] - 20, text, co.amt >= 0 ? "#ff9a8a" : "#7fd88f");
@@ -762,9 +764,10 @@ export class Island {
     return a.pts[0] as Pt;
   }
   /** The harvest starts once the crew has walked through the gate to the farm. */
-  private syncFlows(pos: IslandView["position"]) {
-    if (pos && !this.flows[pos.farm] && !this.trips.some((tr) => tr.id === pos.farm && tr.kind === "out")) {
-      const F = FLOW[pos.farm], nW = crewOf(pos.leverage);
+  private syncFlows(id: FarmId, pos: IslandPosition | null) {
+    if (!pos) return this.clearFlow(id);
+    if (!this.flows[id] && !this.trips.some((tr) => tr.id === id && tr.kind === "out")) {
+      const F = FLOW[id], nW = pos.crew;
       const farmer = this.mkAgent([F.crop, ...(F.via ?? []), F.pile], 0.012);
       const workers = Array.from({ length: nW }, (_, i) => {
         const w = this.mkAgent([F.pile, ...F.route], 0.014);
@@ -772,15 +775,15 @@ export class Island {
         w.dir = -1;
         return w;
       });
-      this.flows[pos.farm] = { pile: 1, farmer, workers };
+      this.flows[id] = { pile: 1, farmer, workers };
     }
-    for (const id of Object.keys(this.flows) as FarmId[]) if (pos?.farm !== id) this.clearFlow(id);
   }
   private clearFlow(id: FarmId) {
     delete this.flows[id];
     if (this.shop.stock[id]) this.shop.stock[id] = 0;
   }
-  private stepFlow(dt: number, open: boolean, mood: number) {
+  /** mood: per working farm, how well it does. Its counter draws the customers. */
+  private stepFlow(dt: number, moods: Map<FarmId, number>) {
     const stock = this.shop.stock;
     for (const id of Object.keys(this.flows) as FarmId[]) {
       const f = this.flows[id]!;
@@ -823,19 +826,16 @@ export class Island {
     }
     const sh = this.shop;
     sh.spawn -= dt;
-    if (open && sh.spawn <= 0 && sh.cust.length < 5) {
-      const cu = this.mkAgent(
-        [
-          [392, 278],
-          [244, 279],
-          [96, 276],
-        ],
-        0.011,
-      );
+    if (moods.size && sh.spawn <= 0 && sh.cust.length < 7) {
+      const weights = [...moods].map(([id, m]) => [id, Math.max(0.2, 1 + m)] as const);
+      let pick = Math.random() * weights.reduce((t, [, w]) => t + w, 0);
+      const id = (weights.find(([, w]) => (pick -= w) <= 0) ?? weights[0])[0];
+      const cu = this.mkAgent([[392, 286], [COUNTER[id][0], 286], [96, 280]], 0.011);
       cu.k = ["pR", "pP", "pY"][Math.floor(Math.random() * 3)];
       cu.stage = 0;
+      cu.good = id;
       sh.cust.push(cu);
-      sh.spawn = 2600 / Math.max(0.4, 1 + mood);
+      sh.spawn = 2400 / Math.max(0.4, 1 + moods.get(id)!) / Math.sqrt(moods.size);
     }
     for (const cu of sh.cust) {
       if (cu.wait > 0) {
@@ -854,15 +854,11 @@ export class Island {
   }
   private buy(cu: Agent) {
     cu.stage = 2;
-    const st = this.shop.stock;
-    let best: FarmId | null = null;
-    for (const id of Object.keys(st) as FarmId[]) if (st[id]! > 0 && (!best || st[id]! > st[best]!)) best = id;
-    if (!best) return;
-    st[best]!--;
+    const st = this.shop.stock, id = cu.good!;
+    if (!st[id]) return;
+    st[id]!--;
     cu.carry = true;
-    cu.good = best;
-    const q = this.P(976, 1100, 0);
-    this.fx.push({ k: "coin", x: q[0], y: q[1], t0: performance.now() });
+    this.coinAt(COUNTER[id][0] * 4 + 40, COUNTER[id][1] * 4);
   }
 
   // ---------- images and terrain ----------
@@ -1149,7 +1145,7 @@ export class Island {
   // ---------- liquidity: ground and light rain ----------
   private liquidityGround(c: Ctx, view: IslandView) {
     for (const f of view.farms) {
-      const lv = view.liquidity[f.id], cx = f.x * 4, cy = f.y * 4 + 20;
+      const lv = f.liquidity, cx = f.x * 4, cy = f.y * 4 + 20;
       if (lv === "unknown") continue; // neutral ground: never guess
       c.save();
       c.setTransform(...this.aff(zAt(cx, cy) + 1));
@@ -1179,8 +1175,8 @@ export class Island {
   /** Never over a farm that is burning, so rain does not look like it fights fires. */
   private rain(c: Ctx, view: IslandView, t: number) {
     for (const f of view.farms) {
-      const lv = view.liquidity[f.id];
-      if (lv === "thin" || lv === "unknown" || view.ash === f.id || (view.position?.farm === f.id && this.shown >= 0.5)) continue;
+      const lv = f.liquidity;
+      if (lv === "thin" || lv === "unknown" || f.ash || (f.position && this.shown[f.id] >= 0.5)) continue;
       const g = this.ground(f.x, f.y), n = lv === "deep" ? 34 : 12;
       c.save();
       c.strokeStyle = "rgba(200,225,255,.55)";
@@ -1200,7 +1196,7 @@ export class Island {
   /** A flag per farm: limp, fluttering, straight out, or torn and snapping. */
   private flags(add: Add, c: Ctx, view: IslandView, t: number) {
     for (const f of view.farms) {
-      const w = view.wind[f.id];
+      const w = f.wind;
       if (!w) continue;
       add(f.x * 4 - 150, f.y * 4 + 60, (x, y) => {
         const lift = { low: 0.08, normal: 0.6, high: 1, extreme: 1 }[w], amp = { low: 1, normal: 5, high: 4, extreme: 9 }[w], sp = { low: 900, normal: 260, high: 130, extreme: 60 }[w];
@@ -1222,7 +1218,7 @@ export class Island {
   }
   private rivalCrews(add: Add, c: Ctx, view: IslandView, fr: number) {
     for (const f of view.farms) {
-      const r = view.rivals[f.id];
+      const r = f.rivals;
       if (!r) continue;
       const way = r.side === "long" ? -1 : 1;
       for (let k = 0; k < r.n; k++) {
@@ -1259,9 +1255,10 @@ export class Island {
       });
     }
   }
+  private gust = (view: IslandView) => view.farms.find((f) => f.id === view.focus)?.wind ?? "normal";
   /** A gale blows streaks across the whole island. */
   private gale(c: Ctx, view: IslandView, t: number) {
-    if (!view.focus || view.wind[view.focus] !== "extreme") return;
+    if (this.gust(view) !== "extreme") return;
     c.save();
     c.strokeStyle = "rgba(255,255,255,.5)";
     c.lineWidth = 4;
@@ -1296,9 +1293,10 @@ export class Island {
     }
   }
   private trackGround(c: Ctx, view: IslandView) {
-    const pos = view.position;
-    if (pos) {
-      const tk = this.track(view.farms.find((f) => f.id === pos.farm)!, pos.side);
+    for (const f of view.farms) {
+      const pos = f.position;
+      if (!pos) continue;
+      const tk = this.track(f, pos.side);
       c.save();
       c.lineCap = "round";
       c.lineJoin = "round";
@@ -1316,31 +1314,32 @@ export class Island {
       }
       c.restore();
     }
-    if (view.ash && performance.now() - this.ashAt > 2600)
-      for (const [x, y] of this.ashSpots(view)) {
+    for (const [x, y, r, id] of this.ashSpots(view)) {
+        if (performance.now() - this.ashAt[id] <= 2600) continue;
         c.save();
         c.setTransform(...this.aff(zAt(x, y) + 1));
         c.fillStyle = "rgba(40,36,34,.8)";
         c.beginPath();
-        c.ellipse(x, y, 190, 140, 0, 0, Math.PI * 2);
+        c.ellipse(x, y, 190 * r, 140 * r, 0, 0, Math.PI * 2);
         c.fill();
         c.restore();
-      }
+    }
   }
-  private ashSpots(view: IslandView): Pt[] {
-    const f = view.farms.find((x) => x.id === view.ash);
-    return f ? [[f.x * 4, f.y * 4 + 20], [SPOTS.shop.x, SPOTS.shop.y + 20]] : [];
+  /** A burned farm and its own counter: x, y, scale. The other farms are untouched. */
+  private ashSpots(view: IslandView) {
+    return view.farms
+      .filter((f) => f.ash)
+      .flatMap((f) => [[f.x * 4, f.y * 4 + 20, 1, f.id], [COUNTER[f.id][0] * 4, COUNTER[f.id][1] * 4, 0.3, f.id]] as [number, number, number, FarmId][]);
   }
   private smoke(c: Ctx, view: IslandView) {
-    if (!view.ash) return;
     const pn = performance.now();
-    for (const [x, y] of this.ashSpots(view)) {
+    for (const [x, y, r] of this.ashSpots(view)) {
       const q = this.onGround(x, y);
       for (let i = 0; i < 4; i++) {
         const k = (pn / 2400 + i / 4) % 1;
         c.fillStyle = `rgba(120,116,112,${((1 - k) * 0.5).toFixed(2)})`;
         c.beginPath();
-        c.arc(q[0] - 60 + i * 40, q[1] - 30 - k * 160, 16 + k * 22, 0, Math.PI * 2);
+        c.arc(q[0] + (i * 40 - 60) * r, q[1] - 30 - k * 160 * r, (16 + k * 22) * Math.max(0.5, r), 0, Math.PI * 2);
         c.fill();
       }
     }
@@ -1402,21 +1401,22 @@ export class Island {
   }
   private stationSigns(c: Ctx, view: IslandView) {
     for (const f of view.farms) {
-      const p = view.position?.farm === f.id ? view.position : null, who = herd(defenderOf(p?.side ?? "long"));
+      const p = f.position, who = herd(defenderOf(p?.side ?? "long"));
       const label = !p ? "Bull station" : p.stop != null ? `${who} on guard` : `No ${who.toLowerCase()} on guard`;
       const q = this.onGround(f.x * 4 + 180, f.y * 4 - 120);
       this.stationSign(c, q[0], q[1], label, !p ? "#e6d3a6" : p.stop != null ? "#7fd88f" : "#f2c14e");
     }
   }
   private attack(add: Add, c: Ctx, view: IslandView, fr: number, dt: number) {
-    const pn = performance.now(), pos = view.position;
+    const pn = performance.now();
     const fire = (x: number, y: number, s: number, o: number) => add(x, y + 2, (sx, sy) => this.blit(c, "fire", ((fr + o) % 7) * 128, 0, 128, 128, sx, sy, 64, 112, s));
     for (const f of view.farms) add(f.x * 4 + 180, f.y * 4 - 120, (x, y) => this.station(c, x, y));
-    if (pos) {
+    for (const f of view.farms) {
+      const pos = f.position;
+      if (!pos) continue;
       // Nothing gets past the guards: the scene stops at their line.
       const target = Math.min(pos.danger, pos.stop ?? 1);
-      this.shown += (target - this.shown) * Math.min(1, dt / 600);
-      const d = this.shown, moving = Math.abs(target - d) > 0.008, tk = this.track(view.farms.find((f) => f.id === pos.farm)!, pos.side);
+      const d = (this.shown[f.id] += (target - this.shown[f.id]) * Math.min(1, dt / 600)), moving = Math.abs(target - d) > 0.008, tk = this.track(f, pos.side);
       const face = target < d - 0.008 ? -tk.fwd : tk.fwd, atk = attackerOf(pos.side), n = ATTACKERS[dangerStage(d)];
       for (let k = 0; k < n; k++) {
         const row = Math.ceil(k / 2), q = tk.at(Math.max(0, d - row * 0.05)), side = (k % 2 ? 1 : -1) * row * 40;
@@ -1429,7 +1429,7 @@ export class Island {
       if (d >= 0.5) for (const s of [-50, 50]) fire(tk.F[0] + tk.nx * s, tk.F[1] + tk.ny * s, 0.55 + (d - 0.5), s > 0 ? 3 : 0);
       if (d >= 0.75) {
         for (const [dx, dy, o] of FIRES) fire(tk.C[0] + dx, tk.C[1] + dy, 0.9, o);
-        const F = FLOW[pos.farm]; // the pile and the path to the desk
+        const F = FLOW[f.id]; // the pile and the path to its counter
         for (const [i, p] of [F.pile, ...F.route.slice(0, -1)].entries()) fire(p[0] * 4 + 30, p[1] * 4, 0.6, i * 2);
       }
     }
@@ -1453,7 +1453,7 @@ export class Island {
         });
       }
     }
-    if (view.ash && pn - this.ashAt < 3200) for (const [x, y] of this.ashSpots(view)) for (const [dx, dy, o] of FIRES) fire(x + dx, y + dy + 60, 1.1, o);
+    for (const [x, y, r, id] of this.ashSpots(view)) if (pn - this.ashAt[id] < 3200) for (const [dx, dy, o] of FIRES) fire(x + dx * r, y + (dy + 60) * r, 1.1 * Math.max(0.5, r), o);
   }
   private drawBandits(c: Ctx, fr: number) {
     const pn = performance.now(), [gx, gy] = GATE;
@@ -1543,29 +1543,24 @@ export class Island {
   }
   /** The shield (take-profit) hovers over the storefront and fills as the price nears the target. */
   private shields(c: Ctx, view: IslandView, t: number) {
-    const pos = view.position;
     const base = this.P(960, 1040, zAt(960, 1040));
-    if (pos && pos.shield != null) {
-      const f = view.farms.find((x) => x.id === pos.farm)!;
-      const x = base[0] + 200, y = base[1] - 300 + Math.sin(t / 520) * 8;
-      c.fillStyle = "rgba(22,28,46,.18)";
-      c.beginPath();
-      c.ellipse(x, base[1] - 60, 26, 8, 0, 0, Math.PI * 2);
-      c.fill();
+    for (const f of view.farms) {
+      if (f.position?.shield == null) continue;
+      const [cx, cy] = COUNTER[f.id], q = this.ground(cx, cy), x = q[0], y = q[1] - 320 + Math.sin(t / 520 + cx) * 8;
       c.save();
       c.setLineDash([6, 8]);
       c.lineDashOffset = -t / 40;
       c.strokeStyle = "rgba(250,238,109,.9)";
       c.lineWidth = 4;
       c.beginPath();
-      c.moveTo(x - 20, y + 50);
-      c.lineTo(base[0] + 110, base[1] - 200);
+      c.moveTo(x, y + 60);
+      c.lineTo(x, q[1] - 125);
       c.stroke();
       c.restore();
       c.save();
       c.translate(x, y);
-      c.scale(1.45, 1.45);
-      this.shieldAt(c, 0, 0, f.colour, pos.shield, t, false);
+      c.scale(1.2, 1.2);
+      this.shieldAt(c, 0, 0, f.colour, f.position.shield, t, false);
       c.restore();
     }
     if (this.shHit) {
@@ -1580,6 +1575,49 @@ export class Island {
         this.shieldAt(c, 0, 0, this.shHit.col, 1, t, true);
         c.restore();
       }
+    }
+  }
+  /** A farm's counter in the market square: awning in its colour, its market on the board. */
+  private counter(c: Ctx, x: number, y: number, f: IslandFarm) {
+    x = Math.round(x);
+    y = Math.round(y);
+    const box = (col: string, dx: number, dy: number, w: number, h: number) => {
+      c.fillStyle = col;
+      c.fillRect(x + dx, y + dy, w, h);
+    };
+    box("#2a2018", -42, -80, 7, 80);
+    box("#2a2018", 35, -80, 7, 80);
+    box("#2a2018", -49, -92, 98, 22);
+    for (let i = 0; i < 6; i++) box(i % 2 ? "#fff6e3" : f.colour, -46 + i * 15.4, -89, 15.4, 16);
+    box("#2a2018", -47, -36, 94, 36);
+    box("#c4844c", -44, -33, 88, 10);
+    box("#935c33", -44, -23, 88, 20);
+    c.font = `700 18px ${this.fontUi}`;
+    const w = Math.round(Math.max(52, c.measureText(f.ticker).width + 14));
+    box("#2a2018", -w / 2 - 3, -122, w + 6, 30);
+    box(f.position ? "#fff6e3" : "#e6d3a6", -w / 2, -119, w, 24);
+    c.fillStyle = "#161c2e";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(f.ticker, x, y - 106);
+  }
+  /** Lit at a farm whose market is shut. */
+  private lantern(c: Ctx, x: number, y: number, t: number) {
+    x = Math.round(x);
+    y = Math.round(y);
+    c.fillStyle = `rgba(250,200,80,${(0.24 + Math.sin(t / 300) * 0.07).toFixed(2)})`;
+    c.beginPath();
+    c.arc(x + 29, y - 106, 52, 0, Math.PI * 2);
+    c.fill();
+    for (const [col, dx, dy, w, h] of [
+      ["#2a2018", -4, -136, 8, 136],
+      ["#2a2018", -4, -136, 36, 6],
+      ["#2a2018", 17, -128, 24, 38],
+      ["#f2c14e", 20, -125, 18, 32],
+      ["#faee6d", 25, -118, 8, 16],
+    ] as const) {
+      c.fillStyle = col;
+      c.fillRect(x + dx, y + dy, w, h);
     }
   }
   private drawClouds(c: Ctx, t: number) {
@@ -1629,7 +1667,7 @@ export class Island {
     }
     this.positionOverlays();
     const c = this.ctx, view = this.getView();
-    this.syncEvents(view);
+    for (const f of view.farms) this.syncEvents(f);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.imageSmoothingEnabled = false;
     if (!this.wPat && this.img.wbg) this.wPat = c.createPattern(this.img.wbg, "repeat");
@@ -1659,17 +1697,18 @@ export class Island {
 
     const dt = Math.min(200, t - (this.lastT || t));
     this.lastT = t;
-    const gust = (view.focus && view.wind[view.focus]) || "normal";
-    this.windT += dt * { low: 0.45, normal: 1, high: 2, extreme: 3.4 }[gust];
-    const pos = view.position;
-    this.syncFlows(pos);
-    const mood = pos && pos.margin ? Math.max(-0.6, Math.min(2.5, (pos.pnl / pos.margin) * 40)) : 0;
-    this.stepFlow(dt, !!pos, mood);
+    this.windT += dt * { low: 0.45, normal: 1, high: 2, extreme: 3.4 }[this.gust(view)];
+    const moods = new Map<FarmId, number>();
+    for (const { id, position: p } of view.farms) {
+      this.syncFlows(id, p);
+      if (p) moods.set(id, p.margin ? Math.max(-0.6, Math.min(2.5, (p.pnl / p.margin) * 40)) : 0);
+    }
+    this.stepFlow(dt, moods);
     this.stepTrips(dt);
 
     // Rings around the open farm (wider with a fence) and the farm the trade sheet is on.
     for (const s of view.farms) {
-      const sel = view.selected === s.id, open = pos?.farm === s.id;
+      const sel = view.selected === s.id, open = !!s.position;
       if (!sel && !open) continue;
       const z = zAt(s.x * 4, s.y * 4);
       c.save();
@@ -1781,10 +1820,16 @@ export class Island {
       ])
         this.good(c, "gold", x + dx, y + dy, 0.6);
     });
-    {
-      const it: FarmId[] = [];
-      for (const id of Object.keys(this.shop.stock) as FarmId[]) for (let k = 0; k < this.shop.stock[id]!; k++) it.push(id);
-      it.slice(0, 12).forEach((id, k) => add(880 + (k % 6) * 30 + (k >= 6 ? 15 : 0), 1072 + (k >= 6 ? 14 : 0), (x, y) => this.good(c, id, x, y, 0.45)));
+    for (const f of view.farms) {
+      const [cx, cy] = COUNTER[f.id], p = f.position, n = Math.min(4, this.shop.stock[f.id] ?? 0);
+      // Coins on its counter: more while the farm is in profit.
+      const coins = p ? Math.max(1, Math.min(7, Math.round(3 + (p.margin ? p.pnl / p.margin : 0) * 30))) : 0;
+      add(cx * 4, cy * 4, (x, y) => {
+        this.counter(c, x, y, f);
+        for (let k = 0; k < n; k++) this.good(c, f.id, x - 30 + (k % 2) * 26, y - 32 - Math.floor(k / 2) * 14, 0.36);
+        for (let k = 0; k < coins; k++) this.blit(c, "Gs", 0, 0, 128, 128, x + 30, y - 30 - k * 7, 64, 96, 0.34);
+      });
+      if (f.closed && okAt(f.x * 4 - 130, f.y * 4 + 100)) add(f.x * 4 - 130, f.y * 4 + 100, (x, y) => this.lantern(c, x, y, t));
     }
     for (const [x0, y0, o] of SHEEP) {
       const x = x0 + Math.sin(t / 2600 + o) * 60, y = y0 + Math.cos(t / 3300 + o) * 18, face = Math.cos(t / 2600 + o) >= 0 ? 1 : -1;
@@ -1838,13 +1883,6 @@ export class Island {
           this.pawn(c, this.img.coll ? "coll" : "pP", mv ? 1 : 0, fr, x, y, fc);
           this.ledger(c, x, y, fc);
           if (coin) this.blit(c, "Gs", 0, 0, 128, 128, x, y - 70, 64, 96, 0.5);
-        });
-      }
-      // Coins on the storefront counter: more while the farm is in profit.
-      if (pos) {
-        const n = Math.max(1, Math.min(7, Math.round(3 + (pos.margin ? pos.pnl / pos.margin : 0) * 30)));
-        add(1060, 1116, (x, y) => {
-          for (let k = 0; k < n; k++) this.blit(c, "Gs", 0, 0, 128, 128, x, y - k * 9, 64, 96, 0.42);
         });
       }
     }

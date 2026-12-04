@@ -40,6 +40,10 @@ export class NudgeFeed implements PriceFeed {
     return (await this.inner.getOhlc?.(good, timeframe, count)) ?? [];
   }
 
+  async listMarkets() {
+    return (await this.inner.listMarkets?.()) ?? [];
+  }
+
   getMaxLeverage(good: Good): Promise<number> {
     return this.inner.getMaxLeverage(good);
   }

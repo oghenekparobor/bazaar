@@ -6,7 +6,7 @@ create table if not exists fills (
   block_time         timestamptz not null,
   wallet             text not null,
   wallet_kind        text not null check (wallet_kind in ('external','privy')),
-  good               text not null check (good in ('SOL','BTC','ETH')),
+  good               text not null,          -- any Phoenix market
   side               text not null check (side in ('long','short')),
   kind               text not null check (kind in ('open','increase','partClose','close')),
   fill_type          text not null check (fill_type in ('market','limit','stopLoss','takeProfit','liquidation','exchange')),
@@ -22,6 +22,8 @@ create table if not exists fills (
   created_at         timestamptz not null default now(),
   primary key (signature, wallet)            -- Phoenix can close two players' trades in one transaction
 );
+-- Tables made before SPEC-UPDATE-1 allowed only three markets.
+alter table fills drop constraint if exists fills_good_check;
 create index if not exists fills_time on fills (block_time);
 create index if not exists fills_wallet_time on fills (wallet, block_time);
 create index if not exists fills_trade on fills (trade_id);

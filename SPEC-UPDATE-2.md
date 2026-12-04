@@ -398,11 +398,11 @@ Later, each behind its own switch and each after its own test: publisher RSS for
 - [x] N1 The card and its queue
 - [x] N2 Village reports
 - [x] N3 Market hours and macro dates
-- [ ] N4 Tables and the news endpoint
-- [ ] N5 Headline cards
-- [ ] N6 Earnings dates
-- [ ] N7 Crypto and fallback
-- [ ] N8 Analytics and switches
+- [x] N4 Tables and the news endpoint
+- [x] N5 Headline cards
+- [x] N6 Earnings dates
+- [x] N7 Crypto and fallback
+- [x] N8 Analytics and switches
 
 ## Open decisions, risks and cuts
 

@@ -82,3 +82,27 @@ create table if not exists fee_receipts (
   entered_by         text not null,
   entered_at         timestamptz not null default now()
 );
+
+-- The Chief's news: headlines kept for a week, read by every player (SPEC-UPDATE-2.md). Never the full article.
+create table if not exists news_items (
+  id               bigserial primary key,
+  provider         text not null,
+  provider_item_id text not null,
+  symbol           text not null,
+  headline         text not null,
+  summary          text,
+  url              text not null,
+  source_name      text not null,
+  published_at     timestamptz not null,
+  fetched_at       timestamptz not null default now(),
+  unique (provider, provider_item_id, symbol)
+);
+create index if not exists news_items_symbol on news_items (symbol, published_at desc);
+-- Who asked a provider, and when: one call per market and ten minutes, however many players there are.
+create table if not exists news_fetch_log (
+  symbol          text not null,          -- '*' for a feed about every coin
+  provider        text not null,
+  last_fetched_at timestamptz not null,
+  last_status     text not null,          -- 'asking' | 'ok' | 'empty' | 'error'
+  primary key (symbol, provider)
+);

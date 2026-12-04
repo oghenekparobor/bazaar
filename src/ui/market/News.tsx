@@ -11,7 +11,7 @@ import { pickFarm } from "./actions";
 import { useNow } from "./farms";
 import { dur } from "./format";
 
-const KIND = { village: "Village report", calendar: "Calendar" } as const;
+const KIND = { village: "Village report", calendar: "Calendar", headline: "Headline" } as const;
 const about = (n: NewsItem) => (n.farm ? `${PLACES[n.farm].name}${n.symbol ? ` · ${n.symbol}` : ""}` : "The kingdom");
 
 /** The space the bottom bar takes, so the card sits above it. */
@@ -40,7 +40,7 @@ const Rod = () => (
 
 export function NewsCard() {
   useEffect(startNews, []);
-  const card = useNews((s) => s.card), blocked = useNews((s) => s.blocked), bottom = useAboveBar(!!card);
+  const card = useNews((s) => s.card), blocked = useNews((s) => s.blocked), bottom = useAboveBar(!!card), now = useNow(30_000);
   if (!card || blocked) return null;
   const hold = (held: boolean) => () => newsStore.setState({ held });
   const btn = "min-h-11 flex-1 px-2 text-sm font-bold";
@@ -61,7 +61,22 @@ export function NewsCard() {
               <span className="truncate text-[11px] text-[#5f5140]">{about(card)}</span>
             </div>
             <p className="text-[15px] font-semibold">{card.line}</p>
+            {card.story && (
+              <>
+                <p className="text-base font-bold">{card.story.headline}</p>
+                {card.story.summary && <p className="text-xs text-[#4e4232]">{card.story.summary}</p>}
+                <p className="text-[11px] text-[#5f5140]">
+                  {card.story.source}
+                  {now > 0 && ` · ${dur(now - card.story.at)} ago`}
+                </p>
+              </>
+            )}
             <div className="mt-1.5 flex gap-1.5">
+              {card.story && (
+                <a className={`md-btn flex items-center justify-center ${btn}`} href={card.story.url} target="_blank" rel="noopener noreferrer" onClick={() => dismissNews("link")}>
+                  Read
+                </a>
+              )}
               {card.farm && (
                 <button
                   className={`md-btn ${btn}`}
@@ -100,7 +115,14 @@ export function NewsLog({ max = 50 }: { max?: number }) {
             {KIND[n.kind]} · {about(n)}
             {now > 0 && (now - n.at < 60_000 ? " · just now" : ` · ${dur(now - n.at)} ago`)}
           </div>
-          <div className="text-[15px] font-medium">{n.line}</div>
+          <div className="text-[15px] font-medium">
+            {n.line}{" "}
+            {n.story && (
+              <a className="underline" href={n.story.url} target="_blank" rel="noopener noreferrer">
+                {n.story.headline} ({n.story.source})
+              </a>
+            )}
+          </div>
         </li>
       ))}
     </ul>
@@ -111,13 +133,14 @@ const SWITCHES: [keyof NewsSettings, string, string][] = [
   ["all", "All news", "one switch for every kind"],
   ["village", "Village reports", "results you were not there to see"],
   ["calendar", "Calendar", "market hours, company reports and kingdom dates"],
+  ["headline", "Headlines", "real stories about the markets on your signs"],
 ];
 
 export function NewsSettingsPanel() {
-  const settings = useNews((s) => s.settings);
+  const settings = useNews((s) => s.settings), headlines = useNews((s) => s.headlines);
   return (
     <div className="flex flex-col gap-2 px-3.5 pb-4 pt-3">
-      {SWITCHES.map(([k, name, sub]) => (
+      {SWITCHES.filter(([k]) => k !== "headline" || headlines).map(([k, name, sub]) => (
         <button key={k} role="switch" aria-checked={settings[k]} disabled={k !== "all" && !settings.all} onClick={() => setNews(k, !settings[k])} className="md-btn flex min-h-[54px] items-center justify-between gap-3 px-3 text-left">
           <span className="flex flex-col leading-tight">
             <span className="text-[15px] font-semibold">{name}</span>

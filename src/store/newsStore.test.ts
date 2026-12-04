@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_ASSIGNMENTS } from "@/engine/types";
 import type { NewsItem } from "@/game/news";
-import { CARD_MS, GAP_MS, dismissNews, newsStore, pushNews, resetNews, setNews, stepNews } from "./newsStore";
+import { CARD_MS, GAP_MS, MAX_HEADLINES, dismissNews, newsStore, pushNews, resetNews, setNews, stepNews } from "./newsStore";
 
 const item = (id: string, more: Partial<NewsItem> = {}): NewsItem => ({ id, kind: "village", farm: null, symbol: null, line: id, at: 0, until: null, ...more });
 const step = (blocked = false, assigned = DEFAULT_ASSIGNMENTS) => {
@@ -32,6 +32,19 @@ describe("the news queue", () => {
     expect(step()).toBe("a");
     newsStore.setState({ held: true });
     for (let i = 0; i < 60; i++) expect(step()).toBe("a");
+  });
+
+  it("shows at most six headlines an hour, after everything else", () => {
+    for (let i = 0; i < 8; i++) pushNews(item(`h${i}`, { kind: "headline" }));
+    pushNews(item("own"));
+    expect(step()).toBe("own");
+    const shown = [];
+    for (let i = 0; i < 8; i++) {
+      dismissNews("skipped");
+      vi.advanceTimersByTime(GAP_MS);
+      shown.push(step());
+    }
+    expect(shown.filter(Boolean)).toHaveLength(MAX_HEADLINES);
   });
 
   it("shows an item once, and nothing late, switched off or about a market no farm has", () => {

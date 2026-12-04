@@ -1,0 +1,167 @@
+// Real headlines about the markets behind players' farms (SPEC-UPDATE-2.md, N4 to N8). Providers are asked here only, and every player reads the saved copy.
+import "server-only";
+import { assetClassOf, type ListedMarket } from "@/engine/markets";
+import type { AssetClass } from "@/engine/types";
+import type { Headline } from "@/game/news";
+import type { Db } from "./db";
+import { phoenix } from "./reads";
+
+/** Off until Finnhub and Alpaca allow it in writing. */
+export const headlinesOn = () => process.env.NEWS_HEADLINES_ENABLED === "true";
+const ttlMinutes = () => Number(process.env.NEWS_TTL_MINUTES) || 10;
+const DAY = 86_400_000, KEEP = 20;
+
+interface Item {
+  id: string;
+  symbol: string;
+  headline: string;
+  summary: string | null;
+  url: string;
+  source: string;
+  at: number;
+}
+
+const ask = async <T>(url: string, headers: Record<string, string>): Promise<T> => {
+  const res = await fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
+};
+const finnhub = <T>(path: string) => {
+  const key = process.env.FINNHUB_API_KEY;
+  if (!key) throw new Error("no key");
+  return ask<T>(`https://finnhub.io/api/v1/${path}`, { "X-Finnhub-Token": key });
+};
+
+const CODES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+/** Plain text: providers send HTML codes, and sometimes tags. */
+const plain = (s: unknown) =>
+  String(s ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(#x?[\da-f]+|[a-z]+);/gi, (all, c: string) => {
+      if (c[0] !== "#") return CODES[c.toLowerCase()] ?? all;
+      const n = /^#x/i.test(c) ? parseInt(c.slice(2), 16) : parseInt(c.slice(1), 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Newest first, without repeats, and only what can be shown safely. */
+export function tidy(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  return items
+    .map((i) => {
+      const headline = plain(i.headline), text = plain(i.summary);
+      return { ...i, headline, summary: !text || text === headline ? null : text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text, source: plain(i.source).slice(0, 60) };
+    })
+    .filter((i) => i.headline && i.headline.length <= 300 && i.source && /^https:\/\/\S+$/.test(i.url) && Number.isFinite(i.at))
+    .sort((a, b) => b.at - a.at)
+    .filter((i) => {
+      const keys = [`${i.symbol} ${i.url}`, `${i.symbol} ${i.headline.toLowerCase()}`];
+      if (keys.some((k) => seen.has(k))) return false;
+      keys.forEach((k) => seen.add(k));
+      return true;
+    });
+}
+
+interface FinnhubRow {
+  id: number;
+  headline: string;
+  summary: string;
+  url: string;
+  source: string;
+  datetime: number;
+}
+const fromFinnhub = (r: FinnhubRow, symbol: string): Item => ({ id: String(r.id), symbol, headline: r.headline, summary: r.summary, url: r.url, source: r.source, at: r.datetime * 1000 });
+
+async function company(symbol: string, now: number) {
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const rows = await finnhub<FinnhubRow[]>(`company-news?${new URLSearchParams({ symbol, from: day(now - DAY), to: day(now) })}`);
+  return tidy(rows.map((r) => fromFinnhub(r, symbol))).slice(0, KEEP);
+}
+
+async function alpaca(symbol: string) {
+  const id = process.env.ALPACA_KEY_ID, secret = process.env.ALPACA_SECRET_KEY;
+  if (!id || !secret) throw new Error("no key");
+  const { news } = await ask<{ news: { id: number; headline: string; summary: string; url: string; source: string; created_at: string }[] }>(
+    `https://data.alpaca.markets/v1beta1/news?${new URLSearchParams({ symbols: symbol, limit: String(KEEP) })}`,
+    { "APCA-API-KEY-ID": id, "APCA-API-SECRET-KEY": secret },
+  );
+  return tidy(news.map((r) => ({ id: String(r.id), symbol, headline: r.headline, summary: r.summary, url: r.url, source: r.source, at: Date.parse(r.created_at) })));
+}
+
+const NAMES: Record<string, string[]> = {
+  BTC: ["Bitcoin"], ETH: ["Ethereum", "Ether"], SOL: ["Solana"], ZEC: ["Zcash"], XRP: ["Ripple"], DOGE: ["Dogecoin"], BNB: ["Binance Coin"], ADA: ["Cardano"], HYPE: ["Hyperliquid"], AAVE: ["Aave"], TRX: ["Tron"], LTC: ["Litecoin"],
+};
+/** The coins a headline names: the full name, or the ticker in capitals, as a whole word. */
+export const coinsIn = (headline: string, coins: readonly string[]) =>
+  coins.filter((c) => [c.replace(/^k(?=[A-Z])/, ""), ...(NAMES[c] ?? [])].some((n) => new RegExp(`(^|[^A-Za-z0-9])${n.replace(/[^A-Za-z0-9 ]/g, "\\$&")}($|[^A-Za-z0-9])`).test(headline)));
+
+async function crypto(coins: readonly string[]) {
+  const rows = await finnhub<FinnhubRow[]>("news?category=crypto");
+  return tidy(rows.flatMap((r) => coinsIn(plain(r.headline), coins).map((c) => fromFinnhub(r, c))));
+}
+
+/** Only the first caller in each ten minutes gets true. */
+async function claim(db: Db, symbol: string, provider: string) {
+  const { rows } = await db.query(
+    `insert into news_fetch_log values ($1, $2, now(), 'asking')
+     on conflict (symbol, provider) do update set last_fetched_at = now(), last_status = 'asking' where news_fetch_log.last_fetched_at < now() - make_interval(mins => $3::int)
+     returning 1`,
+    [symbol, provider, ttlMinutes()],
+  );
+  return rows.length > 0;
+}
+
+/** Asks one provider and saves what it has. False: it failed or had nothing. */
+async function fetchInto(db: Db, symbol: string, provider: string, get: () => Promise<Item[]>): Promise<boolean> {
+  let items: Item[] | null = null;
+  try {
+    items = await get();
+  } catch (e) {
+    console.error(`News ${provider} ${symbol}:`, e instanceof Error ? e.message : e);
+  }
+  if (items?.length) {
+    const col = (f: (i: Item) => unknown) => items.map(f);
+    await db.query(
+      `insert into news_items (provider, provider_item_id, symbol, headline, summary, url, source_name, published_at)
+       select $1, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[]) on conflict do nothing`,
+      [provider, col((i) => i.id), col((i) => i.symbol), col((i) => i.headline), col((i) => i.summary), col((i) => i.url), col((i) => i.source), col((i) => new Date(i.at).toISOString())],
+    );
+    await db.query("delete from news_items where published_at < now() - interval '7 days'");
+  }
+  await db.query("update news_fetch_log set last_status = $3 where symbol = $1 and provider = $2", [symbol, provider, !items ? "error" : items.length ? "ok" : "empty"]);
+  return !!items?.length;
+}
+
+/** The last day's headlines for these markets, at most five each. Providers are asked first when the saved ones are old. */
+export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()): Promise<Headline[]> {
+  const coins = [...kinds].filter(([, k]) => k === "crypto").map(([s]) => s);
+  const jobs = symbols.filter((s) => kinds.get(s) === "equity" || kinds.get(s) === "etf").map(async (s) => {
+    if (!(await claim(db, s, "finnhub_company"))) return;
+    if (!(await fetchInto(db, s, "finnhub_company", () => company(s, now))) && (await claim(db, s, "alpaca"))) await fetchInto(db, s, "alpaca", () => alpaca(s));
+  });
+  // One feed covers every coin.
+  if (symbols.some((s) => kinds.get(s) === "crypto")) jobs.push(claim(db, "*", "finnhub_crypto").then(async (mine) => void (mine && (await fetchInto(db, "*", "finnhub_crypto", () => crypto(coins))))));
+  await Promise.all(jobs);
+  const { rows } = await db.query<{ id: string; symbol: string; headline: string; summary: string | null; url: string; source: string; at: Date }>(
+    `select id, symbol, headline, summary, url, source_name as source, published_at as at from
+       (select *, row_number() over (partition by symbol order by published_at desc) n from news_items where symbol = any($1::text[]) and published_at > now() - interval '24 hours') t
+     where n <= 5 order by published_at desc`,
+    [symbols],
+  );
+  return rows.map((r) => ({ ...r, id: String(r.id), at: new Date(r.at).getTime() }));
+}
+
+let list: { at: number; kinds: Promise<Map<string, AssetClass>> } | null = null;
+/** The kind of every market Phoenix lists. A market it does not list is never looked up. */
+export function marketKinds(): Promise<Map<string, AssetClass>> {
+  if (!list || Date.now() - list.at > 600_000) {
+    const kinds = phoenix<ListedMarket[]>("/v1/view/exchange/markets").then((all) => new Map(all.flatMap((m) => {
+      const kind = assetClassOf(m);
+      return kind ? [[m.symbol, kind] as const] : [];
+    })));
+    kinds.catch(() => (list = null));
+    list = { at: Date.now(), kinds };
+  }
+  return list.kinds;
+}

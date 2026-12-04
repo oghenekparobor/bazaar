@@ -9,7 +9,7 @@ import { finishIntro, initIntro, showToast, useUi } from "@/store/uiStore";
 
 const STEPS = [
   ["#f2c14e", "#161c2e", "Bring coins to the market", "Load coins from home into the market chest. In Paper you start with 1,000 pretend USDC."],
-  ["#d1453b", "#fff6e3", "Start a harvest at a farm", "Each farm is a real market: gold is SOL, lumber is BTC, meat is ETH. Fill crates if you think the price rises, empty crates if it falls."],
+  ["#d1453b", "#fff6e3", "Start a harvest at a farm", "Each farm trades one real market, and its sign says which. Change the sign to trade any other. Fill crates if you think the price rises, empty crates if it falls."],
   ["#e8730c", "#161c2e", "Watch for bears", "When the price moves against you, bears come for the farm. If they reach it, it burns down (liquidation). Station bulls (stop-loss) to hold them off, and set a shield (take-profit) to keep a win. Every trade pays a toll at the gate, and rent while it runs."],
 ] as const;
 
@@ -34,7 +34,7 @@ export function Intro() {
       <div className="md-panel m-auto w-full max-w-[520px] overflow-hidden">
         <div className="flex flex-col gap-1 bg-[#161c2e] px-[18px] pb-3.5 pt-[18px] text-[#fff6e3]">
           <span className="md-label text-[30px] leading-none">Market Day</span>
-          <span className="text-[15px] text-[#c8d2e0]">Trade real crypto prices from a village of farms and one storefront.</span>
+          <span className="text-[15px] text-[#c8d2e0]">Trade real market prices from a village of farms and one storefront.</span>
         </div>
         <div className="flex flex-col gap-3 px-[18px] py-4">
           {STEPS.map(([bg, fg, title, body], i) => (

@@ -4,23 +4,36 @@ import type { CloseReason, FarmId, Good, MarketInfo } from "@/engine/types";
 import { hoursOf } from "@/engine/markets";
 import { PLACES } from "./farms";
 
-export type NewsKind = "village" | "calendar";
+export type NewsKind = "village" | "calendar" | "headline";
+/** A publisher's words, shown exactly as written. */
+export interface Headline {
+  id: string;
+  symbol: Good;
+  headline: string;
+  summary: string | null;
+  url: string;
+  source: string;
+  at: number;
+}
 export interface NewsItem {
   id: string;
   kind: NewsKind;
   farm: FarmId | null;
-  /** Calendar news about one market: dropped when no farm has that market any more. */
+  /** Calendar news and headlines about one market: dropped when no farm has that market any more. */
   symbol: Good | null;
   line: string;
   at: number;
   /** Too late to show after this. */
   until: number | null;
+  story?: Headline;
 }
 
 const name = (id: FarmId) => PLACES[id].name.toLowerCase();
 const usd = (n: number) => Math.abs(n).toFixed(2);
 const signed = (n: number) => (n < 0 ? "−" : "+") + usd(n);
 const SOON = 30 * 60_000, DAY = 86_400_000;
+
+export const storyNews = (farm: FarmId, h: Headline): NewsItem => ({ id: `n-${h.id}`, kind: "headline", farm, symbol: h.symbol, line: `Chief, word from the ${name(farm)}:`, at: h.at, until: h.at + DAY, story: h });
 
 /** "today" or "tomorrow" on the player's own calendar, until it happens. */
 export function dayWord(at: number, now: number): "today" | "tomorrow" | null {

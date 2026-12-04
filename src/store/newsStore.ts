@@ -5,7 +5,8 @@ import { createStore } from "zustand/vanilla";
 import macroDates from "../../data/macro-dates.json";
 import { track } from "@/analytics/product";
 import { FARM_IDS, type FarmId } from "@/engine/types";
-import { AWAY_MS, awayNews, closeNews, earningsNews, hoursNews, macroNews, type Found, type Left, type NewsItem, type NewsKind } from "@/game/news";
+import { AWAY_MS, awayNews, closeNews, earningsNews, hoursNews, macroNews, storyNews, type Found, type Headline, type Left, type NewsItem, type NewsKind } from "@/game/news";
+import { farmIdOf } from "@/game/farms";
 import { gameStore, marketOf, type GameStore } from "./gameStore";
 import { uiStore } from "./uiStore";
 import { walletStore } from "./walletStore";
@@ -14,9 +15,13 @@ export const NEWS_ON = process.env.NEXT_PUBLIC_NEWS_ENABLED !== "false";
 /** How long a card stays, and the quiet time after it. */
 export const CARD_MS = 12_000;
 export const GAP_MS = 90_000;
+/** Headlines an hour. */
+export const MAX_HEADLINES = 6;
+const POLL_MS = 600_000;
 const FIRST_MS = 8000; // after the page opens
 
 export type NewsSettings = Record<"all" | NewsKind, boolean>;
+const ALL_ON: NewsSettings = { all: true, village: true, calendar: true, headline: true };
 export interface NewsStore {
   card: (NewsItem & { left: number }) | null;
   /** The pointer is on the card: it waits. */
@@ -25,6 +30,8 @@ export interface NewsStore {
   blocked: boolean;
   log: NewsItem[];
   settings: NewsSettings;
+  /** The server has headlines switched on. */
+  headlines: boolean;
 }
 
 const read = <T>(key: string, or: T): T => {
@@ -43,9 +50,11 @@ const save = (key: string, value: unknown) => {
 };
 const SEEN = "bazaar.news.seen", SETTINGS = "bazaar.news.settings", LOG = "bazaar.news.log", LEFT = "bazaar.news.left";
 
-export const newsStore = createStore<NewsStore>()(() => ({ card: null, held: false, blocked: false, log: [], settings: { all: true, village: true, calendar: true } }));
+export const newsStore = createStore<NewsStore>()(() => ({ card: null, held: false, blocked: false, log: [], settings: ALL_ON, headlines: false }));
 export const useNews = <T,>(selector: (s: NewsStore) => T) => useStore(newsStore, selector);
 
+/** When the last headlines were shown. */
+let told: number[] = [];
 let queue: NewsItem[] = [], seen = new Set<string>(), quietUntil = 0;
 
 export function pushNews(item: NewsItem) {
@@ -58,12 +67,12 @@ export function pushNews(item: NewsItem) {
   save(LOG, log);
 }
 
-export function dismissNews(how?: "skipped" | "farm") {
+export function dismissNews(how?: "skipped" | "farm" | "link") {
   const c = newsStore.getState().card;
   if (!c) return;
   quietUntil = Date.now() + GAP_MS;
   newsStore.setState({ card: null, held: false });
-  if (how) track(how === "farm" ? "news_open_farm" : "news_skipped", { kind: c.kind, symbol: c.symbol, farm: c.farm });
+  if (how) track({ farm: "news_open_farm", link: "news_link_opened", skipped: "news_skipped" }[how], { kind: c.kind, symbol: c.symbol, farm: c.farm });
 }
 
 export function setNews(key: keyof NewsSettings, on: boolean) {
@@ -92,13 +101,34 @@ export function stepNews(now: number, blocked: boolean, assigned: GameStore["ass
   }
   if (blocked || now < quietUntil) return;
   // Kinds that are switched off wait in the log, not here.
-  queue = queue.filter((q) => settings.all && settings[q.kind] && (q.until == null || now < q.until) && !(q.kind === "calendar" && q.farm && assigned[q.farm] !== q.symbol));
-  const next = queue.shift();
+  queue = queue.filter((q) => settings.all && settings[q.kind] && (q.until == null || now < q.until) && !(q.kind !== "village" && q.farm && assigned[q.farm] !== q.symbol));
+  // The player's own farms and dates come before the outside world.
+  told = told.filter((t) => now - t < 3_600_000);
+  const next = queue.find((q) => q.kind !== "headline") ?? (told.length < MAX_HEADLINES ? queue[0] : undefined);
   if (!next) return;
+  queue = queue.filter((q) => q !== next);
+  if (next.kind === "headline") told.push(now);
   seen.add(next.id);
   save(SEEN, [...seen].slice(-300));
   newsStore.setState({ card: { ...next, left: CARD_MS } });
   track("news_shown", { kind: next.kind, symbol: next.symbol, farm: next.farm });
+}
+
+/** Headlines for the markets on the farms. They stop at once when the server switches them off. */
+async function readHeadlines() {
+  const { assigned } = gameStore.getState();
+  const res = await fetch(`/api/news?symbols=${FARM_IDS.map((id) => encodeURIComponent(assigned[id])).sort().join(",")}`).catch(() => null);
+  const got = res?.ok ? ((await res.json().catch(() => null)) as { on: boolean; items: Headline[] } | null) : null;
+  if (!got) return;
+  newsStore.setState({ headlines: got.on });
+  if (!got.on) {
+    queue = queue.filter((q) => q.kind !== "headline");
+    if (newsStore.getState().card?.kind === "headline") dismissNews();
+  }
+  for (const h of got.items) {
+    const farm = farmIdOf(gameStore.getState().assigned, h.symbol);
+    if (farm) pushNews(storyNews(farm, h));
+  }
 }
 
 /** For tests. */
@@ -106,7 +136,8 @@ export function resetNews() {
   queue = [];
   seen = new Set();
   quietUntil = 0;
-  newsStore.setState({ card: null, held: false, blocked: false, log: [], settings: { all: true, village: true, calendar: true } });
+  newsStore.setState({ card: null, held: false, blocked: false, log: [], settings: ALL_ON });
+  told = [];
 }
 
 const each = <T>(f: (id: FarmId) => T) => Object.fromEntries(FARM_IDS.map((id) => [id, f(id)])) as Record<FarmId, T>;
@@ -150,7 +181,9 @@ export function startNews(): () => void {
     else back = Date.now();
   };
 
+  let asked = 0, changed = false;
   const off = gameStore.subscribe((s, was) => {
+    if (s.assigned !== was.assigned) changed = true;
     if (s.farms === was.farms) return;
     for (const id of FARM_IDS) {
       const e = s.farms[id].ending;
@@ -174,6 +207,11 @@ export function startNews(): () => void {
   const tick = setInterval(() => {
     const s = gameStore.getState(), now = Date.now();
     settle(s, now);
+    if (!document.hidden && (changed || now - asked > POLL_MS)) {
+      asked = now;
+      changed = false;
+      void readHeadlines();
+    }
     stepNews(now, isBlocked(s), s.assigned);
   }, 1000);
   document.addEventListener("visibilitychange", onVisible);

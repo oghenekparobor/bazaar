@@ -219,7 +219,7 @@ function Labels() {
 
 /** A working farm's result, floating over it. */
 function Result({ id }: { id: FarmId }) {
-  const net = useGameStore((s) => s.farms[id].engine?.position?.netPnl);
+  const net = useGameStore((s) => s.farms[id].engine?.position?.netPnl), good = useGameStore((s) => s.assigned[id]);
   if (net == null) return null;
   return (
     <div data-wx={PLACES[id].x} data-wy={PLACES[id].y} data-oy="-120" data-anchor="bottom" className={`${dot} flex flex-col items-center gap-0.5`}>
@@ -230,34 +230,35 @@ function Result({ id }: { id: FarmId }) {
         {sg(net)} USDC
       </div>
       <div className="md-label whitespace-nowrap text-[11px]" style={{ background: "#161c2e", color: "#fff6e3", padding: "1px 5px" }}>
-        {PLACES[id].produce} · net after costs
+        {good} · profit / loss
       </div>
     </div>
   );
 }
 
-const big = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
-
 /** The farm's signboard: which market is behind it, its price, and the way to change it. */
 function Sign({ id }: { id: FarmId }) {
   const good = useGameStore((s) => s.assigned[id]);
   const tick = useGameStore((s) => s.prices[good]);
-  const oi = useGameStore((s) => s.rates[good]?.openInterest ?? 0);
   const market = useGameStore((s) => marketOf(s, good));
   const now = useNow(30_000), hours = hoursOf(now ? market : undefined, now), f = PLACES[id];
   return (
-    <div data-wx={f.x} data-wy={f.y} data-oy="110" className={`${dot} md-panel flex min-w-[92px] flex-col items-center`} style={{ padding: "3px 8px 5px" }}>
-      <div className="md-label whitespace-nowrap text-[11px] uppercase text-[#5b4a36]">
-        {f.name}
-        {market && market.assetClass !== "crypto" ? ` · ${CLASS_NAME[market.assetClass]}` : ""}
+    <div data-wx={f.x} data-wy={f.y} data-ox="-140" data-oy="-150" data-anchor="bottom" className={`${dot} md-panel flex min-w-[128px] flex-col items-stretch gap-0.5`} style={{ padding: "4px 8px 6px" }}>
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="md-label whitespace-nowrap text-[10px] uppercase text-[#5b4a36]">{f.name}</span>
+        {market && <span className="whitespace-nowrap bg-[#161c2e] px-1 text-[10px] font-semibold text-[#fff6e3]">{CLASS_NAME[market.assetClass]}</span>}
       </div>
-      <div className="whitespace-nowrap text-2xl font-bold leading-none">{good}</div>
-      <div className="whitespace-nowrap text-[15px] font-semibold leading-tight">
-        {tick ? fp(tick.mark) : "…"} <span className="text-xs" style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span>
+      <div className="whitespace-nowrap text-center text-2xl font-bold leading-none">{good}</div>
+      <div className="flex items-baseline justify-center gap-1.5 whitespace-nowrap">
+        <span className="text-[15px] font-bold">{tick ? fp(tick.mark) : "…"}</span>
+        <span className="text-xs font-semibold" style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span>
       </div>
-      {!hours.open && <div className="whitespace-nowrap bg-[#161c2e] px-1.5 text-[11px] font-semibold text-[#f2c14e]">Closed{hours.next ? ` · reopens in ${dur(hours.next - now)}` : ""}</div>}
-      {tick && oi > 0 && <div className="whitespace-nowrap text-[11px] text-[#5b4a36]">Market size: {big(oi * tick.mark)}</div>}
-      <button className="md-btn pointer-events-auto mt-1 min-h-8 px-2.5 text-[12px] font-bold" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
+      {!hours.open && (
+        <div className="whitespace-nowrap bg-[#161c2e] px-1.5 py-0.5 text-center text-[11px] font-semibold text-[#f2c14e]" title="Prices are held within a set range until the market reopens">
+          Closed{hours.next ? ` · reopens in ${dur(hours.next - now)}` : ""}
+        </div>
+      )}
+      <button className="pointer-events-auto mt-0.5 min-h-7 self-center rounded-[7px] border-2 border-[#161c2e] bg-[#8cc3c4] px-3 text-xs font-bold active:translate-y-0.5" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
         Change
       </button>
     </div>

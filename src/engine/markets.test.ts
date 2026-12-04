@@ -5,8 +5,8 @@ const row = (more: Partial<ListedMarket>): ListedMarket => ({ symbol: "X", marke
 
 describe("market list", () => {
   it("reads a stock with hours, closed now", () => {
-    const m = marketInfo(row({ symbol: "NVDA", metadata: { name: "NVIDIA", assetClass: "equities", classifications: ["featured"], calendar: { nextMarketTransitionUtc: "2026-12-07T01:00:00Z" } }, commodityMetadata: { isAfterHours: true } }), { mark_price: 110, prev_day_mark_price: 100 });
-    expect(m).toMatchObject({ name: "NVIDIA", assetClass: "equity", hasHours: true, isOpen: false, nextChangeAt: Date.parse("2026-12-07T01:00:00Z"), closedBoundPct: 0.05 });
+    const m = marketInfo(row({ symbol: "NVDA", metadata: { name: "NVIDIA", assetClass: "equities", classifications: ["featured"], earningsDatesV2: [{ date: "2027-02-24", time: "amc" }], calendar: { nextMarketTransitionUtc: "2026-12-07T01:00:00Z" } }, commodityMetadata: { isAfterHours: true } }), { mark_price: 110, prev_day_mark_price: 100 });
+    expect(m).toMatchObject({ name: "NVIDIA", assetClass: "equity", hasHours: true, isOpen: false, nextChangeAt: Date.parse("2026-12-07T01:00:00Z"), closedBoundPct: 0.05, earnings: [{ at: Date.parse("2027-02-24T21:00:00Z"), hour: "after" }] });
     expect(m!.dayChange).toBeCloseTo(0.1);
   });
 

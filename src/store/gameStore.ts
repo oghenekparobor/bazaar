@@ -351,7 +351,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
       const shortfall = trip.coins - state.marketUsdc;
       if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
       await engine.open({ good, side: trip.side, collateralUsdc: trip.coins, leverage, expectedPrice: prices[good]?.mark });
-      showToast("Through the toll gate", `${f.name} · ${good} ${trip.side} ×${leverage}. Farmhands carry the goods to the storefront.`, "#fff6e3");
+      showToast("Through the toll gate", `${f.name} · ${good} ${trip.side} ×${leverage}. Workers carry the goods to the storefront.`, "#fff6e3");
       // Stop loss and shield chosen on the trade sheet: placed together once the entry price is known.
       const p = engine.getState().position;
       if (p && (trip.stop != null || trip.tp != null)) {
@@ -402,7 +402,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
   addCrew: async (share) => {
     const id = get().focus, engine = engines[id], p = engine?.getState().position;
     if (!engine || !p || engine.getState().busy || get().crew.phase !== "at-farm") return;
-    setFarm(id, { opening: { good: p.good, leverage: 1, at: Date.now() } }); // one farmhand sets off and waits at the gate
+    setFarm(id, { opening: { good: p.good, leverage: 1, at: Date.now() } }); // one worker sets off and waits at the gate
     try {
       await engine.addSize(p.size * share, get().prices[p.good]?.mark);
       const now = engine.getState().position;
@@ -410,7 +410,7 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
       setFarm(id, { crew: { ...get().farms[id].crew, size: crewForLeverage(now.leverage, get().maxLeverage[p.good]) } });
       showToast("Extra crew on the way", `Size up to ${+now.size.toPrecision(4)} ${p.good}, now ×${now.leverage}. The burn-down price moved closer.`, "#fff6e3");
     } catch {
-      /* message is in state.error; the farmhand turns back */
+      /* message is in state.error; the worker turns back */
     } finally {
       setFarm(id, { opening: null });
     }

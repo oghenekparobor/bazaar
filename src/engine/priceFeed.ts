@@ -123,7 +123,8 @@ export class PhoenixPriceFeed implements PriceFeed {
     }
     const [rows, stats] = await Promise.all([this.list.rows, this.stats().catch(() => [])]);
     const by = new Map(stats.map((s) => [s.symbol, s]));
-    return rows.flatMap((m) => marketInfo(m, by.get(m.symbol)) ?? []);
+    const volume = (s: string) => by.get(s)?.day_volume_usd ?? 0;
+    return rows.flatMap((m) => marketInfo(m, by.get(m.symbol)) ?? []).sort((a, b) => volume(b.symbol) - volume(a.symbol));
   }
 
   /** Market settings (leverage tiers, fees, funding interval), cached; failures are not cached. */
@@ -297,6 +298,7 @@ interface StatsRow {
   symbol: string;
   mark_price?: number;
   prev_day_mark_price?: number;
+  day_volume_usd?: number;
   current_funding_rate?: number | string;
   open_interest?: number | string;
 }

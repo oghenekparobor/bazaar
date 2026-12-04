@@ -446,7 +446,7 @@ export class Island {
     this.overlay.querySelectorAll<HTMLElement>("[data-wx]").forEach((el) => {
       if (el.dataset.minor) el.style.visibility = compact ? "hidden" : "visible";
       const q = this.ground(+el.dataset.wx!, +el.dataset.wy!);
-      const sx = c.x + q[0] * c.s, sy = c.y + (q[1] + (+(el.dataset.oy ?? 0) || 0)) * c.s;
+      const sx = c.x + (q[0] + (+(el.dataset.ox ?? 0) || 0)) * c.s, sy = c.y + (q[1] + (+(el.dataset.oy ?? 0) || 0)) * c.s;
       const kk = el.dataset.clamp ? 1 : k, w = el.offsetWidth * kk, h = el.offsetHeight * kk;
       let l = sx - w / 2, t = el.dataset.anchor === "bottom" ? sy - h : sy;
       if (el.dataset.clamp) {

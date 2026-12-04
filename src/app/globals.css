@@ -141,3 +141,10 @@ body {
 @keyframes wp-bull { to { background-position-x: -1024px; } }
 @keyframes wp-fire { to { background-position-x: -280px; } }
 @media (prefers-reduced-motion: reduce) { .wp i { animation: none !important; } }
+
+/* The Chief's news: the messenger walks on the spot and the scroll unrolls. */
+@keyframes messenger { to { background-position-x: -960px; } }
+@keyframes unroll { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.messenger { animation: messenger 0.84s steps(6) infinite; }
+.unroll { animation: unroll 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .messenger, .unroll { animation: none; } }

@@ -16,6 +16,7 @@ import { showToast, uiStore, useUi } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { availableCoins, openLoad, openPicker, pickFarm, startTrade } from "./actions";
 import { CLASS_NAME, PackUpAll, farmState, useFarmOf, useNow, useOnFarms } from "./farms";
+import { NewsSettingsPanel } from "./News";
 import { Picker, usePickerTitle } from "./Picker";
 import { PriceChart, TimeframePicker } from "../Chart";
 import { PRIVY_APP_ID, walletStore } from "@/store/walletStore";
@@ -56,6 +57,12 @@ export function SheetHost() {
         {sheet === "toll" && <TollSheet />}
         {sheet === "settings" && <SettingsSheet />}
         {sheet === "picker" && <PickerSheet />}
+        {sheet === "news" && (
+          <>
+            <Head title="The Chief's news" sub="read only · it never touches a trade" />
+            <NewsSettingsPanel />
+          </>
+        )}
       </div>
     </>
   );
@@ -91,7 +98,7 @@ function Field({ name, term, children }: { name: string; term: string; children:
 function PickerSheet() {
   return (
     <>
-      <Head title={usePickerTitle()} sub="which market this farm trades" />
+      <Head {...usePickerTitle()} />
       <Picker key={useUi((s) => s.pickFor)} />
     </>
   );
@@ -136,7 +143,7 @@ function TradeSheet() {
 
   return (
     <>
-      <Head swatch={f.colour} title={f.name} sub={<>{good} market · {mark ? fp(mark) : "…"} <span style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span></>} />
+      <Head swatch={f.colour} title={<>{good} <span className="text-sm font-medium text-[#5b4a36]">{f.name}</span></>} sub={<>{market?.name ?? good} · {mark ? fp(mark) : "…"} <span style={{ color: dark(tick?.change60s ?? 0) }}>{tick ? pc(tick.change60s) : ""}</span></>} />
       <div className="flex flex-col gap-3.5 px-3.5 pb-4 pt-3">
         <div className="border-[3px] border-[#161c2e] bg-[#fff6e3] p-1.5">
           <PriceChart good={good} compact />
@@ -203,21 +210,21 @@ function TradeSheet() {
             </button>
           )}
         </Field>
-        <Field name="Crew" term="leverage">
+        <Field name="Crew" term={`leverage · up to ${levels[2]}x on ${good}`}>
           <div className="grid grid-cols-3 gap-1.5">
             {levels.map((v, i) => {
               const n = i + 1;
               return (
                 <button key={v} {...seg(trip.lev === v)} disabled={i > 0 && v === levels[i - 1]} onClick={() => setTrip({ lev: v })} className="md-seg flex min-h-[52px] flex-col items-center justify-center leading-tight">
-                  <span className="text-[17px] font-bold">×{v}</span>
-                  <span className="text-[12px] opacity-80">
-                    {n} farmhand{n > 1 ? "s" : ""}
+                  <span className="text-[15px] font-bold">
+                    {n} worker{n > 1 ? "s" : ""}
                   </span>
+                  <span className="text-[12px] opacity-80">({v}x)</span>
                 </button>
               );
             })}
           </div>
-          <span className="text-xs text-[#5f5140]">{good} allows up to ×{levels[2]} here. A bigger crew moves faster, burns down sooner and meets more bandits on the road.</span>
+          <span className="text-xs text-[#5f5140]">A bigger crew means more leverage: the farm burns down sooner. Crew sizes follow the market on this sign, so 3 workers is not the same risk on every farm.</span>
         </Field>
         <Field name={`Station ${guardsAre.toLowerCase()}`} term="stop-loss">
           <Steps steps={STOP_PRESETS} value={trip.stop} sign="" onPick={(stop) => setTrip({ stop })} />
@@ -254,7 +261,7 @@ function TradeSheet() {
         >
           <span className="text-xl font-bold">Start harvest · {fu(coins)}</span>
           <span className="text-[12px] opacity-90">
-            open position · {crewOf(lev, maxLev)} farmhand{crewOf(lev, maxLev) > 1 ? "s" : ""} · ×{lev}
+            open position · {crewOf(lev, maxLev)} worker{crewOf(lev, maxLev) > 1 ? "s" : ""} · ×{lev}
           </span>
         </TapButton>
       </div>
@@ -687,6 +694,7 @@ const GLOSS: [string, string, string][] = [
   ["Load coins", "Deposit / withdraw", "Move USDC between home and the market chest."],
   ["Farm", "Market", "Three farms, each trading one market with its own coins. All three can work at once. If one burns down, only its coins are lost."],
   ["Change the sign", "Choose the market", "Any idle farm can trade any Phoenix market: crypto, stocks, ETFs, commodities or FX. Tap Change on its sign. It is free."],
+  ["The Chief's news", "News", "A messenger brings short reports: results you missed, market hours, company reports and kingdom dates. Read only. It never opens or closes a trade."],
   ["Closed", "Market hours", "Stocks, ETFs, commodities and FX keep hours. When a market is shut the farm shows a lantern, and its price is held within a set range until it reopens. Crypto never closes."],
   ["Fill crates", "Long", "You profit when the price goes up."],
   ["Empty crates", "Short", "You profit when the price goes down."],
@@ -705,7 +713,7 @@ const GLOSS: [string, string, string][] = [
   ["Wind", "Volatility", "How much the price is moving compared with a normal day. Each farm's flag shows it: limp when calm, straight out in strong wind, torn in a gale. Strong wind can carry the price to your burn-down sooner. It does not tell you which way the price will go."],
   ["Stampede", "Sudden price move", "The price moved unusually far within a minute. Buyers run to the storefront when it jumps and away when it drops. The banner is green when the move helps your trade and red when it hurts."],
   ["Bears", "Liquidation risk", "As the price moves against you, bears leave the forest. A quarter of the way, one prowls. Halfway, they reach the fence and light fires. Three quarters, the farm is ablaze. At the burn-down price the farm burns down and the load is lost. On an empty-crates (short) trade, bulls attack and bears guard."],
-  ["Storefront", "Your positions", "Each farm has its own counter here. Farmhands carry its goods to it. Customers buy faster while you are in profit."],
+  ["Storefront", "Your positions", "Each farm has its own counter here. Workers carry its goods to it. Customers buy faster while you are in profit."],
   ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest. With two or more farms working, Pack up all closes them in turn."],
   ["Lookout", "Price charts", "Tap the tower for a large chart of any market, from 1-minute to 1-day candles."],
   ["The World", "Other traders", "Visit real open positions on Phoenix. You can copy a trader's market and side, then set your own coins and leverage."],

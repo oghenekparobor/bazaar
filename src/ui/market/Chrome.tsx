@@ -132,20 +132,16 @@ function Purse() {
         {balance("out", "Coins at home", engine.walletUsdc, "wallet")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
         {balance("in", "Coins at market", engine.marketUsdc, "trading balance")}
-        {on.n > 0 && (
-          <>
-            <div className="w-[3px] bg-[#161c2e] opacity-15" />
-            <button className="flex min-w-0 flex-col items-start text-left" onClick={() => uiStore.getState().open("shop")}>
-              <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins on farms</span>
-              <span className="whitespace-nowrap text-lg font-bold leading-tight">
-                {fu(on.coins)} <span className="text-[12px] font-medium">at risk</span>
-              </span>
-              <span className="whitespace-nowrap text-[12px] font-semibold" style={{ color: dark(on.net) }}>
-                {sg(on.net)} net · {on.n} working
-              </span>
-            </button>
-          </>
-        )}
+        <div className="w-[3px] bg-[#161c2e] opacity-15" />
+        <button className="flex min-w-0 flex-col items-start text-left" onClick={() => uiStore.getState().open("shop")}>
+          <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins on farms</span>
+          <span className="whitespace-nowrap text-lg font-bold leading-tight">
+            {fu(on.coins)} <span className="text-[12px] font-medium">USDC</span>
+          </span>
+          <span className="whitespace-nowrap text-[12px] font-semibold" style={{ color: on.n ? dark(on.net) : "#5f5140" }}>
+            {on.n ? `${sg(on.net)} net · ${on.n} working` : "none working"}
+          </span>
+        </button>
       </div>
       {narrow && (
         <button onClick={toggle} aria-expanded aria-label="Hide my coins" className="md-btn flex h-11 w-11 flex-none items-center justify-center">
@@ -192,15 +188,19 @@ export function CameraButtons() {
       <button className={`${b} text-[22px]`} title="Rotate right (E)" onClick={() => islandRef.current?.rotBy(0.35)}>
         ⟳
       </button>
+      <button className="md-btn-gold h-11 w-11 text-[11px] font-bold" title="Town hall: all your records" onClick={() => uiStore.setState({ hall: true, sheet: null })}>
+        Rec
+      </button>
+      <button className="md-panel h-11 w-11 cursor-pointer text-[11px] font-bold" title="The Chief's news" onClick={() => uiStore.getState().open("news")}>
+        News
+      </button>
+      {/* Wide screens have the signpost on the island in view. */}
+      <Link href="/world" className={`${b} !text-[11px] min-[720px]:!hidden`} title="The World: visit real traders">
+        World
+      </Link>
       <button className={`${b} text-xl`} title="How it works" onClick={() => uiStore.getState().open("help")}>
         ?
       </button>
-      <button className={`${b} !text-[11px]`} title="Town hall: all your records" onClick={() => uiStore.setState({ hall: true, sheet: null })}>
-        Rec
-      </button>
-      <Link href="/world" className={`${b} !text-[11px]`} title="The World: visit real traders">
-        World
-      </Link>
     </div>
   );
 }

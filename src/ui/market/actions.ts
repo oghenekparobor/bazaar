@@ -29,7 +29,7 @@ export function pickFarm(id: FarmId) {
   s.selectGood(good);
   const avail = availableCoins();
   // Default load: a quarter of what is available (at least 1, never more than there is).
-  // Crew sizes follow the market: a leverage it does not offer goes back to one farmhand.
+  // Crew sizes follow the market: a leverage it does not offer goes back to one worker.
   const steps = crewLeverage(s.maxLeverage[good] ?? 20), lev = steps.includes(s.trip.lev) ? s.trip.lev : steps[0];
   s.setTrip({ lev, coins: Math.min(avail, Math.max(1, Math.floor(avail * 0.25 * 100) / 100)) });
   uiStore.setState({ sheet: "trade" });

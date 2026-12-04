@@ -361,7 +361,7 @@ export const deskRoad = (id: FarmId) => [
   [COUNTER[id][0] * 4 + 50, 1160],
 ];
 
-/** Harvest routes per farm, island units: farmer crop -> pile, farmhands pile -> storefront. */
+/** Harvest routes per farm, island units: farmer crop -> pile, workers pile -> storefront. */
 export const FLOW: Record<
   FarmId,
   { crop: number[]; via?: number[][]; pile: number[]; route: number[][] }

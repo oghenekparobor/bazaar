@@ -32,6 +32,8 @@ export interface MarketInfo {
   mark: number | null;
   /** Change since a day ago, as a share. */
   dayChange: number | null;
+  /** When the company reports its results, and whether before or after the trading day. */
+  earnings?: { at: number; hour: "before" | "after" | null }[];
 }
 
 export interface Position {

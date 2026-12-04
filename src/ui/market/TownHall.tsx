@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { track } from "@/analytics/product";
 import type { FarmId } from "@/engine/types";
+import { NewsLog } from "./News";
 import { PLACES, farmOf } from "@/game/farms";
 import { crewForLeverage, defenderOf, herd } from "@/game/mapping";
 import { PaperRecords } from "@/records/paper";
@@ -27,6 +28,7 @@ const TABS = [
   ["coins", "Coins", "Where did my coins go in and out?"],
   ["burns", "Burn-downs", "When was I liquidated?"],
   ["totals", "Totals", "How am I doing overall?"],
+  ["news", "Messenger's log", "What has the messenger told me?"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -148,13 +150,13 @@ const coins: Table<CoinRow> = {
   cells: (c) => [when(c.at), { t: COIN[c.kind] }, money(c.usdc, sg(c.usdc), dark(c.usdc), true), money(c.balanceUsdc, fu(c.balanceUsdc ?? 0))],
 };
 
-const TABLES = { trades, orders, costs, coins, burns } as unknown as Record<Exclude<Tab, "now" | "totals">, Table<Row>>;
+const TABLES = { trades, orders, costs, coins, burns } as unknown as Record<Exclude<Tab, "now" | "totals" | "news">, Table<Row>>;
 
 export default function TownHall() {
   const mode = useGameStore((s) => s.mode);
   const address = useGameStore((s) => s.walletAddress);
   const [book, setBook] = useState<Book>(mode);
-  const [tab, setTab] = useState<Tab>("trades");
+  const [tab, setTab] = useState<Tab>(() => (uiStore.getState().hall === "news" ? "news" : "trades"));
   const records = useMemo<Records | null>(() => (book === "paper" ? new PaperRecords() : address ? new PhoenixRecords(address) : null), [book, address]);
   const close = () => uiStore.setState({ hall: false });
   useEffect(() => {
@@ -194,7 +196,9 @@ export default function TownHall() {
         </nav>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-5 pt-3">
           <p className="text-sm text-[#4e4232]">{TABS.find((t) => t[0] === tab)![2]}</p>
-          {tab === "now" ? (
+          {tab === "news" ? (
+            <NewsLog />
+          ) : tab === "now" ? (
             <NowTab book={book} />
           ) : !records ? (
             <Box>Connect a wallet to read its Live book.</Box>

@@ -64,7 +64,7 @@ describe("cash stack", () => {
 });
 
 describe("crew size", () => {
-  it("is 1 farmhand below 5x, 2 from 5x and 3 at 20x", () => {
+  it("is 1 worker below 5x, 2 from 5x and 3 at 20x", () => {
     expect([1, 2, 5, 10].map((x) => crewForLeverage(x))).toEqual([1, 1, 2, 2]);
   });
   it("follows the leverage actually used when a market caps it", () => {

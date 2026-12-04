@@ -13,7 +13,7 @@ import { useWorld } from "@/store/worldStore";
 import { openGuard } from "./actions";
 import { Chevron, useNarrow } from "./Chrome";
 import { fa, fp, fu, lite, pc, sg, sgs, short } from "./format";
-import { FarmChips, PackUpAll, useFarmOf, useNow, useOnFarms } from "./farms";
+import { FarmChips, IdleChips, useFarmOf, useNow, useOnFarms } from "./farms";
 import { useRainLine } from "./liquidity";
 import { crowdReason, useWindLine } from "./weather";
 
@@ -127,7 +127,7 @@ function GuardButtons({ v, className }: { v: V; className: string }) {
         <span className="text-[12px]">{v.shield}</span>
         <span className="text-[11px] opacity-75">take-profit</span>
       </button>
-      <button className={`md-btn ${className}`} disabled={v.locked} onClick={() => openGuard("fence")}>
+      <button className={`md-btn-gold ${className}`} disabled={v.locked} onClick={() => openGuard("fence")}>
         <span className="whitespace-nowrap text-sm font-bold">Build fence</span>
         <span className="text-[12px]">{v.fence}</span>
         <span className="text-[11px] opacity-75">margin</span>
@@ -164,7 +164,8 @@ function Fold({ open, className, children }: { open: boolean; className?: string
 
 function LedgerWide({ v }: { v: V }) {
   const folded = useUi((s) => s.folded);
-  const col = "flex flex-col gap-px";
+  const col = "flex min-w-0 flex-col gap-px";
+  const wideBtn = "flex min-h-[50px] flex-wrap content-center items-baseline justify-center gap-x-1.5 px-2 pb-1 leading-tight";
   return (
     <div className="pointer-events-none absolute bottom-3 left-[68px] right-3 z-[2] flex justify-center">
       <div data-hudb="1" className="pointer-events-auto flex w-full max-w-[1160px] flex-wrap items-center text-[#fff6e3]" style={{ background: "#161c2e", border: "3px solid #161c2e", borderRadius: 14, boxShadow: "0 6px 0 rgba(0,0,0,.25)" }}>
@@ -191,62 +192,46 @@ function LedgerWide({ v }: { v: V }) {
           </button>
         </div>
         <Fold open={!folded} className="flex-[1_1_100%]">
-          <div className="flex flex-wrap items-center border-t-2 border-[#26304a]">
-            <div className="flex min-w-0 flex-1 flex-col gap-3.5 px-4 py-3.5">
-              <div className="flex flex-wrap items-start gap-x-7 gap-y-3">
-              <div className={col}>
-                <span className={label}>Farm</span>
-                <span className="flex items-center gap-1.5 text-[17px] font-semibold">
-                  <span className="h-2.5 w-2.5" style={{ background: v.f.colour }} />
-                  {v.f.produce} · {v.p.good}
-                </span>
-                <span className={sub}>market</span>
-              </div>
-              <div className={col}>
-                <span className={label}>Crates · crew</span>
-                <span className="whitespace-nowrap text-[17px] font-semibold">
-                  {v.crates} ×{v.p.leverage}
-                </span>
-                <span className={sub}>
-                  {v.p.side} · {fu(v.p.collateralUsdc)} loaded
-                </span>
-              </div>
-              <div className={col}>
-                <span className={label}>Now · mark</span>
-                <span className="whitespace-nowrap text-[17px] font-semibold">{fp(v.p.markPrice)}</span>
-                <span className={sub}>entry {fp(v.p.entryPrice)}</span>
-              </div>
-              <div className={col}>
-                <span className={label}>Takings</span>
-                <span className="whitespace-nowrap text-[26px] font-bold leading-none" style={{ color: lite(v.p.netPnl) }}>
-                  {v.pnl}
-                </span>
-                <Costs v={v} />
-              </div>
-              </div>
-              <div className="flex flex-wrap items-start gap-x-7 gap-y-3 border-t-2 border-[#26304a] pt-3.5">
-              <div className={col}>
-                <span className={label}>Rent · funding</span>
-                <span className="whitespace-nowrap text-base font-semibold">{v.rent}</span>
-                <span className={sub}>{v.rentSub}</span>
-              </div>
-              <div className="flex min-w-[200px] flex-col gap-[3px]">
-                <span className={label}>Danger · liquidation</span>
-                <span className="text-[15px] font-semibold leading-tight">{v.danger}</span>
-                <RiskBar v={v} />
-                <span className={sub}>
-                  {v.burn} · <Guarded v={v} />
-                </span>
-              </div>
-              <span className="flex-[1_1_100%] text-[13px] leading-snug">
-                {v.rain} {v.wind}
+          <div className="grid grid-cols-[1.1fr_1fr_1.5fr_1.3fr_1.6fr] items-start gap-x-[18px] border-t-2 border-[#26304a] px-4 pb-1 pt-2.5">
+            <div className={col}>
+              <span className={label}>Crates · crew</span>
+              <span className="whitespace-nowrap text-[17px] font-semibold">
+                {v.crates} ×{v.p.leverage}
               </span>
-              </div>
+              <span className={sub}>
+                {v.p.side} · {v.load}
+              </span>
             </div>
-            <div className="flex items-stretch gap-2 p-2.5">
-              <GuardButtons v={v} className="flex min-h-[70px] min-w-[104px] flex-col items-center justify-center px-2 pb-1.5 leading-tight" />
-              <PackUp v={v} className="flex min-h-[70px] min-w-28 flex-col items-center justify-center leading-tight" />
+            <div className={col}>
+              <span className={label}>Now · mark</span>
+              <span className="whitespace-nowrap text-[17px] font-semibold">{fp(v.p.markPrice)}</span>
+              <span className={sub}>entry {fp(v.p.entryPrice)}</span>
             </div>
+            <div className={col}>
+              <span className={label}>Takings</span>
+              <span className="whitespace-nowrap text-[26px] font-bold leading-none" style={{ color: lite(v.p.netPnl) }}>
+                {v.pnl}
+              </span>
+              <Costs v={v} />
+            </div>
+            <div className={col}>
+              <span className={label}>Rent · funding</span>
+              <span className="whitespace-nowrap text-base font-semibold">{v.rent}</span>
+              <span className={sub}>{v.rentSub}</span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-[3px]">
+              <span className={label}>Burn-down in</span>
+              <span className="text-[15px] font-semibold leading-tight">{v.danger}</span>
+              <RiskBar v={v} />
+              <span className={sub}>{v.burn}</span>
+            </div>
+          </div>
+          <p className="px-4 pb-1 text-[12px] leading-snug text-[#a3afc4]">
+            {v.rain} {v.wind}
+          </p>
+          <div className="grid grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.2fr)] gap-2 px-2.5 pb-2.5 pt-1.5">
+            <GuardButtons v={v} className={wideBtn} />
+            <PackUp v={v} className={wideBtn} />
           </div>
         </Fold>
       </div>
@@ -362,8 +347,7 @@ function FarmBoard({ narrow }: { narrow: boolean }) {
             <span className="text-xs text-[#b8c4d6]">to open a trade</span>
           </div>
         )}
-        <FarmChips compact={narrow} />
-        <PackUpAll className="flex min-h-12 flex-none flex-col items-center justify-center px-3 leading-tight" />
+        <IdleChips />
       </div>
     </div>
   );

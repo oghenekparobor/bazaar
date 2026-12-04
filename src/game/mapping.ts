@@ -75,7 +75,7 @@ export type CashTone = "profit" | "loss" | "even";
 export const cashTone = (unrealizedPnl: number): CashTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
 
-// --- crew: a farmer at the farm, plus farmhands carrying to the storefront: 1 below 5x, 2 from 5x, 3 at 20x (Market Day v11) ---
+// --- crew: a farmer at the farm, plus workers carrying to the storefront: 1 below 5x, 2 from 5x, 3 at 20x (Market Day v11) ---
 
 export type CrewSize = 1 | 2 | 3;
 
@@ -87,7 +87,7 @@ export const crewForLeverage = (leverage: number, marketMax?: number): CrewSize 
 export interface FarmView {
   good: Good;
   side: Side;
-  /** Farmhands carrying goods to the storefront: 1 to 3 (from leverage). */
+  /** Workers carrying goods to the storefront: 1 to 3 (from leverage). */
   crew: CrewSize;
   leverage: number;
   crowd: { count: number; mood: CrowdMood };
@@ -124,5 +124,5 @@ export function deriveFarmView(position: Position | null, change60s: number, mar
   };
 }
 
-/** "1 farmhand", "2 farmhands". */
-export const crewLabel = (n: CrewSize) => `${n} farmhand${n === 1 ? "" : "s"}`;
+/** "1 worker", "2 workers". */
+export const crewLabel = (n: CrewSize) => `${n} worker${n === 1 ? "" : "s"}`;

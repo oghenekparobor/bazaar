@@ -147,12 +147,12 @@ The seven steps from Update 1 stand, each with a smaller scope. Each is one prom
 
 If only part fits before the deadline: U2, U3 and U6 in Paper with the three default assets, then U7 with crypto and stocks only in the picker. If isolated trades are not working in Live in time, Live stays at one trade at a time and the game says so, as Update 1 already allows.
 
-- [ ] U1 Phoenix facts
-- [ ] U2 Types and maths (with C1)
-- [ ] U3 Paper engine
+- [x] U1 Phoenix facts
+- [x] U2 Types and maths (with C1)
+- [x] U3 Paper engine
 - [ ] U4 Live engine
-- [ ] U5 Design (with C2)
-- [ ] U6 Scene and HUD
+- [x] U5 Design (with C2)
+- [x] U6 Scene and HUD
 - [ ] U7 Assets
 
 ## Part B: the Chief's news
@@ -395,9 +395,9 @@ Eight steps. N1 to N3 need no keys and no database, so they can ship before the 
 
 Later, each behind its own switch and each after its own test: publisher RSS for SOL and ETH, CoinGecko news, and the real-time worker.
 
-- [ ] N1 The card and its queue
-- [ ] N2 Village reports
-- [ ] N3 Market hours and macro dates
+- [x] N1 The card and its queue
+- [x] N2 Village reports
+- [x] N3 Market hours and macro dates
 - [ ] N4 Tables and the news endpoint
 - [ ] N5 Headline cards
 - [ ] N6 Earnings dates

@@ -6,7 +6,7 @@ import type { AssetClass, MarketInfo } from "./types";
 export interface ListedMarket {
   symbol: string;
   marketStatus?: string;
-  metadata?: { name?: string | null; assetClass?: string | null; classifications?: string[]; calendar?: { nextMarketTransitionUtc?: string | null } | null };
+  metadata?: { name?: string | null; assetClass?: string | null; classifications?: string[]; earningsDatesV2?: { date: string; time?: string | null }[]; calendar?: { nextMarketTransitionUtc?: string | null } | null };
   /** Present on every market that follows an outside market. */
   commodityMetadata?: { isAfterHours?: boolean } | null;
   leverageTiers?: { maxLeverage?: number }[];
@@ -41,6 +41,11 @@ export function marketInfo(m: ListedMarket, stats?: { mark_price?: number; prev_
     closedBoundPct: hasHours ? 1 / maxLeverage : null,
     mark: mark && mark > 0 ? mark : null,
     dayChange: mark && day ? mark / day - 1 : null,
+    earnings: (m.metadata?.earningsDatesV2 ?? []).flatMap((e) => {
+      // Phoenix gives a New York date and "bmo" (before the market opens) or "amc" (after it closes).
+      const hour = e.time === "bmo" ? "before" : e.time === "amc" ? "after" : null, at = Date.parse(`${e.date}T${hour === "before" ? 13 : hour === "after" ? 21 : 17}:00:00Z`);
+      return Number.isFinite(at) ? [{ at, hour } as const] : [];
+    }),
   };
 }
 

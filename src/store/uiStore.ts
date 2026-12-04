@@ -4,7 +4,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { FarmId, Timeframe } from "@/engine/types";
 
-export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | "toll" | "settings" | "picker" | null;
+export type Sheet = "trade" | "load" | "guard" | "stalls" | "shop" | "help" | "wallet" | "toll" | "settings" | "picker" | "news" | null;
 
 export interface Toast {
   title: string;
@@ -21,8 +21,8 @@ export interface UiStore {
   guard: "stop" | "tp" | "fence" | "crew";
   /** The farm the market picker is for. */
   pickFor: FarmId;
-  /** The Town hall (all records) is open. */
-  hall: boolean;
+  /** The Town hall (all records) is open, on the messenger's log when "news". */
+  hall: boolean | "news";
   /** Phones: the coins panel is open (otherwise a floating button). */
   purse: boolean;
   /** Phones: ledger folded out. */

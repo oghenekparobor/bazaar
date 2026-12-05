@@ -117,29 +117,42 @@ function Purse() {
         </button>
       </div>
     );
+  const figure = "whitespace-nowrap text-base font-bold leading-tight min-[720px]:text-lg";
+  const unit = "text-[11px] font-medium min-[720px]:text-[12px]";
   const balance = (dir: "in" | "out", name: string, usdc: number, term: string) => (
     <button className="flex min-w-0 flex-col items-start text-left" onClick={() => openLoad(dir)}>
-      <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">{name}</span>
-      <span className="whitespace-nowrap text-lg font-bold leading-tight">
-        {fu(usdc)} <span className="text-[12px] font-medium">USDC</span>
+      <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36] min-[720px]:text-[11px]">{name}</span>
+      <span className={figure}>
+        {fu(usdc)} <span className={unit}>USDC</span>
       </span>
-      <span className="text-[12px] text-[#5f5140]">{term}</span>
+      <span className="text-[12px] leading-tight text-[#5f5140]">{term}</span>
     </button>
   );
   return (
     <div className="md-panel pointer-events-auto order-3 flex min-w-0 flex-[1_1_100%] flex-wrap items-center justify-between gap-x-3 gap-y-2 p-2 pl-3 min-[720px]:order-none min-[720px]:flex-[0_1_auto] min-[720px]:flex-nowrap min-[720px]:py-1 min-[720px]:pr-1">
-      <div className="flex min-w-0 gap-4">
+      <div className="flex min-w-0 gap-2 min-[720px]:gap-4">
         {balance("out", "Coins at home", engine.walletUsdc, "wallet")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
         {balance("in", "Coins at market", engine.marketUsdc, "trading balance")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
         <button className="flex min-w-0 flex-col items-start text-left" onClick={() => uiStore.getState().open("shop")}>
-          <span className="md-label whitespace-nowrap text-[11px] text-[#5b4a36]">Coins on farms</span>
-          <span className="whitespace-nowrap text-lg font-bold leading-tight">
-            {fu(on.coins)} <span className="text-[12px] font-medium">USDC</span>
+          <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36] min-[720px]:text-[11px]">Coins on farms</span>
+          <span className={figure}>
+            {fu(on.coins)} <span className={unit}>USDC</span>
           </span>
-          <span className="whitespace-nowrap text-[12px] font-semibold" style={{ color: on.n ? dark(on.net) : "#5f5140" }}>
-            {on.n ? `${sg(on.net)} net · ${on.n} working` : "none working"}
+          {/* Phones: the net and the count on two lines, so the row fits. */}
+          <span className="flex flex-col text-[12px] font-semibold leading-tight min-[720px]:flex-row min-[720px]:gap-1 min-[720px]:whitespace-nowrap" style={{ color: on.n ? dark(on.net) : "#5f5140" }}>
+            {on.n ? (
+              <>
+                <span className="whitespace-nowrap">{sg(on.net)} net</span>
+                <span className="whitespace-nowrap">
+                  <span className="hidden min-[720px]:inline">· </span>
+                  {on.n} working
+                </span>
+              </>
+            ) : (
+              "none working"
+            )}
           </span>
         </button>
       </div>

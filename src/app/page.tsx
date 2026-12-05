@@ -10,6 +10,7 @@ import { LiveWarning } from "@/ui/LiveWarning";
 import { landCopyWhenReady } from "@/ui/market/actions";
 import { CameraButtons, LiveFrame, StampedeBanner, StatusLines, ToastLine, TopBar } from "@/ui/market/Chrome";
 import { Intro } from "@/ui/market/Intro";
+import { WhatsNew } from "@/ui/market/WhatsNew";
 import { IslandView } from "@/ui/market/IslandView";
 import { NewsCard } from "@/ui/market/News";
 import { BottomHud } from "@/ui/market/Ledger";
@@ -70,6 +71,7 @@ export default function Home() {
         <Notices home />
         <NewsCard />
         <Intro />
+        <WhatsNew />
       </main>
     </WalletProviders>
   );

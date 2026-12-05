@@ -680,8 +680,10 @@ function attach(id: FarmId, next: TradingEngine) {
   enginesOff.push(
     next.subscribe((s) => {
       onEngineState(id, s);
-      // A trade already open when the game starts is the one to show.
-      if (first && s.position && !gameStore.getState().engine?.position) gameStore.getState().focusFarm(id);
+      // A trade already open when the game starts is the one to show, unless the player already chose a farm
+      // (a copy from the World lands on another farm before this engine has loaded: taking focus would empty its sheet).
+      const g = gameStore.getState();
+      if (first && s.position && !g.engine?.position && !g.selectedGood && !worldStore.getState().draft) g.focusFarm(id);
       if (s.ready) first = false;
       syncSetup();
     }),

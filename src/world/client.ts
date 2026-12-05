@@ -68,12 +68,12 @@ export async function getOpenTrades(authority: string): Promise<OpenTrade[]> {
     get<{ data: SummaryJson[] }>(`${API}/v1/users/${authority}/positions?traderPdaIndex=0&status=open&limit=50`).catch(() => ({ data: [] })),
   ]);
   return state.snapshot.subaccounts.flatMap((s) => {
-    const rows = s.positions ?? [], gross = Object.values(s.margin?.positions ?? {}).reduce((n, m) => n + Number(m.positionValue.ui), 0);
+    const rows = s.positions ?? [], gross = Object.values(s.margin?.positions ?? {}).reduce((n, m) => n + Math.abs(Number(m.positionValue.ui)), 0);
     const equity = Number(s.margin?.effectiveCollateral.ui ?? 0), maint = Number(s.margin?.maintenanceMargin.ui ?? 0);
     return rows.flatMap((p) => {
       const lots = Number(p.basePositionLots), m = s.margin?.positions[p.symbol], mine = open.data.find((o) => o.subaccountIndex === s.subaccountIndex && o.marketSymbol === p.symbol);
       if (!lots || !m || !mine || !isGood(p.symbol)) return [];
-      const side: Side = lots > 0 ? "long" : "short", size = Number(mine.entrySize) - Number(mine.exitSize), notional = Number(m.positionValue.ui), entry = Number(p.entryPriceUsd);
+      const side: Side = lots > 0 ? "long" : "short", size = Number(mine.entrySize) - Number(mine.exitSize), notional = Math.abs(Number(m.positionValue.ui)) /* Phoenix signs it: negative for a short */, entry = Number(p.entryPriceUsd);
       if (!(size > 0) || !(notional > 0) || !(entry > 0)) return [];
       const mark = notional / size, liq = Number(m.liquidationPrice?.ui ?? 0), usdPerTick = entry / Number(p.entryPriceTicks);
       const line = (t?: Trigger[]) => {

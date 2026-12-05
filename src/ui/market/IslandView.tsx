@@ -241,6 +241,8 @@ function Sign({ id }: { id: FarmId }) {
   const good = useGameStore((s) => s.assigned[id]);
   const tick = useGameStore((s) => s.prices[good]);
   const market = useGameStore((s) => marketOf(s, good));
+  // A farm with a trade running, or one being opened, keeps its market: no Change button.
+  const active = useGameStore((s) => !!(s.farms[id].engine?.position || s.farms[id].opening));
   const now = useNow(30_000), hours = hoursOf(now ? market : undefined, now), f = PLACES[id];
   return (
     <div data-wx={f.x} data-wy={f.y} data-ox="-140" data-oy="-150" data-anchor="bottom" className={`${dot} md-panel flex min-w-[128px] flex-col items-stretch gap-0.5`} style={{ padding: "4px 8px 6px" }}>
@@ -258,9 +260,11 @@ function Sign({ id }: { id: FarmId }) {
           Closed{hours.next ? ` · reopens in ${dur(hours.next - now)}` : ""}
         </div>
       )}
-      <button className="pointer-events-auto mt-0.5 min-h-7 self-center rounded-[7px] border-2 border-[#161c2e] bg-[#8cc3c4] px-3 text-xs font-bold active:translate-y-0.5" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
-        Change
-      </button>
+      {!active && (
+        <button className="pointer-events-auto mt-0.5 min-h-7 self-center rounded-[7px] border-2 border-[#161c2e] bg-[#8cc3c4] px-3 text-xs font-bold active:translate-y-0.5" aria-label={`Change the ${f.name.toLowerCase()}'s market`} onClick={() => openPicker(id)}>
+          Change
+        </button>
+      )}
     </div>
   );
 }

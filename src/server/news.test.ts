@@ -3,7 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssetClass } from "@/engine/types";
 import type { Db } from "./db";
-import { coinsIn, headlines, refreshWatched, tidy } from "./news";
+import { coinsIn, headlines, mentions, namesOf, refreshWatched, tidy } from "./news";
 
 const pg = new PGlite(), db = pg as unknown as Db, schema = readFileSync("db/schema.sql", "utf8");
 const kinds = new Map<string, AssetClass>([["NVDA", "equity"], ["BTC", "crypto"], ["SOL", "crypto"], ["GOLD", "commodity"]]);
@@ -88,6 +88,21 @@ describe("headlines", () => {
     fetch.mockClear().mockImplementation(async () => json([]));
     await refreshWatched(db, more);
     expect(fetch.mock.calls.filter(([u]) => u.includes("finnhub")).map(([u]) => new URL(u).searchParams.get("symbol"))).toEqual(["MSFT"]);
+  });
+
+  it("keeps company news only when it names the company", async () => {
+    const ant = namesOf("ANT", "Anthropic");
+    expect(mentions("Anthropic Overtakes Tesla, Hitting $1.7 Trillion Market Cap", "ANT", ant)).toBe(true);
+    expect(mentions("AI and Quantum Are on a Collision Course. Anthropic’s research highlights the risks", "ANT", ant)).toBe(true);
+    expect(mentions("Bitcoin dives below $50K for first time in two years", "ANT", ant)).toBe(false);
+    expect(mentions("Tesla’s Annual Meeting Proved It Needs a SpaceX Bailout", "ANT", ant)).toBe(false);
+    expect(mentions("A giant leap for ants", "ANT", ant)).toBe(false);
+    expect(mentions("A New Strategy For Retirement", "MSTR", namesOf("MSTR", "Strategy"))).toBe(false);
+    expect(mentions("MicroStrategy buys more bitcoin", "MSTR", namesOf("MSTR", "Strategy"))).toBe(true);
+    expect(mentions("Texas Weather Hits Farms", "TXN", namesOf("TXN", "Texas Instruments"))).toBe(false);
+    expect(namesOf("CRWD", "CrowdStrike Holdings")).toEqual(["CrowdStrike"]);
+    fetch.mockImplementation(async () => json([row(1, "Anthropic ships a model"), row(2, "Bitcoin crashes below $50K")]));
+    expect((await headlines(db, ["ANT"], new Map([["ANT", "equity"]]), Date.now(), new Map([["ANT", "Anthropic"]]))).map((h) => h.headline)).toEqual(["Anthropic ships a model"]);
   });
 
   it("needs a whole word, in capitals for a ticker", () => {

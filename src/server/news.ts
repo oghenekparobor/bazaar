@@ -75,10 +75,36 @@ interface FinnhubRow {
 }
 const fromFinnhub = (r: FinnhubRow, symbol: string): Item => ({ id: String(r.id), symbol, headline: r.headline, summary: r.summary, url: r.url, source: r.source, at: r.datetime * 1000 });
 
-async function company(symbol: string, now: number) {
-  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** Names a story may use for a company, where Phoenix's own name is a common word or not what reporters write. */
+const ALIASES: Record<string, string[]> = {
+  MSTR: ["MicroStrategy", "Strategy Inc", "Michael Saylor"], OPEN: ["Opendoor"], NET: ["Cloudflare"], ARM: ["Arm Holdings"], GOOGL: ["Google", "Alphabet"], NVDA: ["Nvidia"],
+  TSM: ["TSMC", "Taiwan Semiconductor"], LLY: ["Eli Lilly", "Lilly"], TXN: ["Texas Instruments"], AMAT: ["Applied Materials"], PANW: ["Palo Alto Networks"], IBM: ["IBM"],
+  SPY: ["S&P 500"], QQQ: ["Nasdaq 100", "Nasdaq-100"], SKHY: ["SK hynix"], SPCX: ["SpaceX"], META: ["Meta Platforms", "Facebook"], CRCL: ["Circle"],
+};
+/** Words that start many company names and say nothing on their own. */
+const VAGUE = new Set(["strategy", "open", "texas", "international", "applied", "palo", "west", "general", "american", "united", "advanced", "first", "global", "national"]);
+const SUFFIX = /\b(inc|incorporated|corp|corporation|co|company|holdings?|group|ltd|limited|plc|pbc|technologies|and)\b\.?/gi;
+
+/** The names a story about this company would use: Phoenix's name without "Inc" and the like, its first word when that is telling, and known aliases. */
+export function namesOf(symbol: string, name?: string | null): string[] {
+  const out = [...(ALIASES[symbol] ?? [])];
+  const clean = (name ?? "").replace(/[,.]/g, " ").replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
+  if (clean && clean !== symbol && !VAGUE.has(clean.toLowerCase())) out.push(clean);
+  const first = clean.split(" ")[0];
+  if (clean.includes(" ") && first.length >= 4 && !VAGUE.has(first.toLowerCase())) out.push(first);
+  return out;
+}
+const word = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The story names the company: by a name, any case, or by its ticker in capitals. */
+export const mentions = (text: string, symbol: string, names: readonly string[]) =>
+  new RegExp(`(^|[^A-Za-z0-9])\\$?${word(symbol)}($|[^A-Za-z0-9])`).test(text) ||
+  names.some((n) => new RegExp(`(^|[^A-Za-z0-9])${word(n)}($|[^A-Za-z0-9])`, "i").test(text));
+
+async function company(symbol: string, now: number, name?: string | null) {
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10), names = namesOf(symbol, name);
   const rows = await finnhub<FinnhubRow[]>(`company-news?${new URLSearchParams({ symbol, from: day(now - DAY), to: day(now) })}`);
-  return tidy(rows.map((r) => fromFinnhub(r, symbol))).slice(0, KEEP);
+  // Finnhub tags loosely: keep a story only when its headline or summary names the company.
+  return tidy(rows.map((r) => fromFinnhub(r, symbol)).filter((i) => mentions(`${plain(i.headline)} ${plain(i.summary)}`, symbol, names))).slice(0, KEEP);
 }
 
 async function alpaca(symbol: string) {
@@ -140,7 +166,7 @@ async function fetchInto(db: Db, symbol: string, provider: string, get: () => Pr
 
 /** Asks the providers about these markets, where the saved copy is old and the minute's calls allow.
  *  Claimed one by one in the order given, most recently asked first, so those go first when calls run short. Then all are fetched together. */
-export async function refresh(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
+export async function refresh(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now(), names: ReadonlyMap<string, string> = new Map()) {
   const coins = [...kinds].filter(([, k]) => k === "crypto").map(([s]) => s);
   const jobs: Promise<unknown>[] = [];
   let coinsAsked = false;
@@ -150,7 +176,7 @@ export async function refresh(db: Db, symbols: readonly string[], kinds: Readonl
       coinsAsked = true; // one feed covers every coin
       if (await claim(db, "*", "finnhub_crypto")) jobs.push(fetchInto(db, "*", "finnhub_crypto", () => crypto(coins)));
     } else if ((kind === "equity" || kind === "etf") && (await claim(db, s, "finnhub_company")))
-      jobs.push(fetchInto(db, s, "finnhub_company", () => company(s, now)).then(async (got) => void (!got && (await claim(db, s, "alpaca")) && (await fetchInto(db, s, "alpaca", () => alpaca(s))))));
+      jobs.push(fetchInto(db, s, "finnhub_company", () => company(s, now, names.get(s))).then(async (got) => void (!got && (await claim(db, s, "alpaca")) && (await fetchInto(db, s, "alpaca", () => alpaca(s))))));
   }
   await Promise.all(jobs);
 }
@@ -169,37 +195,45 @@ export async function saved(db: Db, symbols: readonly string[]): Promise<Headlin
 const WATCH_MINUTES = 15, JOB = ["#job", "schedule"] as const;
 
 /** A player asks: remember what they watch, then answer from the saved copy. Only when the scheduled job has stopped does the request ask the providers itself. */
-export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()): Promise<Headline[]> {
+export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now(), names?: ReadonlyMap<string, string>): Promise<Headline[]> {
   await db.query(
     `insert into news_watch select s, now() from unnest($1::text[]) s
      on conflict (symbol) do update set last_asked_at = now()`,
     [symbols],
   );
   const { rows } = await db.query("select 1 from news_fetch_log where symbol = $1 and provider = $2 and last_fetched_at > now() - interval '3 minutes'", [...JOB]);
-  if (!rows.length) await refresh(db, symbols, kinds, now);
+  if (!rows.length) await refresh(db, symbols, kinds, now, names);
   return saved(db, symbols);
 }
 
 /** The scheduled job: every market a player watched in the last quarter hour, for everyone at once. */
-export async function refreshWatched(db: Db, kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
+export async function refreshWatched(db: Db, kinds: ReadonlyMap<string, AssetClass>, now = Date.now(), names?: ReadonlyMap<string, string>) {
   await db.query(`insert into news_fetch_log values ($1, $2, now(), 'ok') on conflict (symbol, provider) do update set last_fetched_at = now()`, [...JOB]);
   await db.query(`delete from news_watch where last_asked_at < now() - make_interval(mins => $1::int)`, [WATCH_MINUTES]);
   const { rows } = await db.query<{ symbol: string }>("select symbol from news_watch order by last_asked_at desc"); // most recent first
   const symbols = rows.map((r) => r.symbol).filter((s) => kinds.has(s));
-  await refresh(db, symbols, kinds, now);
+  await refresh(db, symbols, kinds, now, names);
   return symbols.length;
 }
 
-let list: { at: number; kinds: Promise<Map<string, AssetClass>> } | null = null;
-/** The kind of every market Phoenix lists. A market it does not list is never looked up. */
-export function marketKinds(): Promise<Map<string, AssetClass>> {
+let list: { at: number; markets: Promise<{ kinds: Map<string, AssetClass>; names: Map<string, string> }> } | null = null;
+/** The kind and name of every market Phoenix lists. A market it does not list is never looked up. */
+function listed() {
   if (!list || Date.now() - list.at > 600_000) {
-    const kinds = phoenix<ListedMarket[]>("/v1/view/exchange/markets").then((all) => new Map(all.flatMap((m) => {
-      const kind = assetClassOf(m);
-      return kind ? [[m.symbol, kind] as const] : [];
-    })));
-    kinds.catch(() => (list = null));
-    list = { at: Date.now(), kinds };
+    const markets = phoenix<ListedMarket[]>("/v1/view/exchange/markets").then((all) => {
+      const kinds = new Map<string, AssetClass>(), names = new Map<string, string>();
+      for (const m of all) {
+        const kind = assetClassOf(m);
+        if (!kind) continue;
+        kinds.set(m.symbol, kind);
+        if (m.metadata?.name) names.set(m.symbol, m.metadata.name);
+      }
+      return { kinds, names };
+    });
+    markets.catch(() => (list = null));
+    list = { at: Date.now(), markets };
   }
-  return list.kinds;
+  return list.markets;
 }
+export const marketKinds = async () => (await listed()).kinds;
+export const marketNames = async () => (await listed()).names;

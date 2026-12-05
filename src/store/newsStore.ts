@@ -119,7 +119,7 @@ export function stepNews(now: number, blocked: boolean, assigned: GameStore["ass
 /** Headlines for the markets on the farms. They stop at once when the server switches them off. */
 async function readHeadlines() {
   const { assigned } = gameStore.getState();
-  const res = await fetch(`/api/news?symbols=${FARM_IDS.map((id) => encodeURIComponent(assigned[id])).sort().join(",")}`).catch(() => null);
+  const res = await fetch(`/api/news?symbols=${FARM_IDS.map((id) => encodeURIComponent(assigned[id])).sort().join(",")}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
   const got = res?.ok ? ((await res.json().catch(() => null)) as { on: boolean; items: Headline[] } | null) : null;
   if (!got) return;
   newsStore.setState({ headlines: got.on });

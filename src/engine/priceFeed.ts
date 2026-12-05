@@ -213,7 +213,8 @@ export class PhoenixPriceFeed implements PriceFeed {
       listener({ level: current, refSlipBps: bps, at: this.now() });
     };
     void read();
-    const timer = setInterval(() => void read(), LIQUIDITY_MS);
+    // A hidden tab reads nothing: the book is read again when the player looks.
+    const timer = setInterval(() => (typeof document !== "undefined" && document.hidden) || void read(), LIQUIDITY_MS);
     return () => {
       stopped = true;
       clearInterval(timer);

@@ -158,7 +158,6 @@ async function fetchInto(db: Db, symbol: string, provider: string, get: () => Pr
        select $1, * from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[]) on conflict do nothing`,
       [provider, col((i) => i.id), col((i) => i.symbol), col((i) => i.headline), col((i) => i.summary), col((i) => i.url), col((i) => i.source), col((i) => new Date(i.at).toISOString())],
     );
-    await db.query("delete from news_items where published_at < now() - interval '7 days'");
   }
   await db.query("update news_fetch_log set last_status = $3 where symbol = $1 and provider = $2", [symbol, provider, !items ? "error" : items.length ? "ok" : "empty"]);
   return !!items?.length;
@@ -210,6 +209,7 @@ export async function headlines(db: Db, symbols: readonly string[], kinds: Reado
 export async function refreshWatched(db: Db, kinds: ReadonlyMap<string, AssetClass>, now = Date.now(), names?: ReadonlyMap<string, string>) {
   await db.query(`insert into news_fetch_log values ($1, $2, now(), 'ok') on conflict (symbol, provider) do update set last_fetched_at = now()`, [...JOB]);
   await db.query(`delete from news_watch where last_asked_at < now() - make_interval(mins => $1::int)`, [WATCH_MINUTES]);
+  await db.query("delete from news_items where published_at < now() - interval '7 days'"); // once a run, not once a fetch
   const { rows } = await db.query<{ symbol: string }>("select symbol from news_watch order by last_asked_at desc"); // most recent first
   const symbols = rows.map((r) => r.symbol).filter((s) => kinds.has(s));
   await refresh(db, symbols, kinds, now, names);

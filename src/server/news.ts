@@ -138,15 +138,20 @@ async function fetchInto(db: Db, symbol: string, provider: string, get: () => Pr
   return !!items?.length;
 }
 
-/** Asks the providers about these markets, where the saved copy is old and the minute's calls allow. */
+/** Asks the providers about these markets, where the saved copy is old and the minute's calls allow.
+ *  Claimed one by one in the order given, most recently asked first, so those go first when calls run short. Then all are fetched together. */
 export async function refresh(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
   const coins = [...kinds].filter(([, k]) => k === "crypto").map(([s]) => s);
-  const jobs = symbols.filter((s) => kinds.get(s) === "equity" || kinds.get(s) === "etf").map(async (s) => {
-    if (!(await claim(db, s, "finnhub_company"))) return;
-    if (!(await fetchInto(db, s, "finnhub_company", () => company(s, now))) && (await claim(db, s, "alpaca"))) await fetchInto(db, s, "alpaca", () => alpaca(s));
-  });
-  // One feed covers every coin.
-  if (symbols.some((s) => kinds.get(s) === "crypto")) jobs.push(claim(db, "*", "finnhub_crypto").then(async (mine) => void (mine && (await fetchInto(db, "*", "finnhub_crypto", () => crypto(coins))))));
+  const jobs: Promise<unknown>[] = [];
+  let coinsAsked = false;
+  for (const s of symbols) {
+    const kind = kinds.get(s);
+    if (kind === "crypto" && !coinsAsked) {
+      coinsAsked = true; // one feed covers every coin
+      if (await claim(db, "*", "finnhub_crypto")) jobs.push(fetchInto(db, "*", "finnhub_crypto", () => crypto(coins)));
+    } else if ((kind === "equity" || kind === "etf") && (await claim(db, s, "finnhub_company")))
+      jobs.push(fetchInto(db, s, "finnhub_company", () => company(s, now)).then(async (got) => void (!got && (await claim(db, s, "alpaca")) && (await fetchInto(db, s, "alpaca", () => alpaca(s))))));
+  }
   await Promise.all(jobs);
 }
 
@@ -167,7 +172,7 @@ const WATCH_MINUTES = 15, JOB = ["#job", "schedule"] as const;
 export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()): Promise<Headline[]> {
   await db.query(
     `insert into news_watch select s, now() from unnest($1::text[]) s
-     on conflict (symbol) do update set last_asked_at = now() where news_watch.last_asked_at < now() - interval '1 minute'`,
+     on conflict (symbol) do update set last_asked_at = now()`,
     [symbols],
   );
   const { rows } = await db.query("select 1 from news_fetch_log where symbol = $1 and provider = $2 and last_fetched_at > now() - interval '3 minutes'", [...JOB]);
@@ -179,7 +184,7 @@ export async function headlines(db: Db, symbols: readonly string[], kinds: Reado
 export async function refreshWatched(db: Db, kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
   await db.query(`insert into news_fetch_log values ($1, $2, now(), 'ok') on conflict (symbol, provider) do update set last_fetched_at = now()`, [...JOB]);
   await db.query(`delete from news_watch where last_asked_at < now() - make_interval(mins => $1::int)`, [WATCH_MINUTES]);
-  const { rows } = await db.query<{ symbol: string }>("select symbol from news_watch order by last_asked_at desc");
+  const { rows } = await db.query<{ symbol: string }>("select symbol from news_watch order by last_asked_at desc"); // most recent first
   const symbols = rows.map((r) => r.symbol).filter((s) => kinds.has(s));
   await refresh(db, symbols, kinds, now);
   return symbols.length;

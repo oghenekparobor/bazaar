@@ -77,6 +77,19 @@ describe("headlines", () => {
     expect(await pg.query("select symbol from news_watch order by 1")).toMatchObject({ rows: [{ symbol: "BTC" }, { symbol: "GONE" }, { symbol: "NVDA" }] });
   });
 
+  it("updates a watched market's time, and gives the last calls to the most recently asked", async () => {
+    await headlines(db, ["NVDA"], kinds);
+    await pg.exec("update news_watch set last_asked_at = now() - interval '30 seconds'");
+    await headlines(db, ["NVDA"], kinds);
+    expect((await pg.query<{ fresh: boolean }>("select last_asked_at > now() - interval '5 seconds' fresh from news_watch")).rows).toEqual([{ fresh: true }]);
+    const more = new Map(kinds).set("AAPL", "equity").set("MSFT", "equity");
+    await pg.exec("delete from news_fetch_log; insert into news_fetch_log select 'X' || g, 'finnhub_company', now(), 'ok' from generate_series(1, 49) g");
+    await pg.exec("delete from news_watch; insert into news_watch values ('AAPL', now() - interval '5 minutes'), ('MSFT', now())");
+    fetch.mockClear().mockImplementation(async () => json([]));
+    await refreshWatched(db, more);
+    expect(fetch.mock.calls.filter(([u]) => u.includes("finnhub")).map(([u]) => new URL(u).searchParams.get("symbol"))).toEqual(["MSFT"]);
+  });
+
   it("needs a whole word, in capitals for a ticker", () => {
     expect(coinsIn("Consolation for SOLAR firms, sol", ["SOL"])).toEqual([]);
     expect(coinsIn("SOL, kPEPE's rival PEPE and Ether", ["SOL", "kPEPE", "ETH", "BTC"])).toEqual(["SOL", "kPEPE", "ETH"]);

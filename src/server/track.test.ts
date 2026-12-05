@@ -36,7 +36,7 @@ const night = async (now = NOW) => {
 describe("reports", () => {
   it("refuses anything that is not well formed", () => {
     expect(parseReport(reportOf(0))).not.toBeNull();
-    for (const bad of [{ wallet: "x" }, { signature: W }, { price: NaN }, { price: "72" }, { notionalUsdc: 1e6 }, { good: "DOGE" }, { tradeId: rows[1].signature }]) expect(parseReport({ ...reportOf(0), ...bad })).toBeNull();
+    for (const bad of [{ wallet: "x" }, { signature: W }, { price: NaN }, { price: "72" }, { notionalUsdc: 1e6 }, { good: "NOT A MARKET" }, { tradeId: rows[1].signature }]) expect(parseReport({ ...reportOf(0), ...bad })).toBeNull();
     for (const bad of [null, [], "fill", {}, { type: "trade" }]) expect(parseReport(bad)).toBeNull();
   });
 

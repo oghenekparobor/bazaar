@@ -1,7 +1,7 @@
 // The World's own state on this device: favourites, the trade being copied, notices. Not game state.
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Good, Side } from "@/engine/types";
+import type { FarmId, Good, Side } from "@/engine/types";
 
 /** What the trip panel compares against while copying. */
 export interface CopyDraft {
@@ -18,7 +18,7 @@ export interface Notice {
   text: string;
   /** An open notice carries a Copy button; a copied trader packing up carries Pack up. */
   copy?: CopyDraft;
-  packUp?: boolean;
+  packUp?: FarmId;
 }
 interface WorldStore {
   favourites: string[];

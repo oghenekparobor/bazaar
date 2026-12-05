@@ -2,7 +2,7 @@
 // Ground pixels: 64 px tiles. The map starts at tile (TX0, TY0), so the home islet and the forest sit at negative
 // coordinates. Farm and harvest route points are in island units (x 4 = ground px); add-on routes are in ground px.
 
-import type { FarmId } from "../farms";
+import type { FarmId } from "@/engine/types";
 
 /** Terrain level per tile: '.' water, 0 beach, 1-3 raised ground. */
 export const MAP = [
@@ -353,13 +353,15 @@ export const PAST: Record<FarmId, number[][]> = {
     [1360, 536],
   ],
 };
-/** Rent collector: road to the storefront desk. */
-export const DESK = [
-  [1380, 1104],
-  [1094, 1104],
+/** Each farm's counter in front of the storefront, island units. */
+export const COUNTER: Record<FarmId, number[]> = { lumber: [210, 278], meat: [241, 278], gold: [272, 278] };
+/** Rent collector: road to a counter. */
+export const deskRoad = (id: FarmId) => [
+  [1400, 1160],
+  [COUNTER[id][0] * 4 + 50, 1160],
 ];
 
-/** Harvest routes per farm, island units: farmer crop -> pile, farmhands pile -> storefront. */
+/** Harvest routes per farm, island units: farmer crop -> pile, workers pile -> storefront. */
 export const FLOW: Record<
   FarmId,
   { crop: number[]; via?: number[][]; pile: number[]; route: number[][] }
@@ -370,8 +372,8 @@ export const FLOW: Record<
     route: [
       [232, 140],
       [232, 166],
-      [230, 240],
-      [228, 263],
+      [220, 240],
+      [210, 268],
     ],
   },
   meat: {
@@ -379,7 +381,7 @@ export const FLOW: Record<
     pile: [176, 222],
     route: [
       [200, 246],
-      [222, 263],
+      [241, 268],
     ],
   },
   gold: {
@@ -393,8 +395,8 @@ export const FLOW: Record<
       [312, 134],
       [312, 140],
       [312, 166],
-      [275, 240],
-      [256, 263],
+      [285, 240],
+      [272, 268],
     ],
   },
 };

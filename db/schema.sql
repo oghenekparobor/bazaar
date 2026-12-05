@@ -6,7 +6,7 @@ create table if not exists fills (
   block_time         timestamptz not null,
   wallet             text not null,
   wallet_kind        text not null check (wallet_kind in ('external','privy')),
-  good               text not null check (good in ('SOL','BTC','ETH')),
+  good               text not null,          -- any Phoenix market
   side               text not null check (side in ('long','short')),
   kind               text not null check (kind in ('open','increase','partClose','close')),
   fill_type          text not null check (fill_type in ('market','limit','stopLoss','takeProfit','liquidation','exchange')),
@@ -22,6 +22,8 @@ create table if not exists fills (
   created_at         timestamptz not null default now(),
   primary key (signature, wallet)            -- Phoenix can close two players' trades in one transaction
 );
+-- Tables made before SPEC-UPDATE-1 allowed only three markets.
+alter table fills drop constraint if exists fills_good_check;
 create index if not exists fills_time on fills (block_time);
 create index if not exists fills_wallet_time on fills (wallet, block_time);
 create index if not exists fills_trade on fills (trade_id);
@@ -79,4 +81,33 @@ create table if not exists fee_receipts (
   note               text,
   entered_by         text not null,
   entered_at         timestamptz not null default now()
+);
+
+-- The Chief's news: headlines kept for a week, read by every player (SPEC-UPDATE-2.md). Never the full article.
+create table if not exists news_items (
+  id               bigserial primary key,
+  provider         text not null,
+  provider_item_id text not null,
+  symbol           text not null,
+  headline         text not null,
+  summary          text,
+  url              text not null,
+  source_name      text not null,
+  published_at     timestamptz not null,
+  fetched_at       timestamptz not null default now(),
+  unique (provider, provider_item_id, symbol)
+);
+create index if not exists news_items_symbol on news_items (symbol, published_at desc);
+-- Who asked a provider, and when: one call per market and ten minutes, however many players there are.
+create table if not exists news_fetch_log (
+  symbol          text not null,          -- '*' for a feed about every coin
+  provider        text not null,
+  last_fetched_at timestamptz not null,
+  last_status     text not null,          -- 'asking' | 'ok' | 'empty' | 'error'
+  primary key (symbol, provider)
+);
+-- Markets on players' farms, so the scheduled job knows what to fetch. No wallet, no player.
+create table if not exists news_watch (
+  symbol        text primary key,
+  last_asked_at timestamptz not null
 );

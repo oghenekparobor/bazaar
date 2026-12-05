@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slipTier, crewOf, feeOf, fundingOf, liqFromMargin, liqPrice as liqP, netPnl as net, rentPerHour as rph, slippageBps as sbps, slippageUsdc as susd } from "./math";
+import { slipTier, crewLeverage, crewOf, roomFor, feeOf, fundingOf, liqFromMargin, liqPrice as liqP, netPnl as net, rentPerHour as rph, slippageBps as sbps, slippageUsdc as susd } from "./math";
 import {
   STOP_PRESETS,
   liquidityLevel,
@@ -193,5 +193,24 @@ describe("add-ons worked example (SPEC-ADDONS.md)", () => {
     expect([slipTier(0.5), slipTier(5), slipTier(20), slipTier(21)]).toEqual([0, 2, 3, 3]);
     expect(net(-40, 1, 0.0167)).toBeCloseTo(-41.0167, 10);
     expect([crewOf(1), crewOf(5), crewOf(20)]).toEqual([1, 2, 3]);
+  });
+});
+
+describe("leverage by asset (SPEC-UPDATE-1.md)", () => {
+  it.each([[20, [1, 5, 20]], [100, [1, 5, 20]], [25, [1, 5, 20]], [15, [1, 4, 15]], [10, [1, 3, 10]], [5, [1, 2, 5]], [3, [1, 2, 3]]])("a market with ×%i offers %j", (max, levels) => {
+    expect(crewLeverage(max)).toEqual(levels);
+  });
+
+  it("draws the crew as a share of what the market allows", () => {
+    expect([2, 5, 12].map((l) => crewOf(l, 20))).toEqual([1, 2, 3]);
+    expect([1, 3, 8].map((l) => crewOf(l, 10))).toEqual([1, 2, 3]);
+    expect([1, 2, 5].map((l) => crewOf(l, 5))).toEqual([1, 2, 3]);
+  });
+
+  it("leaves room for fees and slippage when the crew uses all a market allows", () => {
+    expect(roomFor(50, 5, 25, 0.00035, 0)).toBe(250); // plenty of room: the full order
+    const n = roomFor(50, 20, 20, 0.00035, 0.001);
+    expect(n).toBeLessThan(1000);
+    expect(n / 20 + n * 0.00135).toBeLessThan(50);
   });
 });

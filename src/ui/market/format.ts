@@ -2,7 +2,7 @@
 
 /** Price: "$59,604", "$1,669.5", "$72.33". */
 export const fp = (p: number) =>
-  p >= 1000 ? "$" + p.toLocaleString("en-US", { maximumFractionDigits: p >= 10000 ? 0 : 1 }) : "$" + p.toFixed(p < 10 ? 4 : 2);
+  p >= 1000 ? "$" + p.toLocaleString("en-US", { maximumFractionDigits: p >= 10000 ? 0 : 1 }) : "$" + (p < 0.1 ? +p.toPrecision(4) : p.toFixed(p < 10 ? 4 : 2));
 
 /** Coins, two decimals. */
 export const fu = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -28,6 +28,12 @@ export const fa = (n: number) => {
 };
 /** Signed small amounts: "−0.0042", "+1.20". */
 export const sgs = (n: number) => (n >= 0 ? "+" : "−") + fa(n);
+
+/** Time left: "5h 20m", "2d 4h", "12m". */
+export const dur = (ms: number) => {
+  const m = Math.max(1, Math.round(ms / 60_000)), h = Math.floor(m / 60);
+  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+};
 
 /** Wallet address, shortened: "7xKp…3fQa". */
 export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

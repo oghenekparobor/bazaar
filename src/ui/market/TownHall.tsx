@@ -4,13 +4,15 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { track } from "@/analytics/product";
-import { FARMS, FARM_ORDER } from "@/game/farms";
+import type { FarmId } from "@/engine/types";
+import { NewsLog } from "./News";
+import { PLACES, farmOf } from "@/game/farms";
 import { crewForLeverage, defenderOf, herd } from "@/game/mapping";
 import { PaperRecords } from "@/records/paper";
 import { PhoenixRecords } from "@/records/phoenix";
 import { toCsv, totalsOf, type Totals } from "@/records/totals";
-import { isGood, type Book, type CoinRow, type CostRow, type Costs, type Ending, type FillRow, type OrderRow, type Page, type Records, type TradeRow } from "@/records/types";
-import { useGameStore } from "@/store/gameStore";
+import { type Book, type CoinRow, type CostRow, type Costs, type Ending, type FillRow, type OrderRow, type Page, type Records, type TradeRow } from "@/records/types";
+import { gameStore, useGameStore, working } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
 import { useWorld } from "@/store/worldStore";
 import { useBalances } from "@/wallet/balances";
@@ -26,6 +28,7 @@ const TABS = [
   ["coins", "Coins", "Where did my coins go in and out?"],
   ["burns", "Burn-downs", "When was I liquidated?"],
   ["totals", "Totals", "How am I doing overall?"],
+  ["news", "Messenger's log", "What has the messenger told me?"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -50,7 +53,11 @@ const timeOf = (r: Row) => r.closedAt ?? r.at ?? 0;
 
 const RED = "#c4372b", MUTED = "#5f5140";
 const when = (t: number): Cell => ({ t: new Date(t).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }), raw: new Date(t).toISOString() });
-const farm = (m: string): Cell => ({ t: isGood(m) ? `${FARMS[m].produce} · ${m}` : m, raw: m });
+const farmName = (m: string) => {
+  const { name } = farmOf(gameStore.getState().assigned, m);
+  return name === m ? m : `${m} · ${name}`;
+};
+const farm = (m: string): Cell => ({ t: farmName(m), raw: m });
 const money = (n: number | null, text: string, ink?: string, bold?: boolean): Cell => (n == null ? { t: "–", raw: "", ink: MUTED } : { t: text, raw: +n.toFixed(6), ink, bold });
 const size = (n: number) => String(+n.toPrecision(5));
 const crew = (lev: number | null): Cell => (lev == null ? { t: "–", raw: "", ink: MUTED } : { t: `${crewForLeverage(lev)} · ×${lev}`, raw: lev });
@@ -143,13 +150,13 @@ const coins: Table<CoinRow> = {
   cells: (c) => [when(c.at), { t: COIN[c.kind] }, money(c.usdc, sg(c.usdc), dark(c.usdc), true), money(c.balanceUsdc, fu(c.balanceUsdc ?? 0))],
 };
 
-const TABLES = { trades, orders, costs, coins, burns } as unknown as Record<Exclude<Tab, "now" | "totals">, Table<Row>>;
+const TABLES = { trades, orders, costs, coins, burns } as unknown as Record<Exclude<Tab, "now" | "totals" | "news">, Table<Row>>;
 
 export default function TownHall() {
   const mode = useGameStore((s) => s.mode);
   const address = useGameStore((s) => s.walletAddress);
   const [book, setBook] = useState<Book>(mode);
-  const [tab, setTab] = useState<Tab>("trades");
+  const [tab, setTab] = useState<Tab>(() => (uiStore.getState().hall === "news" ? "news" : "trades"));
   const records = useMemo<Records | null>(() => (book === "paper" ? new PaperRecords() : address ? new PhoenixRecords(address) : null), [book, address]);
   const close = () => uiStore.setState({ hall: false });
   useEffect(() => {
@@ -189,7 +196,9 @@ export default function TownHall() {
         </nav>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-5 pt-3">
           <p className="text-sm text-[#4e4232]">{TABS.find((t) => t[0] === tab)![2]}</p>
-          {tab === "now" ? (
+          {tab === "news" ? (
+            <NewsLog />
+          ) : tab === "now" ? (
             <NowTab book={book} />
           ) : !records ? (
             <Box>Connect a wallet to read its Live book.</Box>
@@ -283,6 +292,7 @@ function ListTab({ tab, table, records, live }: { tab: keyof typeof TABLES; tabl
   const cut = per === "all" ? 0 : now - +per * DAY, hasTrades = tab === "trades" || tab === "burns";
   const fits = (r: { at: number; market?: string }) => r.at >= cut && (market === "all" || r.market === market);
 
+  const markets = [...new Set(list.rows.flatMap((r) => r.market ?? []))].sort();
   const rows = list.rows.filter((r) => {
     if (!fits({ at: timeOf(r), market: r.market }) || (table.keep && !table.keep(r))) return false;
     const t = r as TradeRow;
@@ -304,7 +314,7 @@ function ListTab({ tab, table, records, live }: { tab: keyof typeof TABLES; tabl
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <Pick value={per} options={PERIODS} onPick={(v) => (setPer(v), setShown(STEP))} />
-        {tab !== "coins" && <Pick value={market} options={[["all", "All farms"], ...FARM_ORDER.map((g) => [g as string, FARMS[g].produce] as const)]} onPick={(v) => (setMarket(v), setShown(STEP))} />}
+        {tab !== "coins" && <Pick value={market} options={[["all", "All markets"], ...markets.map((g) => [g, g] as const)]} onPick={(v) => (setMarket(v), setShown(STEP))} />}
         {hasTrades && <Pick value={side} options={[["any", "Both sides"], ["long", "Long"], ["short", "Short"]]} onPick={setSide} />}
         {tab === "trades" && (
           <select aria-label="Ending" value={end} onChange={(e) => setEnd(e.target.value as Ending | "any")} className="min-h-10 border-[3px] border-[#161c2e] bg-[#f4ead0] px-2 text-[13px] font-semibold">
@@ -496,9 +506,22 @@ function TotalsTab({ records }: { records: Records }) {
 // ---------- now ----------
 
 function NowTab({ book }: { book: Book }) {
-  const engine = useGameStore((s) => s.engine);
+  const ids = useGameStore((s) => working(s).join());
+  const open = ids ? (ids.split(",") as FarmId[]) : [];
+  return (
+    <>
+      {open.map((id, i) => (
+        <NowFarm key={id} id={id} book={book} balances={i === open.length - 1} />
+      ))}
+      {!open.length && <NowFarm id="gold" book={book} balances />}
+    </>
+  );
+}
+
+function NowFarm({ id, book, balances: withBalances }: { id: FarmId; book: Book; balances: boolean }) {
+  const engine = useGameStore((s) => s.farms[id].engine);
   const address = useGameStore((s) => s.walletAddress);
-  const danger = useGameStore((s) => s.farm?.danger.value ?? 0);
+  const danger = useGameStore((s) => s.farms[id].farm?.danger.value ?? 0);
   const from = useWorld((s) => s.copiedFrom);
   const live = book === "live", sol = useBalances(live ? address : null, 30_000)?.sol;
   const [now, setNow] = useState(Date.now);
@@ -525,7 +548,7 @@ function NowTab({ book }: { book: Book }) {
   return (
     <Cards
       cards={[
-        ["Farm", `${FARMS[p.good].produce} · ${p.good}`, `${p.side === "long" ? "full crates (long)" : "empty crates (short)"}${from?.good === p.good && from.side === p.side ? ` · copied from ${short(from.authority)}` : ""}`],
+        ["Farm", `${p.good} · ${PLACES[id].name}`, `${p.side === "long" ? "full crates (long)" : "empty crates (short)"}${from?.good === p.good && from.side === p.side ? ` · copied from ${short(from.authority)}` : ""}`],
         ["Net result", sg(p.netPnl), "USDC · price − tolls − rent", dark(p.netPnl)],
         ["Price result", sg(p.unrealizedPnl), "from price alone", dark(p.unrealizedPnl)],
         ["Tolls so far", fa(p.feesPaid), "trading fees"],
@@ -539,7 +562,7 @@ function NowTab({ book }: { book: Book }) {
         [`${guards}' line`, p.stopPrice != null ? fp(p.stopPrice) : "none", p.stopPrice != null ? `stop-loss · ${where}` : "stop-loss"],
         ["Shield", p.takeProfitPrice != null ? fp(p.takeProfitPrice) : "none", p.takeProfitPrice != null ? `take-profit · ${where}` : "take-profit"],
         ["Time open", min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`, "since the first fill"],
-        ...balances,
+        ...(withBalances ? balances : []),
       ]}
     />
   );

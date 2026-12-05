@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { GOODS, type Good, type Side } from "@/engine/types";
 import { track } from "@/analytics/product";
-import { FARMS, FARM_ORDER } from "@/game/farms";
+import { WORLD_GOODS, homeFarm } from "@/game/farms";
 import { crewForLeverage, crewLabel, dangerStage, stageText } from "@/game/mapping";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { useWorld, worldStore } from "@/store/worldStore";
@@ -81,15 +81,15 @@ function MapTab({ onVisit }: { onVisit: (a: string) => void }) {
           </button>
         ))}
         <span className="w-2" />
-        {FARM_ORDER.map((g) => (
+        {WORLD_GOODS.map((g) => (
           <button
             key={g}
             aria-pressed={goods.includes(g)}
             onClick={() => setGoods(goods.includes(g) ? (goods.length > 1 ? goods.filter((x) => x !== g) : goods) : [...goods, g])}
             className="md-seg flex min-h-10 items-center gap-1.5 px-3 text-sm font-semibold"
           >
-            <span className="h-2.5 w-2.5 border-2 border-[#161c2e]" style={{ background: FARMS[g].colour }} />
-            {FARMS[g].name}
+            <span className="h-2.5 w-2.5 border-2 border-[#161c2e]" style={{ background: homeFarm(g).colour }} />
+            {homeFarm(g).name}
           </button>
         ))}
         <span className="w-2" />
@@ -203,7 +203,7 @@ const PlotCard = memo(function PlotCard({ p, now, onVisit }: { p: WorldPlot; now
       </div>
       <div className="flex w-full flex-col gap-1 px-2.5 pb-2.5 pt-2">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-base font-bold">{FARMS[p.good].name} · {p.good}</span>
+          <span className="text-base font-bold">{homeFarm(p.good).name} · {p.good}</span>
           <span className="text-[17px] font-bold" style={{ color: dark(p.pnlPct) }}>{pc(p.pnlPct)}</span>
         </div>
         <div className="flex justify-between gap-2 text-xs text-[#5b4a36]">
@@ -248,7 +248,7 @@ function FavTab({ onVisit }: { onVisit: (a: string) => void }) {
               <span className="block font-bold">{short(a)}</span>
               {own.map((p) => (
                 <span key={p.id} className="block text-[13px] text-[#5b4a36]">
-                  Working {FARMS[p.good].produce.toLowerCase()}, {p.side === "long" ? "produce" : "IOU"}, {crewLabel(crewForLeverage(p.leverage))}, {pc(p.pnlPct)} · <b style={{ color: dangerInk(p.danger) }}>{stageText(p.side, p.danger)}</b>
+                  Working {homeFarm(p.good).produce.toLowerCase()}, {p.side === "long" ? "produce" : "IOU"}, {crewLabel(crewForLeverage(p.leverage))}, {pc(p.pnlPct)} · <b style={{ color: dangerInk(p.danger) }}>{stageText(p.side, p.danger)}</b>
                 </span>
               ))}
               {!own.length && <span className="block text-[13px] text-[#5b4a36]">{plots ? "Idle: no gold, lumber or meat farm open" : "Checking…"}</span>}
@@ -343,7 +343,7 @@ function Farm({ p, now, onCopy }: { p: OpenTrade; now: number; onCopy: () => voi
       <PlotScene {...p} stop={p.stopPrice != null} tall />
       <div className="flex flex-col gap-2.5 p-2.5">
         <div className="text-lg font-bold">
-          {FARMS[p.good].name} · {p.good} · {sideText(p.side)}
+          {homeFarm(p.good).name} · {p.good} · {sideText(p.side)}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {stats.map(([k, v, sub, ink]) => (
@@ -379,7 +379,7 @@ function Record({ r }: { r: Trader | null }) {
       {r?.last10.map((t) => (
         <div key={`${t.symbol}-${t.closedAt}`} className="grid grid-cols-[1fr_auto_auto] gap-3 border-b-2 border-[#e6d3a6] px-2.5 py-1.5 text-[13px]">
           <span>
-            {GOODS.includes(t.symbol as Good) ? FARMS[t.symbol as Good].name : t.symbol} · {t.side === "long" ? "produce" : "IOU"}
+            {homeFarm(t.symbol).name} · {t.side === "long" ? "produce" : "IOU"}
           </span>
           <span className="text-[#5b4a36]">{new Date(t.closedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
           <span className="min-w-20 text-right font-bold" style={{ color: dark(t.pnlUsdc) }}>

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PAPER_STORAGE_KEY, PaperEngine } from "./paperEngine";
-import type { Candle, EngineState, Good, PriceFeed, PriceTick } from "./types";
+import { PAPER_STORAGE_KEY, PaperEngine, PaperPurse } from "./paperEngine";
+import type { Candle, EngineState, FarmId, Good, PriceFeed, PriceTick } from "./types";
 
 class FakeFeed implements PriceFeed {
   listeners = new Map<Good, Set<(t: PriceTick) => void>>();
-  maxLev: Record<Good, number> = { SOL: 25, BTC: 40, ETH: 25 };
+  maxLev: Record<Good, number> = { SOL: 25, BTC: 40, ETH: 25, NVDA: 20 };
   subscribe(good: Good, l: (t: PriceTick) => void) {
     if (!this.listeners.has(good)) this.listeners.set(good, new Set());
     this.listeners.get(good)!.add(l);
@@ -94,7 +94,7 @@ describe("balances", () => {
 
   it("becomes ready on the first price", () => {
     expect(engine.getState().ready).toBe(false);
-    feed.tick("BTC", 60000);
+    feed.tick("SOL", 200);
     expect(engine.getState().ready).toBe(true);
   });
 });
@@ -262,6 +262,63 @@ describe("heartbeat", () => {
   });
 });
 
+describe("three farms, one purse (SPEC-UPDATE-1.md)", () => {
+  const farms = () => {
+    const storage = new MemoryStorage(), purse = new PaperPurse(storage);
+    const make = (farm: FarmId, good: string) => new PaperEngine(feed, { farm, good, purse, now: () => 1234 });
+    return { storage, gold: make("gold", "SOL"), lumber: make("lumber", "NVDA") };
+  };
+
+  it("a liquidation takes that farm's coins only", async () => {
+    const { gold, lumber, storage } = farms();
+    feed.tick("SOL", 200);
+    feed.tick("NVDA", 100);
+    await gold.loadCoins(500);
+    expect(lumber.getState()).toMatchObject({ walletUsdc: 500, marketUsdc: 500 });
+    await gold.open({ good: "SOL", side: "long", collateralUsdc: 100, leverage: 20 });
+    await lumber.open({ good: "NVDA", side: "long", collateralUsdc: 100, leverage: 5 });
+    expect(gold.getState().marketUsdc).toBe(300);
+    const liq = lumber.getState().position!.liqPrice;
+
+    feed.tick("SOL", 150);
+    expect(gold.getState()).toMatchObject({ position: null, marketUsdc: 300 });
+    expect(gold.getState().lastClose!.reason).toBe("liquidated");
+    expect(lumber.getState().position).toMatchObject({ collateralUsdc: 100, liqPrice: liq, unrealizedPnl: 0 });
+
+    feed.tick("NVDA", 104);
+    await lumber.close();
+    expect(gold.getState().marketUsdc).toBeCloseTo(420, 0);
+
+    const later = new PaperEngine(feed, { farm: "gold", purse: new PaperPurse(storage) });
+    expect(later.getState().marketUsdc).toBe(gold.getState().marketUsdc);
+    expect(later.getState().lastClose!.reason).toBe("liquidated");
+    [gold, lumber, later].forEach((e) => e.dispose());
+  });
+
+  it("changes market only while idle", async () => {
+    const { gold, lumber } = farms();
+    feed.tick("SOL", 200);
+    await gold.loadCoins(100);
+    await gold.open({ good: "SOL", side: "long", collateralUsdc: 100, leverage: 1 });
+    expect(() => gold.assign("AAPL")).toThrow(/Pack up/);
+    await gold.close();
+    expect(() => gold.assign("AAPL")).not.toThrow();
+    gold.dispose();
+    lumber.dispose();
+  });
+
+  it("puts a trade saved by the one-trade version on its own farm", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(PAPER_STORAGE_KEY, JSON.stringify({ walletUsdc: 900, marketUsdc: 0, lastClose: null, position: { good: "BTC", side: "long", collateralUsdc: 100, leverage: 5, size: 0.01, entryPrice: 50000, markPrice: 50000, openedAt: 0 } }));
+    const purse = new PaperPurse(storage);
+    const [gold, lumber] = (["gold", "lumber"] as const).map((farm) => new PaperEngine(feed, { farm, purse }));
+    expect(gold.getState().position).toBeNull();
+    expect(lumber.getState().position?.good).toBe("BTC");
+    gold.dispose();
+    lumber.dispose();
+  });
+});
+
 describe("persistence and reset", () => {
   it("saves balances and the open position, and restores them", async () => {
     const storage = new MemoryStorage();
@@ -271,8 +328,8 @@ describe("persistence and reset", () => {
     await engine.setStopLoss(195);
     feed.tick("SOL", 198);
     const saved = JSON.parse(storage.getItem(PAPER_STORAGE_KEY)!);
-    expect(saved.position.stopPrice).toBe(195);
-    expect(saved.position.markPrice).toBe(200); // ticks are not saved
+    expect(saved.farms.gold.position.stopPrice).toBe(195);
+    expect(saved.farms.gold.position.markPrice).toBe(200); // ticks are not saved
 
     const reloaded = makeEngine(storage);
     expect(reloaded.getState()).toMatchObject({ walletUsdc: 900, marketUsdc: 0 });
@@ -284,12 +341,14 @@ describe("persistence and reset", () => {
     const storage = new MemoryStorage();
     engine.dispose();
     engine = makeEngine(storage);
-    const other = makeEngine(storage); // a second tab on the same save
+    const tab = new PaperPurse(storage), other = new PaperEngine(feed, { purse: tab, now: () => 1234 }); // a second tab on the same save
     await openWorkedExample();
-    other.reloadFromStorage();
+    tab.load();
+    other.reloadFromPurse();
     feed.tick("SOL", 198);
     await engine.setBell(210);
-    other.reloadFromStorage();
+    tab.load();
+    other.reloadFromPurse();
     expect(other.getState().position).toMatchObject({ takeProfitPrice: 210, markPrice: 198, unrealizedPnl: -20 });
     expect(other.getState().marketUsdc).toBe(engine.getState().marketUsdc);
     other.dispose();

@@ -1,6 +1,6 @@
 // The player's trading record (SPEC-TOWNHALL-PRIVY.md). Trading words only: the Town hall puts the pictures on.
 // Money is USDC. Costs are positive when paid. null means "not known": never a guess.
-import type { Good, Side } from "@/engine/types";
+import type { Side } from "@/engine/types";
 
 /** exchange: closed by Phoenix itself (the market settled, or auto-deleveraging). */
 export type Ending = "packedUp" | "takeProfit" | "stopLoss" | "liquidated" | "exchange";
@@ -98,5 +98,3 @@ export interface Records {
   costs(): Promise<Costs>;
   coins(cursor?: string): Promise<Page<CoinRow>>;
 }
-
-export const isGood = (m: string): m is Good => m === "SOL" || m === "BTC" || m === "ETH";

@@ -4,7 +4,7 @@
 // shown on every ending once the crew is home. Reason, then the cost breakdown (SPEC-ADDONS.md "Summary"):
 // price result, gate tolls, rent, bandits (already inside the price result) and the net result.
 
-import { FARMS } from "@/game/farms";
+import { PLACES } from "@/game/farms";
 import { defenderOf, herd } from "@/game/mapping";
 import { gameStore, useGameStore, type Ending } from "@/store/gameStore";
 import { dark, fa, fu, sg, sgs } from "./market/format";
@@ -23,15 +23,16 @@ const LINE: Copy = {
   manual: () => "You packed up at the current price. The coins went back to the market chest.",
   bell: () => "The price reached your shield (take-profit). The farm packed up and kept the profit.",
   stopLoss: (g) => `The price reached your line (stop-loss). The ${g.toLowerCase()} drove the attackers back and the farm packed up with what was left.`,
-  liquidated: () => "The price reached the burn-down price (liquidation). The farm and the desk are ash, and the coins you loaded are gone.",
+  liquidated: () => "The price reached the burn-down price (liquidation). This farm is ash, and the coins you loaded on it are gone. Your other farms and your coins at market are not touched.",
 };
 
 export function Summary() {
   const ending = useGameStore((s) => s.ending);
-  const home = useGameStore((s) => s.crew.phase === "home");
+  const home = useGameStore((s) => !!s.ending && s.farms[s.ending.farm].crew.phase === "home");
+  const more = useGameStore((s) => Object.values(s.farms).filter((f) => f.ending).length > 1);
   if (!ending || !home) return null;
 
-  const f = FARMS[ending.good];
+  const f = PLACES[ending.farm];
   const guards = herd(defenderOf(ending.side));
   return (
     <div className="absolute inset-0 z-[8] flex items-center justify-center p-3.5" style={{ background: "rgba(22,28,46,.5)" }}>
@@ -85,7 +86,7 @@ export function Summary() {
             </span>
           </div>
           <button className="md-btn-gold min-h-[52px] text-lg font-bold" onClick={gameStore.getState().dismissEnding}>
-            Back to the farms
+            {more ? "Next farm" : "Back to the farms"}
           </button>
         </div>
       </section>

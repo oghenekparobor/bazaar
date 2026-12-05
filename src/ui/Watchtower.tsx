@@ -3,14 +3,15 @@
 // The lookout: the enlarged price chart of any market.
 
 import { useEffect } from "react";
-import { GOODS, type Good } from "@/engine/types";
-import { FARM_NAME } from "@/game/farms";
+import type { Good } from "@/engine/types";
+import { FARM_ORDER, PLACES } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { PriceChart, TimeframePicker } from "./Chart";
 
 export function Watchtower() {
   const open = useGameStore((s) => s.watchtower);
-  const good = useGameStore((s): Good => s.chartGood ?? s.crew.good ?? s.selectedGood ?? "SOL");
+  const good = useGameStore((s): Good => s.chartGood ?? s.crew.good ?? s.selectedGood ?? s.assigned[s.focus]);
+  const assigned = useGameStore((s) => s.assigned);
 
   useEffect(() => {
     if (!open) return;
@@ -41,9 +42,9 @@ export function Watchtower() {
         </div>
         <div className="mb-2 flex flex-wrap justify-between gap-2">
           <div className="flex flex-wrap gap-1">
-            {GOODS.map((g) => (
+            {FARM_ORDER.map((id) => [assigned[id], PLACES[id].name] as const).map(([g, name]) => (
               <button key={g} aria-pressed={g === good} className="md-seg min-h-10 px-2.5 text-sm font-semibold" onClick={() => gameStore.getState().setWatchtower(true, g)}>
-                {FARM_NAME[g]} · {g}
+                {g} · {name}
               </button>
             ))}
           </div>

@@ -4,7 +4,8 @@
 import "server-only";
 import { BUILDER, builderPartOf } from "@/engine/builder";
 import { PAPER_TAKER_FEE } from "@/engine/math";
-import { GOODS, type Good, type Side } from "@/engine/types";
+import { FARM_ACCOUNT, SHARED_ACCOUNT } from "@/engine/phoenixMapping";
+import type { Good, Side } from "@/engine/types";
 import type { WalletKind } from "@/wallet/types";
 import type { Db } from "./db";
 import { phoenix } from "./reads";
@@ -59,6 +60,9 @@ export interface Found {
   walletKind: WalletKind;
 }
 
+/** The accounts Bazaar trades on. Each holds its own trade, even in the same market. */
+const ACCOUNTS = [SHARED_ACCOUNT, ...Object.values(FARM_ACCOUNT)];
+
 const spot = (market: string, k: { slot: number; slotIndex: number }) => `${market}-${k.slot}-${k.slotIndex}`;
 const triggered = (f: PhoenixFill) => /conditional/i.test(f.instructionType);
 const forced = (f: PhoenixFill) => /liquidat|adl|settle/i.test(`${f.instructionType} ${f.tradeType}`);
@@ -80,25 +84,25 @@ export function bazaarFills(rows: readonly PhoenixFill[], closes: readonly Phoen
   const mine = new Map(known.map((k) => [k.signature, k]));
   const reasons = new Map(closes.flatMap((c) => (c.closeKey ? [[spot(c.marketSymbol, c.closeKey), c.closeReason] as const] : [])));
   const sorted = rows
-    .filter((r) => r.subaccountIndex === 0 && GOODS.includes(r.marketSymbol as Good))
+    .filter((r) => ACCOUNTS.includes(r.subaccountIndex))
     .sort((a, b) => a.slot - b.slot || a.slotIndex - b.slotIndex || a.eventIndex - b.eventIndex);
   // One order can fill at several prices: one row per transaction and market.
   const groups = new Map<string, PhoenixFill[]>();
   for (const r of sorted) {
-    const key = `${r.signature} ${r.marketSymbol}`;
+    const key = `${r.signature} ${r.marketSymbol} ${r.subaccountIndex}`;
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);
   }
   const open = new Map<string, { id: string; side: Side; walletKind: WalletKind }>(), out: Found[] = [];
   for (const g of groups.values()) {
-    const first = g[0], last = g[g.length - 1], market = first.marketSymbol;
+    const first = g[0], last = g[g.length - 1], market = first.marketSymbol, at = `${market} ${first.subaccountIndex}`;
     const before = Number(first.baseLotsBefore), after = Number(last.baseLotsAfter), report = mine.get(first.signature);
     if (before === 0) {
-      open.delete(market);
-      if (after !== 0 && report) open.set(market, { id: first.signature, side: after > 0 ? "long" : "short", walletKind: report.wallet_kind });
+      open.delete(at);
+      if (after !== 0 && report) open.set(at, { id: first.signature, side: after > 0 ? "long" : "short", walletKind: report.wallet_kind });
     }
-    const trade = open.get(market);
+    const trade = open.get(at);
     if (!trade) continue;
     const ended = after === 0 || (before !== 0 && before > 0 !== after > 0);
     const sum = (f: (r: PhoenixFill) => number) => g.reduce((n, r) => n + f(r), 0);
@@ -122,7 +126,7 @@ export function bazaarFills(rows: readonly PhoenixFill[], closes: readonly Phoen
       tradeId: trade.id,
       walletKind: trade.walletKind,
     });
-    if (ended) open.delete(market);
+    if (ended) open.delete(at);
   }
   return out;
 }

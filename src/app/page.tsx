@@ -11,6 +11,7 @@ import { landCopyWhenReady } from "@/ui/market/actions";
 import { CameraButtons, LiveFrame, StampedeBanner, StatusLines, ToastLine, TopBar } from "@/ui/market/Chrome";
 import { Intro } from "@/ui/market/Intro";
 import { IslandView } from "@/ui/market/IslandView";
+import { NewsCard } from "@/ui/market/News";
 import { BottomHud } from "@/ui/market/Ledger";
 import { SheetHost } from "@/ui/market/Sheets";
 import { useUi } from "@/store/uiStore";
@@ -67,6 +68,7 @@ export default function Home() {
         {hall && <TownHall />}
         <LiveWarning />
         <Notices home />
+        <NewsCard />
         <Intro />
       </main>
     </WalletProviders>

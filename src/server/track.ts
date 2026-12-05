@@ -29,10 +29,10 @@ const maybe = (v: unknown, ok: boolean) => v === undefined || ok;
 export function parseReport(x: unknown): TrackRequest | null {
   if (!x || typeof x !== "object") return null;
   const r = x as Record<string, unknown>;
-  if (!decode58(r.wallet, 32) || !decode58(r.tradeId, 64) || !one(r.walletKind, "external", "privy") || !one(r.good, "SOL", "BTC", "ETH") || !one(r.side, "long", "short")) return null;
+  if (!decode58(r.wallet, 32) || !decode58(r.tradeId, 64) || !one(r.walletKind, "external", "privy") || !(typeof r.good === "string" && /^[A-Za-z0-9._-]{1,16}$/.test(r.good)) || !one(r.side, "long", "short")) return null;
   if (r.type === "fill") {
     if (!decode58(r.signature, 64) || !one(r.kind, "open", "increase", "partClose", "close") || !one(r.fillType, "market", "limit")) return null;
-    if (!within(r.price, 0.01, 1e7) || !within(r.size, 1e-9, 1e7) || !within(r.notionalUsdc, 0, 1e8)) return null;
+    if (!within(r.price, 1e-8, 1e7) || !within(r.size, 1e-9, 1e13) || !within(r.notionalUsdc, 0, 1e8)) return null;
     const f = r as unknown as FillReport;
     if (Math.abs(f.price * f.size - f.notionalUsdc) > 0.01 + f.notionalUsdc * 0.01) return null;
     if (!within(f.exchangeFeeUsdc, 0, 0.01 + f.notionalUsdc * 0.01) || !within(f.builderFeeUsdc, 0, 0.01 + f.notionalUsdc * 0.01)) return null;

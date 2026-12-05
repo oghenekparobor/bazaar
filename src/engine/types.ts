@@ -1,12 +1,40 @@
 // The trading contract from SPEC.md ("Trading interface"). Both engines implement it,
 // so the game behaves the same in Paper and Live. Change it here first, then in the spec.
 
-export type Good = "SOL" | "BTC" | "ETH";
+/** A market symbol, as Phoenix names it: "SOL", "NVDA", "GOLD". */
+export type Good = string;
+/** A place in the game that holds one trade at a time (SPEC-UPDATE-2.md). Which market it trades is the player's choice. */
+export type FarmId = "lumber" | "meat" | "gold";
 export type Side = "long" | "short";
 export type Mode = "paper" | "live";
 export type CloseReason = "manual" | "stopLoss" | "bell" | "liquidated";
 
+/** The markets the farms start with. */
 export const GOODS: readonly Good[] = ["SOL", "BTC", "ETH"];
+export const FARM_IDS: readonly FarmId[] = ["lumber", "meat", "gold"];
+export const DEFAULT_ASSIGNMENTS: Readonly<Record<FarmId, Good>> = { gold: "SOL", lumber: "BTC", meat: "ETH" };
+
+export type AssetClass = "crypto" | "equity" | "etf" | "commodity" | "fx";
+
+/** One market from Phoenix's live list. */
+export interface MarketInfo {
+  symbol: Good;
+  name: string;
+  assetClass: AssetClass;
+  /** Phoenix's own maximum. The game caps it at MAX_GAME_LEVERAGE. */
+  maxLeverage: number;
+  takerFeeRate: number;
+  /** Keeps hours: outside them Phoenix holds the price within closedBoundPct of the last outside price. Trading goes on. */
+  hasHours: boolean;
+  isOpen: boolean;
+  nextChangeAt: number | null; // ms, when it next opens or closes
+  closedBoundPct: number | null;
+  mark: number | null;
+  /** Change since a day ago, as a share. */
+  dayChange: number | null;
+  /** When the company reports its results, and whether before or after the trading day. */
+  earnings?: { at: number; hour: "before" | "after" | null }[];
+}
 
 export interface Position {
   good: Good;
@@ -129,6 +157,8 @@ export interface OpenParams {
 export interface TradingEngine {
   /** Live only: this wallet has no trading account yet. */
   readonly needsSetup?: boolean;
+  /** The market this engine trades (SPEC-UPDATE-1.md: one engine per farm). Rejects while a position is open. */
+  assign(good: Good): void;
   getState(): EngineState;
   subscribe(listener: (s: EngineState) => void): () => void;
   loadCoins(usdc: number): Promise<void>; // deposit; first-time setup in live
@@ -189,6 +219,8 @@ export interface PriceFeed {
   getCandles(good: Good, minutes: number): Promise<Candle[]>;
   /** The last `count` candles, oldest first. urgent: someone is waiting for them. */
   getOhlc?(good: Good, timeframe: Timeframe, count: number, urgent?: boolean): Promise<Ohlc[]>;
+  /** Every market that can be traded now. */
+  listMarkets?(): Promise<MarketInfo[]>;
   getMaxLeverage(good: Good): Promise<number>;
   /** Funding rate per period (fraction of notional; positive = longs pay) and the period in seconds. */
   getFunding?(good: Good): Promise<{ rate: number; intervalSec: number; openInterest?: number }>;

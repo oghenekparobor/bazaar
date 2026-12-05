@@ -9,6 +9,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
   BELL_PRESETS,
+  crewLeverage,
   STOP_PRESETS,
   LOAD_SIZES,
   distanceToLiqPct,
@@ -23,7 +24,7 @@ import { externalWallet } from "@/wallet/external";
 import { PaperEngine } from "@/engine/paperEngine";
 import { PhoenixEngine } from "@/engine/phoenixEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
-import { GOODS, type EngineState, type Good, type Mode, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
+import { GOODS, type EngineState, type Good, type MarketInfo, type Mode, type PriceTick, type Side, type TradingEngine } from "@/engine/types";
 import { cashStep, cashTone, crowdMood, crowdSize, dangerStage, ATTACKERS, attackerOf } from "@/game/mapping";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { RPC_URL, WalletProviders } from "@/ui/WalletProviders";
@@ -37,6 +38,18 @@ export default function DebugPage() {
     <WalletProviders>
       <Debug />
     </WalletProviders>
+  );
+}
+
+/** Every market a farm can trade, with its three crew sizes. */
+function Markets({ feed }: { feed: NudgeFeed }) {
+  const [list, setList] = useState<MarketInfo[]>([]);
+  useEffect(() => void feed.listMarkets().then(setList, () => {}), [feed]);
+  return (
+    <details>
+      <summary className="cursor-pointer text-zinc-500">{list.length} markets and their crew sizes</summary>
+      <pre className="mt-2 text-xs">{list.map((m) => `${m.symbol.padEnd(12)}${m.assetClass.padEnd(11)}max ${`${m.maxLeverage}x`.padEnd(5)} crew ${crewLeverage(m.maxLeverage).join(" / ")}${m.isOpen ? "" : "  closed"}`).join("\n")}</pre>
+    </details>
   );
 }
 
@@ -348,6 +361,7 @@ function Debug() {
       </section>
 
       {mode === "live" && address && <LiveHistory address={address} />}
+      {rig && <Markets feed={rig.feed} />}
 
       <details>
         <summary className="cursor-pointer text-zinc-500">Raw engine state</summary>

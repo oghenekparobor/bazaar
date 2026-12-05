@@ -75,18 +75,19 @@ export type CashTone = "profit" | "loss" | "even";
 export const cashTone = (unrealizedPnl: number): CashTone =>
   unrealizedPnl > 0 ? "profit" : unrealizedPnl < 0 ? "loss" : "even";
 
-// --- crew: a farmer at the farm, plus farmhands carrying to the storefront: 1 below 5x, 2 from 5x, 3 at 20x (Market Day v11) ---
+// --- crew: a farmer at the farm, plus workers carrying to the storefront: 1 below 5x, 2 from 5x, 3 at 20x (Market Day v11) ---
 
 export type CrewSize = 1 | 2 | 3;
 
-export const crewForLeverage = (leverage: number): CrewSize => crewOf(leverage);
+/** marketMax: the market's own leverage limit. The same leverage is a bigger crew on a market that allows less. */
+export const crewForLeverage = (leverage: number, marketMax?: number): CrewSize => crewOf(leverage, marketMax);
 
 // --- everything the scene needs for an open farm, in one object ---
 
 export interface FarmView {
   good: Good;
   side: Side;
-  /** Farmhands carrying goods to the storefront: 1 to 3 (from leverage). */
+  /** Workers carrying goods to the storefront: 1 to 3 (from leverage). */
   crew: CrewSize;
   leverage: number;
   crowd: { count: number; mood: CrowdMood };
@@ -96,14 +97,14 @@ export interface FarmView {
 }
 
 /** Derive the scene's view of the open position. null when the crew has no position. */
-export function deriveFarmView(position: Position | null, change60s: number): FarmView | null {
+export function deriveFarmView(position: Position | null, change60s: number, marketMax?: number): FarmView | null {
   if (!position) return null;
   const { side, entryPrice: entry, liqPrice: liq } = position;
   const value = danger(side, entry, position.markPrice, liq), stage = dangerStage(value);
   return {
     good: position.good,
     side: position.side,
-    crew: crewForLeverage(position.leverage),
+    crew: crewForLeverage(position.leverage, marketMax),
     leverage: position.leverage,
     crowd: { count: crowdSize(change60s), mood: crowdMood(position.side, change60s) },
     cash: {
@@ -123,5 +124,5 @@ export function deriveFarmView(position: Position | null, change60s: number): Fa
   };
 }
 
-/** "1 farmhand", "2 farmhands". */
-export const crewLabel = (n: CrewSize) => `${n} farmhand${n === 1 ? "" : "s"}`;
+/** "1 worker", "2 workers". */
+export const crewLabel = (n: CrewSize) => `${n} worker${n === 1 ? "" : "s"}`;

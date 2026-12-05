@@ -1,5 +1,5 @@
 // GET /api/cron/reconcile: the nightly check. Vercel Cron calls it with CRON_SECRET (vercel.json).
-import { timingSafeEqual } from "node:crypto";
+import { isScheduler } from "@/server/cronAuth";
 import { db, transaction } from "@/server/db";
 import { bazaarFills, checkFrom, knownFills, readHistory, saveWallet, walletsToCheck } from "@/server/reconcile";
 
@@ -8,8 +8,7 @@ export const maxDuration = 300;
 const STOP_MS = 240_000;
 
 export async function GET(request: Request) {
-  const want = Buffer.from(`Bearer ${process.env.CRON_SECRET}`), got = Buffer.from(request.headers.get("authorization") ?? "");
-  if (!process.env.CRON_SECRET || want.length !== got.length || !timingSafeEqual(want, got)) return new Response(null, { status: 404 });
+  if (!isScheduler(request)) return new Response(null, { status: 404 });
   const start = Date.now();
   let checked = 0, skipped = 0;
   try {

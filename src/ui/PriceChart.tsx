@@ -6,7 +6,8 @@
 import { CandlestickSeries, ColorType, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 import { TIMEFRAME_MS, type Good, type Ohlc, type Timeframe } from "@/engine/types";
-import { FARM_NAME } from "@/game/farms";
+import { farmIdOf } from "@/game/farms";
+import { useFarmOf } from "./market/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { useUi } from "@/store/uiStore";
 import { price } from "./common";
@@ -40,8 +41,11 @@ function Chart({ good, tf, compact }: { good: Good; tf: Timeframe; compact?: boo
   const last = useRef<Ohlc | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
 
-  const tick = useGameStore((s) => s.prices[good]);
-  const position = useGameStore((s) => (s.engine?.position?.good === good ? s.engine.position : null));
+  const tick = useGameStore((s) => s.prices[good]), farm = useFarmOf(good);
+  const position = useGameStore((s) => {
+    const id = farmIdOf(s.assigned, good);
+    return (id && s.farms[id].engine?.position) || null;
+  });
 
   // Build the chart and load the history once per good and timeframe.
   useEffect(() => {
@@ -162,7 +166,7 @@ function Chart({ good, tf, compact }: { good: Good; tf: Timeframe; compact?: boo
             </span>
           ))
         ) : (
-          <span>Start a harvest at the {FARM_NAME[good].toLowerCase()} to see entry, stop-loss, shield and burn-down lines here.</span>
+          <span>Start a harvest at the {farm.name.toLowerCase()} to see entry, stop-loss, shield and burn-down lines here.</span>
         )}
       </div>
     </div>

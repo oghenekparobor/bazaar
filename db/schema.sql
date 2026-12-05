@@ -106,3 +106,8 @@ create table if not exists news_fetch_log (
   last_status     text not null,          -- 'asking' | 'ok' | 'empty' | 'error'
   primary key (symbol, provider)
 );
+-- Markets on players' farms, so the scheduled job knows what to fetch. No wallet, no player.
+create table if not exists news_watch (
+  symbol        text primary key,
+  last_asked_at timestamptz not null
+);

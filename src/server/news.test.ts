@@ -3,7 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssetClass } from "@/engine/types";
 import type { Db } from "./db";
-import { coinsIn, headlines, tidy } from "./news";
+import { coinsIn, headlines, refreshWatched, tidy } from "./news";
 
 const pg = new PGlite(), db = pg as unknown as Db, schema = readFileSync("db/schema.sql", "utf8");
 const kinds = new Map<string, AssetClass>([["NVDA", "equity"], ["BTC", "crypto"], ["SOL", "crypto"], ["GOLD", "commodity"]]);
@@ -62,6 +62,19 @@ describe("headlines", () => {
     fetch.mockImplementation(async () => new Response("", { status: 429 }));
     expect(await headlines(db, ["NVDA"], kinds)).toEqual([]);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("the scheduled job fetches what players watch, and players then only read", async () => {
+    fetch.mockImplementation(async (u) => json(u.includes("crypto") ? [row(5, "Bitcoin climbs")] : [row(1, "Nvidia ships a chip")]));
+    expect(await refreshWatched(db, kinds)).toBe(0); // nobody watches anything yet
+    expect(fetch).not.toHaveBeenCalled();
+    await pg.exec("insert into news_watch values ('NVDA', now()), ('BTC', now()), ('GONE', now()), ('SOL', now() - interval '1 hour')");
+    expect(await refreshWatched(db, kinds)).toBe(2);
+    expect([asked("company-news"), asked("category=crypto")]).toEqual([1, 1]);
+    fetch.mockClear();
+    expect((await headlines(db, ["NVDA", "BTC"], kinds)).map((h) => h.symbol).sort()).toEqual(["BTC", "NVDA"]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await pg.query("select symbol from news_watch order by 1")).toMatchObject({ rows: [{ symbol: "BTC" }, { symbol: "GONE" }, { symbol: "NVDA" }] });
   });
 
   it("needs a whole word, in capitals for a ticker", () => {

@@ -138,8 +138,8 @@ async function fetchInto(db: Db, symbol: string, provider: string, get: () => Pr
   return !!items?.length;
 }
 
-/** The last day's headlines for these markets, at most five each. Providers are asked first when the saved ones are old. */
-export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()): Promise<Headline[]> {
+/** Asks the providers about these markets, where the saved copy is old and the minute's calls allow. */
+export async function refresh(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
   const coins = [...kinds].filter(([, k]) => k === "crypto").map(([s]) => s);
   const jobs = symbols.filter((s) => kinds.get(s) === "equity" || kinds.get(s) === "etf").map(async (s) => {
     if (!(await claim(db, s, "finnhub_company"))) return;
@@ -148,6 +148,10 @@ export async function headlines(db: Db, symbols: readonly string[], kinds: Reado
   // One feed covers every coin.
   if (symbols.some((s) => kinds.get(s) === "crypto")) jobs.push(claim(db, "*", "finnhub_crypto").then(async (mine) => void (mine && (await fetchInto(db, "*", "finnhub_crypto", () => crypto(coins))))));
   await Promise.all(jobs);
+}
+
+/** The saved headlines of the last day, at most five a market. */
+export async function saved(db: Db, symbols: readonly string[]): Promise<Headline[]> {
   const { rows } = await db.query<{ id: string; symbol: string; headline: string; summary: string | null; url: string; source: string; at: Date }>(
     `select id, symbol, headline, summary, url, source_name as source, published_at as at from
        (select *, row_number() over (partition by symbol order by published_at desc) n from news_items where symbol = any($1::text[]) and published_at > now() - interval '24 hours') t
@@ -155,6 +159,30 @@ export async function headlines(db: Db, symbols: readonly string[], kinds: Reado
     [symbols],
   );
   return rows.map((r) => ({ ...r, id: String(r.id), at: new Date(r.at).getTime() }));
+}
+
+const WATCH_MINUTES = 15, JOB = ["#job", "schedule"] as const;
+
+/** A player asks: remember what they watch, then answer from the saved copy. Only when the scheduled job has stopped does the request ask the providers itself. */
+export async function headlines(db: Db, symbols: readonly string[], kinds: ReadonlyMap<string, AssetClass>, now = Date.now()): Promise<Headline[]> {
+  await db.query(
+    `insert into news_watch select s, now() from unnest($1::text[]) s
+     on conflict (symbol) do update set last_asked_at = now() where news_watch.last_asked_at < now() - interval '1 minute'`,
+    [symbols],
+  );
+  const { rows } = await db.query("select 1 from news_fetch_log where symbol = $1 and provider = $2 and last_fetched_at > now() - interval '3 minutes'", [...JOB]);
+  if (!rows.length) await refresh(db, symbols, kinds, now);
+  return saved(db, symbols);
+}
+
+/** The scheduled job: every market a player watched in the last quarter hour, for everyone at once. */
+export async function refreshWatched(db: Db, kinds: ReadonlyMap<string, AssetClass>, now = Date.now()) {
+  await db.query(`insert into news_fetch_log values ($1, $2, now(), 'ok') on conflict (symbol, provider) do update set last_fetched_at = now()`, [...JOB]);
+  await db.query(`delete from news_watch where last_asked_at < now() - make_interval(mins => $1::int)`, [WATCH_MINUTES]);
+  const { rows } = await db.query<{ symbol: string }>("select symbol from news_watch order by last_asked_at desc");
+  const symbols = rows.map((r) => r.symbol).filter((s) => kinds.has(s));
+  await refresh(db, symbols, kinds, now);
+  return symbols.length;
 }
 
 let list: { at: number; kinds: Promise<Map<string, AssetClass>> } | null = null;

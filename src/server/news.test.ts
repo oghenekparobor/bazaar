@@ -50,6 +50,20 @@ describe("headlines", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("stays quiet once the minute's calls are used up, and answers from the saved copy", async () => {
+    await pg.exec("insert into news_fetch_log select 'X' || g, 'finnhub_company', now(), 'ok' from generate_series(1, 50) g");
+    fetch.mockImplementation(async () => json([row(1, "Nvidia ships a chip")]));
+    expect(await headlines(db, ["NVDA"], kinds)).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when a provider answers 429", async () => {
+    fetch.mockImplementation(async () => new Response("", { status: 429 }));
+    expect(await headlines(db, ["NVDA"], kinds)).toEqual([]);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
   it("needs a whole word, in capitals for a ticker", () => {
     expect(coinsIn("Consolation for SOLAR firms, sol", ["SOL"])).toEqual([]);
     expect(coinsIn("SOL, kPEPE's rival PEPE and Ether", ["SOL", "kPEPE", "ETH", "BTC"])).toEqual(["SOL", "kPEPE", "ETH"]);

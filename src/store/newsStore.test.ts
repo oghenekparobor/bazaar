@@ -47,6 +47,24 @@ describe("the news queue", () => {
     expect(shown.filter(Boolean)).toHaveLength(MAX_HEADLINES);
   });
 
+  it("lets headlines about a running trade past the hourly cap", () => {
+    for (let i = 0; i < 9; i++) pushNews(item(`h${i}`, { kind: "headline", farm: "gold", symbol: DEFAULT_ASSIGNMENTS.gold }));
+    let shown = 0;
+    for (let i = 0; i < 9; i++) {
+      stepNews(Date.now(), false, DEFAULT_ASSIGNMENTS, new Set(["gold"]));
+      if (newsStore.getState().card) shown++;
+      dismissNews("skipped");
+      vi.advanceTimersByTime(GAP_MS);
+    }
+    expect(shown).toBe(9);
+  });
+
+  it("puts an old headline in the log without a card", () => {
+    pushNews(item("old", { kind: "headline" }), false);
+    expect(newsStore.getState().log.map((n) => n.id)).toEqual(["old"]);
+    expect(step()).toBeNull();
+  });
+
   it("shows an item once, and nothing late, switched off or about a market no farm has", () => {
     pushNews(item("a"));
     step();

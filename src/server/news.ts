@@ -8,7 +8,9 @@ import { phoenix } from "./reads";
 
 /** Off until Finnhub and Alpaca allow it in writing. */
 export const headlinesOn = () => process.env.NEWS_HEADLINES_ENABLED === "true";
-const ttlMinutes = () => Number(process.env.NEWS_TTL_MINUTES) || 10;
+const ttlMinutes = () => Number(process.env.NEWS_TTL_MINUTES) || 1;
+/** Calls a minute for all players together, under each free plan (Finnhub 60, Alpaca 200). */
+const BUDGET: Record<string, number> = { finnhub: 50, alpaca: 150 };
 const DAY = 86_400_000, KEEP = 20;
 
 interface Item {
@@ -101,13 +103,15 @@ async function crypto(coins: readonly string[]) {
   return tidy(rows.flatMap((r) => coinsIn(plain(r.headline), coins).map((c) => fromFinnhub(r, c))));
 }
 
-/** Only the first caller in each ten minutes gets true. */
+/** Only the first caller in each few minutes gets true, and nobody once the provider's minute is used up. */
 async function claim(db: Db, symbol: string, provider: string) {
+  const company = provider.split("_")[0];
   const { rows } = await db.query(
-    `insert into news_fetch_log values ($1, $2, now(), 'asking')
+    `insert into news_fetch_log select $1, $2, now(), 'asking'
+       where (select count(*) from news_fetch_log where provider like $4 || '%' and last_fetched_at > now() - interval '1 minute') < $5
      on conflict (symbol, provider) do update set last_fetched_at = now(), last_status = 'asking' where news_fetch_log.last_fetched_at < now() - make_interval(mins => $3::int)
      returning 1`,
-    [symbol, provider, ttlMinutes()],
+    [symbol, provider, ttlMinutes(), company, BUDGET[company] ?? 50],
   );
   return rows.length > 0;
 }
@@ -118,7 +122,8 @@ async function fetchInto(db: Db, symbol: string, provider: string, get: () => Pr
   try {
     items = await get();
   } catch (e) {
-    console.error(`News ${provider} ${symbol}:`, e instanceof Error ? e.message : e);
+    // Over the provider's limit: quietly keep the saved copy.
+    if (!(e instanceof Error && e.message === "HTTP 429")) console.error(`News ${provider} ${symbol}:`, e instanceof Error ? e.message : e);
   }
   if (items?.length) {
     const col = (f: (i: Item) => unknown) => items.map(f);

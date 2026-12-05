@@ -17,7 +17,9 @@ export const CARD_MS = 12_000;
 export const GAP_MS = 90_000;
 /** Headlines an hour. */
 export const MAX_HEADLINES = 6;
-const POLL_MS = 600_000;
+const POLL_MS = 30_000;
+/** Older headlines go to the log without a card. */
+const FRESH_MS = 3_600_000;
 const FIRST_MS = 8000; // after the page opens
 
 export type NewsSettings = Record<"all" | NewsKind, boolean>;
@@ -57,11 +59,11 @@ export const useNews = <T,>(selector: (s: NewsStore) => T) => useStore(newsStore
 let told: number[] = [];
 let queue: NewsItem[] = [], seen = new Set<string>(), quietUntil = 0;
 
-export function pushNews(item: NewsItem) {
+export function pushNews(item: NewsItem, card = true) {
   if (seen.has(item.id) || newsStore.getState().card?.id === item.id) return;
   const i = queue.findIndex((q) => q.id === item.id);
   if (i >= 0) queue[i] = item; // the same news with a fresher time
-  else queue.push(item);
+  else if (card) queue.push(item);
   const log = [item, ...newsStore.getState().log.filter((x) => x.id !== item.id)].slice(0, 50);
   newsStore.setState({ log });
   save(LOG, log);
@@ -90,7 +92,7 @@ function isBlocked(s: GameStore) {
 }
 
 /** Once a second: run the card's time down, or show the next one. */
-export function stepNews(now: number, blocked: boolean, assigned: GameStore["assigned"]) {
+export function stepNews(now: number, blocked: boolean, assigned: GameStore["assigned"], trading: ReadonlySet<FarmId> = new Set()) {
   const s = newsStore.getState(), { card, held, settings } = s;
   if (s.blocked !== blocked) newsStore.setState({ blocked });
   if (card) {
@@ -102,12 +104,12 @@ export function stepNews(now: number, blocked: boolean, assigned: GameStore["ass
   if (blocked || now < quietUntil) return;
   // Kinds that are switched off wait in the log, not here.
   queue = queue.filter((q) => settings.all && settings[q.kind] && (q.until == null || now < q.until) && !(q.kind !== "village" && q.farm && assigned[q.farm] !== q.symbol));
-  // The player's own farms and dates come before the outside world.
+  // The player's own farms and dates come first, then stories about a running trade, then the rest within the hourly cap.
   told = told.filter((t) => now - t < 3_600_000);
-  const next = queue.find((q) => q.kind !== "headline") ?? (told.length < MAX_HEADLINES ? queue[0] : undefined);
+  const next = queue.find((q) => q.kind !== "headline") ?? queue.find((q) => q.farm && trading.has(q.farm)) ?? (told.length < MAX_HEADLINES ? queue[0] : undefined);
   if (!next) return;
   queue = queue.filter((q) => q !== next);
-  if (next.kind === "headline") told.push(now);
+  if (next.kind === "headline" && !(next.farm && trading.has(next.farm))) told.push(now);
   seen.add(next.id);
   save(SEEN, [...seen].slice(-300));
   newsStore.setState({ card: { ...next, left: CARD_MS } });
@@ -127,7 +129,7 @@ async function readHeadlines() {
   }
   for (const h of got.items) {
     const farm = farmIdOf(gameStore.getState().assigned, h.symbol);
-    if (farm) pushNews(storyNews(farm, h));
+    if (farm) pushNews(storyNews(farm, h), Date.now() - h.at < FRESH_MS);
   }
 }
 
@@ -171,14 +173,17 @@ export function startNews(): () => void {
     const found = each((id): Found => ({ position: s.farms[id].engine?.position ?? null, close: s.farms[id].engine?.lastClose ?? null }));
     const sum = ready && back - left.at >= AWAY_MS ? awayNews(left, found, now) : null;
     if (sum) pushNews(sum);
-    else held.forEach(pushNews);
+    else held.forEach((n) => pushNews(n));
     held = [];
     left = null;
     save(LEFT, null);
   };
   const onVisible = () => {
     if (document.hidden) leave();
-    else back = Date.now();
+    else {
+      back = Date.now();
+      changed = true; // ask for headlines at once
+    }
   };
 
   let asked = 0, changed = false;
@@ -195,11 +200,11 @@ export function startNews(): () => void {
   });
   const look = () => {
     const s = gameStore.getState(), now = Date.now();
-    macroNews(macroDates, now).forEach(pushNews);
+    macroNews(macroDates, now).forEach((n) => pushNews(n));
     for (const id of FARM_IDS) {
       const m = marketOf(s, s.assigned[id]), soon = hoursNews(id, m, now);
       if (soon) pushNews(soon);
-      earningsNews(id, m, now).forEach(pushNews);
+      earningsNews(id, m, now).forEach((n) => pushNews(n));
     }
   };
   look();
@@ -212,7 +217,7 @@ export function startNews(): () => void {
       changed = false;
       void readHeadlines();
     }
-    stepNews(now, isBlocked(s), s.assigned);
+    stepNews(now, isBlocked(s), s.assigned, new Set(FARM_IDS.filter((id) => s.farms[id].engine?.position)));
   }, 1000);
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("pagehide", leave);

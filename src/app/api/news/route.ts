@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   try {
     const kinds = await marketKinds();
     const symbols = [...new Set((new URL(request.url).searchParams.get("symbols") ?? "").split(","))].filter((s) => kinds.has(s)).slice(0, 3);
-    return Response.json({ on: true, items: symbols.length ? await headlines(db, symbols, kinds) : [] }, { headers: { "Cache-Control": "public, s-maxage=60" } });
+    return Response.json({ on: true, items: symbols.length ? await headlines(db, symbols, kinds) : [] }, { headers: { "Cache-Control": "public, s-maxage=15" } });
   } catch (e) {
     // The game goes on without headlines.
     console.error("News:", e instanceof Error ? e.message : e);

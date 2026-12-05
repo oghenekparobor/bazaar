@@ -188,9 +188,6 @@ export function CameraButtons() {
       <button className={`${b} text-[22px]`} title="Rotate right (E)" onClick={() => islandRef.current?.rotBy(0.35)}>
         ⟳
       </button>
-      <button className="md-btn-gold h-11 w-11 text-[11px] font-bold" title="Town hall: all your records" onClick={() => uiStore.setState({ hall: true, sheet: null })}>
-        Rec
-      </button>
       <button className="md-panel h-11 w-11 cursor-pointer text-[11px] font-bold" title="The Chief's news" onClick={() => uiStore.getState().open("news")}>
         News
       </button>

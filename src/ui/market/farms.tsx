@@ -37,7 +37,7 @@ export function farmState(s: GameStore, id: FarmId, now: number) {
     ? "At the toll gate"
     : p
       ? d >= 0.25 ? (d >= 0.75 ? "Ablaze" : stageText(p.side, d)) : `Working ${sg(p.netPnl)}`
-      : t.ending?.reason === "liquidated" ? "Burned down" : hours.open ? "Idle · tap to trade" : `Closed${left ? ` · ${left}` : ""}`;
+      : t.engine?.trap ? `Trap set at ${fp(t.engine.trap.price)}` : t.ending?.reason === "liquidated" ? "Burned down" : hours.open ? "Idle · tap to trade" : `Closed${left ? ` · ${left}` : ""}`;
   return { good, p, danger: d, hours, left, text };
 }
 
@@ -81,7 +81,7 @@ export function IdleChips() {
   const s = useGameStore((x) => x), now = useNow(5000);
   return FARM_ORDER.map((id) => {
     const f = PLACES[id], v = farmState(s, id, now), t = s.prices[v.good];
-    const state = s.farms[id].opening ? "at the gate" : s.farms[id].ending?.reason === "liquidated" ? "burned down" : v.hours.open ? "idle" : `closed${v.left ? ` ${v.left}` : ""}`;
+    const state = s.farms[id].opening ? "at the gate" : s.farms[id].engine?.trap ? "trap set" : s.farms[id].ending?.reason === "liquidated" ? "burned down" : v.hours.open ? "idle" : `closed${v.left ? ` ${v.left}` : ""}`;
     return (
       <button key={id} onClick={openFarm(id)} className="md-btn flex min-h-[50px] flex-none items-center gap-2 py-1 pl-2 pr-3 text-left">
         <span className="h-3.5 w-3.5 flex-none border-2 border-[#161c2e]" style={{ background: f.colour }} />
@@ -113,7 +113,7 @@ export function FarmRows() {
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <span className="text-[15px] font-bold">{v.good}</span>
               <span className="truncate text-[11px]">
-                {f.name} · {v.p ? `${v.p.side} ×${v.p.leverage}` : s.farms[id].opening ? "at the gate" : v.hours.open ? "idle" : "closed"}
+                {f.name} · {v.p ? `${v.p.side} ×${v.p.leverage}` : s.farms[id].opening ? "at the gate" : s.farms[id].engine?.trap ? "trap set" : v.hours.open ? "idle" : "closed"}
               </span>
             </span>
             <span className="text-sm font-bold" style={{ color: v.p && v.danger < 0.5 ? dark(v.p.netPnl) : undefined }}>

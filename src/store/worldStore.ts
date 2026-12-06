@@ -12,6 +12,8 @@ export interface CopyDraft {
   liqPrice: number | null;
   stopPrice: number | null;
   takeProfitPrice: number | null;
+  /** The farm the player chose in the copy dialog. The farm already on that market always wins. */
+  farm?: FarmId;
 }
 export interface Notice {
   id: number;

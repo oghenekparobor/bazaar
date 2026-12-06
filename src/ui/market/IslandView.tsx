@@ -4,20 +4,22 @@
 // The canvas is drawn by game/island/Island; this component only owns the DOM around it.
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { hoursOf } from "@/engine/markets";
 import type { FarmId, Good, Position } from "@/engine/types";
 import { crowdOf } from "@/engine/volatility";
 import { FARM_ORDER, PLACES, farmIdOf } from "@/game/farms";
 import { RIVALS, crewForLeverage } from "@/game/mapping";
-import { Island, type IslandFarm, type IslandView as View } from "@/game/island/Island";
-import { GATE, SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
+import { Island, islandProgress, onIslandProgress, type IslandFarm, type IslandView as View } from "@/game/island/Island";
+import { GATE, MOORING, SPOTS, WORLD_H, WORLD_W } from "@/game/island/world";
 import { burstOf, focusGood, gameStore, levelOf, marketOf, useGameStore, windOf, type GameStore } from "@/store/gameStore";
 import { uiStore } from "@/store/uiStore";
 import { dur, fp, fu, lite, pc, dark, sg } from "./format";
 import { openLoad, openPicker, pickFarm } from "./actions";
 import { CLASS_NAME, FarmRows, useNow } from "./farms";
 import { islandRef } from "./islandRef";
+import { preloadSea } from "@/game/sea/images";
 
 const rivals = (s: GameStore, g: Good) => {
   const r = s.rates[g], c = r && crowdOf(r.funding, r.intervalSec);
@@ -55,7 +57,7 @@ function farmView(s: GameStore, id: FarmId): IslandFarm {
     rivals: rivals(s, good),
     ash: t.ending?.reason === "liquidated",
     opening: t.opening ? { crew: crew(t.opening.leverage), at: t.opening.at } : null,
-    lastFill: fill ? { kind: fill.kind, fee: fill.feeUsdc, builder: fill.builderFeeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, at: fill.at } : null,
+    lastFill: fill ? { kind: fill.kind, fee: fill.feeUsdc, builder: fill.builderFeeUsdc, slip: fill.slippageUsdc, bps: fill.slippageBps, estimate: fill.isEstimate, maker: fill.liquidity === "maker", at: fill.at } : null,
     rentVisit: e?.rent?.lastVisit ? { amount: e.rent.lastVisit.amountUsdc, at: e.rent.lastVisit.at } : null,
     lastClose: e?.lastClose && t.ending ? { reason: e.lastClose.reason, win: t.ending.net >= 0, funding: e.lastClose.fundingPaid, at: e.lastClose.at } : null,
   };
@@ -100,12 +102,18 @@ export function IslandView() {
   useEffect(() => {
     const isl = new Island(vp.current!, world.current!, canvas.current!, overlay.current!, viewOf);
     islandRef.current = isl;
+    // Once the island is up and the page is quiet, fetch the open sea's pictures, so setting sail draws at once.
+    const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 2500));
+    const cancelIdle = window.cancelIdleCallback ?? window.clearTimeout;
+    const wait = idle(() => preloadSea());
     return () => {
+      cancelIdle(wait);
       isl.dispose();
       islandRef.current = null;
     };
   }, []);
 
+  const router = useRouter();
   const tap = (fn: () => void) => () => {
     if (!islandRef.current?.wasDrag()) fn();
   };
@@ -128,6 +136,7 @@ export function IslandView() {
           {FARM_ORDER.map((id) => (
             <Hit key={id} x={PLACES[id].x * 4} y={PLACES[id].y * 4 + 30} w={300} h={210} title={PLACES[id].name} onClick={tap(() => pickFarm(id))} />
           ))}
+          <Hit x={MOORING[0]} y={MOORING[1] + 20} w={200} h={170} title="Your ship · set sail to the open sea" onClick={tap(() => router.push("/world"))} />
           <Hit {...SPOTS.hall} title="Town hall · all your records" onClick={tap(() => uiStore.setState({ hall: true, sheet: null }))} />
           <Hit {...SPOTS.home} title="Home · your wallet" onClick={tap(() => openLoad("out"))} />
           <Hit {...SPOTS.chest} title="Market chest · trading balance" onClick={tap(() => openLoad("in"))} />
@@ -140,7 +149,49 @@ export function IslandView() {
         <Labels />
       </div>
       <FarmRows />
+      <Preloader />
     </>
+  );
+}
+
+/**
+ * Covers the island until its first full frame is on screen, so the player never sees bare water or labels with no
+ * land under them. Sent in the page's HTML, so it shows before any code runs. Once the island has been drawn it is
+ * kept for the life of the page, and coming back to it shows no preloader at all.
+ */
+/** The island's own 8-frame boat sprite, rocking. In the component so it works before any stylesheet has loaded. */
+const BOAT_CSS = `.island-boat{background:url(/assets/ts/boat.webp) 0 0/800% 100% no-repeat;image-rendering:pixelated;animation:island-boat 1.2s steps(8) infinite}
+@keyframes island-boat{to{background-position:114.2857% 0}}
+@media (prefers-reduced-motion:reduce){.island-boat{animation:none}}`;
+
+function Preloader() {
+  const p = useSyncExternalStore(onIslandProgress, islandProgress, () => 0);
+  const [gone, setGone] = useState(() => islandProgress() >= 1);
+  // Never in the way for long: if the island cannot be drawn (a sprite server down, say), the game still shows.
+  useEffect(() => {
+    const t = setTimeout(() => setGone(true), 10_000);
+    return () => clearTimeout(t);
+  }, []);
+  if (gone) return null;
+  const done = p >= 1;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy={!done}
+      onTransitionEnd={() => done && setGone(true)}
+      className="md fixed inset-0 z-[40] flex items-center justify-center transition-opacity duration-300"
+      style={{ opacity: done ? 0 : 1, pointerEvents: done ? "none" : "auto", background: "#47aba9 url(/assets/ts/wbg.webp) repeat", imageRendering: "pixelated" }}
+    >
+      <div className="md-panel flex w-[min(300px,calc(100%-48px))] flex-col items-center gap-2 px-5 pb-4 pt-2">
+        <style>{BOAT_CSS}</style>
+        <div className="island-boat h-[96px] w-[96px]" aria-hidden />
+        <div className="text-[17px] font-bold">Rowing to your island…</div>
+        <div className="h-4 w-full border-[3px] border-[#161c2e] bg-[#f4e6bf]">
+          <div className="h-full bg-[#e0c46a] transition-[width] duration-200" style={{ width: `${Math.round(p * 100)}%`, boxShadow: "inset 0 -3px 0 #c49a3c" }} />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -196,16 +247,17 @@ function Labels() {
         <span className="md-label text-[11px]">Lookout</span>
         <span className="whitespace-nowrap text-[11px]">tap for price charts</span>
       </button>
+      {/* The jetty's sign (SPEC-UPDATE-3.md): the way out to the open sea. */}
       <Link
         href="/world"
-        data-wx="-195"
-        data-wy="200"
-        data-oy="110"
+        data-wx="-117.5"
+        data-wy="345"
+        data-oy="14"
         className={`${dot} pointer-events-auto flex flex-col items-center leading-tight`}
         style={{ background: "#7a5230", color: "#fff6e3", border: "3px solid #2a2018", padding: "4px 10px" }}
       >
-        <span className="md-label text-[12px]">The World →</span>
-        <span className="whitespace-nowrap text-[11px]">visit real traders</span>
+        <span className="md-label text-[12px]">⚓ Set sail →</span>
+        <span className="whitespace-nowrap text-[11px]">real traders at sea</span>
       </Link>
       {minor(-22, 268, "Troll's cave", "toll keeper · fees")}
       {minor(405, -70, "Bear den · hills", "danger comes from here")}

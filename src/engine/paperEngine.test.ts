@@ -400,6 +400,12 @@ describe("add-ons: fee, slippage, rent, added margin (SPEC-ADDONS.md worked exam
     expect(s.lastFill).toMatchObject({ kind: "open", feeUsdc: 1, slippageUsdc: 0, fillPrice: 200 });
   });
 
+  it("a Paper market open is a taker fill at the market's taker rate", async () => {
+    feed.feeRate = 0.00035;
+    await openWorkedExample();
+    expect(engine.getState().lastFill).toMatchObject({ liquidity: "taker", feeRate: 0.00035 });
+  });
+
   it("slippage: a buy quoted at 200.00 filling at 200.06 is 3 bps and 0.60 USDC (inside the price result)", async () => {
     feed.fill = 200.06;
     feed.tick("SOL", 200);
@@ -561,5 +567,61 @@ describe("changing size", () => {
     await expect(engine.closePart(1)).rejects.toThrow();
     expect(engine.getState().position!.size).toBeCloseTo(2.5);
     expect(engine.getState().busy).toBeNull();
+  });
+});
+
+describe("traps (Paper)", () => {
+  const trap = { good: "SOL", side: "long" as const, price: 190, collateralUsdc: 50, leverage: 4, stopPrice: 180, takeProfitPrice: 220 };
+  const ready = async () => {
+    feed.tick("SOL", 200);
+    await engine.loadCoins(100);
+  };
+
+  it("reserves its coins and gives them back when picked up", async () => {
+    await ready();
+    await engine.setTrap(trap);
+    expect(engine.getState().marketUsdc).toBe(50);
+    expect(engine.getState().trap).toMatchObject({ price: 190, collateralUsdc: 50 });
+    await engine.pickUpTrap();
+    expect(engine.getState()).toMatchObject({ marketUsdc: 100, trap: null });
+  });
+
+  it("is refused when the price is already there, or with a trap already set", async () => {
+    await ready();
+    await expect(engine.setTrap({ ...trap, price: 205 })).rejects.toThrow("Price is already there. Use Start harvest.");
+    await engine.setTrap(trap);
+    await expect(engine.setTrap(trap)).rejects.toThrow("A trap is already set here");
+  });
+
+  it("fills at its own price as a maker: maker fee, no slippage, guards on", async () => {
+    await ready();
+    feed.fill = 999; // the book is never read for a trap
+    await engine.setTrap(trap);
+    feed.tick("SOL", 195);
+    expect(engine.getState().position).toBeNull();
+    feed.tick("SOL", 189.5);
+    const s = engine.getState();
+    expect(s.trap).toBeNull();
+    expect(s.marketUsdc).toBe(50);
+    expect(s.position).toMatchObject({ entryPrice: 190, collateralUsdc: 50, leverage: 4, stopPrice: 180, takeProfitPrice: 220 });
+    // 200 USDC of trade at the 0.5 bps fallback maker rate
+    expect(s.lastFill).toMatchObject({ liquidity: "maker", feeRate: 0.00005, fillPrice: 190, slippageUsdc: 0 });
+    expect(s.lastFill!.exchangeFeeUsdc).toBeCloseTo(0.01, 10);
+  });
+
+  it("checks its guards against the trap's price", async () => {
+    await ready();
+    await expect(engine.setTrap({ ...trap, stopPrice: 195 })).rejects.toThrow("stop loss must be below");
+  });
+
+  it("is kept in the save", async () => {
+    const storage = new MemoryStorage();
+    engine.dispose();
+    engine = makeEngine(storage);
+    await ready();
+    await engine.setTrap(trap);
+    engine.dispose();
+    engine = makeEngine(storage);
+    expect(engine.getState()).toMatchObject({ marketUsdc: 50, trap: { price: 190 } });
   });
 });

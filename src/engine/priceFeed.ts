@@ -149,6 +149,11 @@ export class PhoenixPriceFeed implements PriceFeed {
   }
 
   /** Taker fee as a fraction of notional (the market JSON's takerFee, e.g. 0.00035 = 3.5 bps). */
+  async getMakerFeeRate(good: Good): Promise<number | null> {
+    const fee = (await this.market(good)).makerFee;
+    return typeof fee === "number" && fee >= 0 ? fee : null;
+  }
+
   async getTakerFeeRate(good: Good): Promise<number | null> {
     const fee = (await this.market(good)).takerFee;
     return typeof fee === "number" && fee >= 0 ? fee : null;
@@ -307,6 +312,7 @@ interface StatsRow {
 interface MarketJson {
   leverageTiers?: { maxLeverage?: number }[];
   takerFee?: number;
+  makerFee?: number;
 }
 
 /** Size-weighted average price for `size` units from levels [price, size], best first. null if the book is too thin. */

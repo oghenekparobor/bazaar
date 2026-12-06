@@ -37,6 +37,11 @@ export const MAP = [
   ".........................11111111111111111.........",
   "............................11111111111............",
 ];
+/** The jetty to the open sea, in ground px: x0, y0, x1, y1. Off the home islet's south shore, over water. */
+export const JETTY: [number, number, number, number] = [-512, 1000, -456, 1190];
+/** Where the player's ship lies, off the end of the jetty. */
+export const MOORING: [number, number] = [-470, 1330];
+
 export const TX0 = -19;
 export const TY0 = -8;
 
@@ -423,6 +428,8 @@ export const IMGS = [
   "skull",
   "shark",
   "boat",
+  // The player's own ship, moored at the jetty: the same ship that says "You" at sea. Served from the sea's art.
+  "sea:homeship",
   "fire",
   "t1",
   "t2",

@@ -105,6 +105,38 @@ body {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* A row of choices in one sand panel, like Paper/Live on the island: the chosen one is filled with ink. */
+.md-tabs {
+  display: flex;
+  overflow: hidden;
+}
+.md-tabs > button {
+  cursor: pointer;
+  font-family: inherit;
+  color: #161c2e;
+  background: transparent;
+}
+.md-tabs > button + button {
+  border-left: 3px solid rgba(22, 28, 46, 0.18);
+}
+.md-tabs > button:hover {
+  background: #f4e6bf;
+}
+.md-tabs > button[aria-pressed="true"],
+.md-tabs > button[aria-selected="true"] {
+  background: #161c2e;
+  color: #fff6e3;
+}
+/* A drop-down dressed as an island button. */
+.md-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, #161c2e 50%), linear-gradient(135deg, #161c2e 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 9px) 52%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
 .md-range {
   width: 100%;
   accent-color: #e8730c;

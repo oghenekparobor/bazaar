@@ -3,10 +3,10 @@
 // Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
 
 import { useEffect, useState, type ReactNode } from "react";
-import type { Good, Position } from "@/engine/types";
+import type { Good, Position, Trap } from "@/engine/types";
 import { BUILDER, MAX_BUILDER_BPS } from "@/engine/builder";
 import { ADD_STEPS, PART_STEPS, grown, shrunk } from "@/engine/resize";
-import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, liquidationHit, STOP_PRESETS, bellAt, crewLeverage, crewOf, effectiveLeverage, gameMax, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
+import { GUARD_STEPS, MARGIN_STEPS, PAPER_TAKER_FEE, feeFor, trapSaving, liquidationHit, STOP_PRESETS, bellAt, crewLeverage, crewOf, effectiveLeverage, gameMax, feeOf, stopLossFor, stopPastLiq, stopPrice, liqFromMargin, liqPrice, marginOf, rentPerHour } from "@/engine/math";
 import { setSharing, sharing } from "@/analytics/product";
 import { hoursOf } from "@/engine/markets";
 import { FARM_ORDER, PLACES, farmIdOf } from "@/game/farms";
@@ -121,6 +121,9 @@ function TradeSheet() {
   const wind = useWindLine(good ?? undefined, tick?.mark, draftLiq);
   const id = useGameStore((s) => farmIdOf(s.assigned, good)), market = useGameStore((s) => (good ? marketOf(s, good) : undefined));
   const now = useNow(30_000), hours = hoursOf(now ? market : undefined, now);
+  // The trap panel: the same farm, side and coins, waiting at a price instead of going now.
+  const [trapOn, setTrapOn] = useState(false);
+  const [away, setAway] = useState<number>(TRAP_STEPS[1]);
   if (!good || !id) return null;
   const f = PLACES[id], levels = crewLeverage(maxLev ?? 20), guardsAre = herd(defenderOf(trip.side)), foes = herd(attackerOf(trip.side)).toLowerCase();
   const { setTrip } = gameStore.getState();
@@ -129,7 +132,7 @@ function TradeSheet() {
   const avail = availableCoins();
   const coins = Math.min(trip.coins, avail);
   const lev = draftLev;
-  const blocked = engine?.position ? "This farm is already working. Pack it up first." : phase !== "home" ? "The crew is still on its way. One moment." : null;
+  const blocked = engine?.position ? "This farm is already working. Pack it up first." : engine?.trap ? "A trap is set on this farm. Pick it up to trade now." : phase !== "home" ? "The crew is still on its way. One moment." : null;
   const liq = draftLiq;
   const stopAt = mark && trip.stop != null ? stopPrice(trip.side, mark, lev, trip.stop) : null;
   const tpAt = mark && trip.tp != null ? bellAt(trip.side, mark, trip.tp) : null;
@@ -155,6 +158,7 @@ function TradeSheet() {
           </div>
         </div>
         {mark && <CopyNotes good={good} mark={mark} lev={lev} liq={liq} />}
+        {engine?.trap && <TrapCard trap={engine.trap} mark={mark} />}
         {blocked && <div className="bg-[#161c2e] px-3 py-2.5 text-sm text-[#fff6e3]">{blocked}</div>}
         {!hours.open && (
           <div className="border-[3px] border-[#161c2e] bg-[#f2c14e] px-2.5 py-2 text-[13px] leading-snug">
@@ -239,6 +243,11 @@ function TradeSheet() {
           <Row a={`Station ${guardsAre.toLowerCase()}`} b="stop" c={stopAt != null ? fp(stopAt) : `no ${guardsAre.toLowerCase()} on guard`} />
           <Row a="Shield at" b="target" c={tpAt != null ? fp(tpAt) : "off"} />
           <Row a="Toll to enter" b={exchangeToll != null ? `exchange ${fa(exchangeToll)}, Bazaar ${fa(bazaarToll)}` : "trading fees"} c={exchangeToll != null ? `about ${fa(exchangeToll + bazaarToll)}` : "…"} />
+          {!trapOn && !engine?.trap && (
+            <button className="self-end text-[13px] font-semibold text-[#9a3326] underline" onClick={() => setTrapOn(true)}>
+              Pay less with a trap
+            </button>
+          )}
           <Row a={rph != null && rph < 0 ? "Rebate" : "Rent"} b="funding" c={rph != null ? `about ${fa(rph)} per hour` : "…"} />
           <span className="border-t-2 border-[#c9b48a] pt-1 text-[13px] leading-snug">{rain}</span>
           <span className="text-[13px] leading-snug">{wind}</span>
@@ -248,6 +257,24 @@ function TradeSheet() {
           <p className="text-xs text-[#a8322a]">
             {oneTap ? "Live, one-tap: this places a real order at once, with no wallet popup." : <>Live: your wallet asks you to approve the order{guards ? ", then once more for the " + (guards === 2 ? "stop-loss and shield" : trip.stop != null ? "stop-loss" : "shield") : ""}.</>}
           </p>
+        )}
+        {trapOn && mark && rate && (
+          <TrapPanel
+            side={trip.side}
+            mark={mark}
+            notional={notional}
+            rates={{ takerFeeRate: rate.fee, makerFeeRate: rate.makerFee }}
+            away={away}
+            onAway={setAway}
+            paper={paper}
+            can={can}
+            coins={coins}
+            onClose={() => setTrapOn(false)}
+            onSet={async (price) => {
+              if (coins !== trip.coins) setTrip({ coins });
+              if (await gameStore.getState().setTrap(price)) setTrapOn(false);
+            }}
+          />
         )}
         <TapButton
           risk={coins}
@@ -266,6 +293,82 @@ function TradeSheet() {
         </TapButton>
       </div>
     </>
+  );
+}
+
+/** How far from the price a trap waits, in the direction that is cheaper to buy (long) or dearer to sell (short). */
+const TRAP_STEPS = [0.0025, 0.005, 0.01, 0.02] as const;
+const trapPriceAt = (side: "long" | "short", mark: number, away: number) => +(side === "long" ? mark * (1 - away) : mark * (1 + away)).toPrecision(6);
+
+/** Set a trap instead of going now (expansion spec "Traps", SPEC-UPDATE-4.md Part B). */
+function TrapPanel({
+  side, mark, notional, rates, away, onAway, paper, can, coins, onClose, onSet,
+}: {
+  side: "long" | "short"; mark: number; notional: number; rates: { takerFeeRate: number; makerFeeRate: number }; away: number; onAway: (a: number) => void;
+  paper: boolean; can: boolean; coins: number; onClose: () => void; onSet: (price: number) => Promise<void>;
+}) {
+  const price = trapPriceAt(side, mark, away);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-col gap-2 border-[3px] border-[#161c2e] bg-[#fff6e3] px-2.5 py-2.5 text-sm">
+      <div className="flex items-baseline justify-between">
+        <span className="text-[16px] font-bold">Set a trap</span>
+        <button className="text-[13px] underline" onClick={onClose}>
+          Go now instead
+        </button>
+      </div>
+      <span className="text-[13px] leading-snug">
+        The crew waits at {fp(price)} and starts the harvest only if the price {side === "long" ? "falls" : "rises"} to it. Its coins are kept aside until then.
+      </span>
+      <div className="grid grid-cols-4 gap-1.5">
+        {TRAP_STEPS.map((a) => (
+          <button key={a} aria-pressed={away === a} className={`${away === a ? "md-btn-gold" : "md-btn"} min-h-10 text-[13px] font-bold`} onClick={() => onAway(a)}>
+            {side === "long" ? "−" : "+"}
+            {(a * 100).toFixed(a < 0.01 ? 2 : 0)}%
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-col gap-1 border-t-2 border-[#c9b48a] pt-1.5">
+        <Row a="Toll if this trap fills" b="maker" c={`about ${fa(feeFor(notional, "maker", rates))}`} />
+        <Row a="Toll if you sent the crew now" b="taker" c={`about ${fa(feeFor(notional, "taker", rates))}`} />
+        <Row a="A trap saves" b="if price reaches it" c={`about ${fa(trapSaving(notional, rates))}`} />
+        <span className="text-[13px] font-semibold leading-snug">A trap may never fill. Saving the toll is not a reason to miss a trade.</span>
+        <span className="text-xs text-[#5f5140]">The Bazaar fee is the same either way. A trap fills at its own price: no bandits.</span>
+      </div>
+      {paper ? (
+        <button
+          disabled={!can || busy}
+          className="md-btn-gold min-h-12 text-base font-bold disabled:opacity-60"
+          onClick={async () => {
+            setBusy(true);
+            await onSet(price).finally(() => setBusy(false));
+          }}
+        >
+          Set the trap · {fu(coins)} at {fp(price)}
+        </button>
+      ) : (
+        <span className="bg-[#161c2e] px-2.5 py-2 text-[13px] text-[#fff6e3]">Traps are in Paper for now. In Live, send the crew now.</span>
+      )}
+    </div>
+  );
+}
+
+/** A trap waiting on this farm: where, how far, and Pick up. */
+function TrapCard({ trap, mark }: { trap: Trap; mark?: number }) {
+  const gap = mark ? Math.abs(mark - trap.price) / mark : null;
+  return (
+    <div className="flex flex-col gap-1.5 border-[3px] border-[#161c2e] bg-[#ffe08a] px-2.5 py-2 text-sm">
+      <span className="text-[16px] font-bold">
+        Trap set · {trap.good} {trap.side} at {fp(trap.price)}
+      </span>
+      <span className="text-[13px] leading-snug">
+        {fu(trap.collateralUsdc)} coins reserved · ×{trap.leverage}
+        {gap != null && ` · the price is ${(gap * 100).toFixed(2)}% away`}. It springs only if the price comes to it, and may never fill.
+      </span>
+      <button className="md-btn min-h-10 text-sm font-bold" onClick={() => void gameStore.getState().pickUpTrap()}>
+        Pick up the trap
+      </button>
+    </div>
   );
 }
 
@@ -698,12 +801,14 @@ const GLOSS: [string, string, string][] = [
   ["Closed", "Market hours", "Stocks, ETFs, commodities and FX keep hours. When a market is shut the farm shows a lantern, and its price is held within a set range until it reopens. Crypto never closes."],
   ["Fill crates", "Long", "You profit when the price goes up."],
   ["Empty crates", "Short", "You profit when the price goes down."],
+  ["Set a trap", "Limit order", "Instead of sending the crew now, the crew waits at a price a little better than now and starts only if the price reaches it. Its coins are kept aside until it fills or you pick it up. A trap may never fill. Paper only for now."],
   ["Load", "Margin", "Coins you put into one trade."],
   ["Crew size", "Leverage", "Multiplies your load. ×5 means five times the gains and the losses. Each market has its own limit, never above ×20 here."],
   ["Takings", "Profit / loss", "What you would get back over your load if you packed up now, after tolls and rent."],
   ["Station bulls", "Stop-loss", "Bulls leave the station beside the farm and stand on the path of the bears. If the price reaches your stop, they drive the bears back and the farm packs up. With no stop set, the sign reads No bulls on guard."],
   ["Shield", "Take-profit", "Hovers over the storefront and fills as the price nears your target. When it is full the farm packs up and keeps the profit."],
   ["Toll troll", "Trading fee", "Charged on every order: opening, closing, or changing your crew. Part goes to Phoenix and part to Bazaar. The troll at the gate takes the coins and lifts the gate. Tap him to see the rates."],
+  ["Trap toll", "Maker fee", "When a trap fills, your order waited on the book, so the troll takes a smaller toll than when you send the crew now. The gate shows a gold trap toll."],
   ["Bandits", "Slippage", "The gap between the price you were shown and the price you got. Bandits jump out just past the gate and grab coins. Bigger crews carry bigger orders and meet more bandits. Already counted in your price result."],
   ["Rent collector", "Funding", "Visits the storefront every few minutes while a farm is open. Takes rent when your side pays funding, or drops off a rebate when it is paid to you."],
   ["Rival crews", "Crowded side", "Workers beside a farm show which side is crowded: produce (long) or IOU (short). The crowded side pays rent to the other. More workers mean higher rent."],
@@ -716,7 +821,12 @@ const GLOSS: [string, string, string][] = [
   ["Storefront", "Your positions", "Each farm has its own counter here. Workers carry its goods to it. Customers buy faster while you are in profit."],
   ["Pack up", "Close position", "Sell at the current price. Coins return to the market chest. With two or more farms working, Pack up all closes them in turn."],
   ["Lookout", "Price charts", "Tap the tower for a large chart of any market, from 1-minute to 1-day candles."],
-  ["The World", "Other traders", "Visit real open positions on Phoenix. You can copy a trader's market and side, then set your own coins and leverage."],
+  ["Your ship", "The open sea", "Moored at the jetty. Tap it, or the Set sail sign, to visit the open sea: real open positions on Phoenix, one boat each. Your own ship waits by the shore."],
+  ["Boats", "Other traders' positions", "Boat size is trade size, sail colour is the result, cargo is the side, crew is leverage. Tap a boat for its trade, and copy its market and side with your own coins and leverage."],
+  ["Lanes and kraken", "Liquidation risk", "The further a boat is from its burn-down price, the nearer the shore it sails. As the risk grows it moves out to open water, deep water and the trench, and the kraken rises around it, as bears do on your farm."],
+  ["Wind and squalls", "Volatility at sea", "Each boat's flag shows its market's wind. Rain is a squall: one violent move in the last minute. Weather never moves a boat between lanes."],
+  ["Whales", "Very large trades", "One very large trade in a market surfaces beside a boat flying that ticker for about 20 seconds. A buy spouts, a sell slaps its tail, and the biggest breach and rock the boats nearby."],
+  ["Leaderboards", "Top traders", "The richest traders, the best returns and the longest safe streaks, from recent closed trades. Find any of them at sea. Mark boats with a lantern to keep them in Favourites."],
   ["Town hall", "Trading records", "Every trade, order, cost and coin movement, for Paper and Live. Tap the building or the Rec button. Any list can be exported for a spreadsheet."],
   ...(PRIVY_APP_ID ? ([["⚡ One-tap", "Privy wallet", "A wallet made for you when you sign in with email. Trades go through on one tap, with no wallet popup. Bigger actions ask for press and hold."]] satisfies [string, string, string][]) : []),
   ["Paper / Live", "Demo / real", "Paper uses pretend coins on live prices. Live places real orders on Phoenix with USDC from your wallet."],
@@ -805,6 +915,7 @@ function TollSheet() {
     "The troll collects two fees on every trade: one for Phoenix, the exchange, and one for Bazaar, the game.",
     "Phoenix charges 0.035% of your position size when your order takes a price, and 0.005% when your order waits and is filled.",
     rate > 0 ? `Bazaar charges ${pct(rate)} of your position size on every fill. This is how the game pays for itself.` : "Bazaar charges nothing on your trades right now.",
+    "A trap that fills pays the smaller fee: its order waited to be filled. Sending the crew now pays the larger one.",
     "Fees are charged on position size. A bigger crew means a bigger position, so a bigger toll for the same coins.",
     `Bazaar will never charge more than ${pct(MAX_BUILDER_BPS / 10_000)}, and will tell you here a week before any increase.`,
     "Paper mode takes its tolls in paper coins, so practice costs what the real thing costs.",

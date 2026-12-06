@@ -19,7 +19,7 @@ export const emptyLedger = (): Ledger => ({ trades: [], orders: [], costs: [], c
 
 const ENDING: Record<CloseReason, Ending> = { manual: "packedUp", bell: "takeProfit", stopLoss: "stopLoss", liquidated: "liquidated" };
 const idOf = (p: Position) => `${p.good}-${p.openedAt}`;
-const toFill = (kind: FillRow["kind"], f: FillReceipt): FillRow => ({ at: f.at, kind, price: f.fillPrice, size: f.size, feeUsdc: f.feeUsdc, slippageUsdc: f.slippageUsdc, signature: null });
+const toFill = (kind: FillRow["kind"], f: FillReceipt): FillRow => ({ at: f.at, kind, price: f.fillPrice, size: f.size, feeUsdc: f.feeUsdc, slippageUsdc: f.slippageUsdc, signature: null, liquidity: f.liquidity ?? null });
 const average = (fills: FillRow[], or: number) => {
   const size = fills.reduce((s, f) => s + f.size, 0);
   return size ? fills.reduce((s, f) => s + f.price * f.size, 0) / size : or;

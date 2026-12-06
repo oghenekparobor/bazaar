@@ -3,8 +3,9 @@
 import "server-only";
 import { decodeActiveTraderBuffer, decodeGlobalTraderIndex, decodeTrader } from "@ellipsis-labs/rise";
 import { PHOENIX_PROGRAM, phoenix, rpc } from "@/server/reads";
-import { buildPlots, type MarketInfo, type RawAccount } from "./plots";
-import type { WorldPlot } from "./types";
+import { assetClassOf, type ListedMarket } from "@/engine/markets";
+import { buildBoats, type MarketInfo, type RawAccount, type WatchedMarkets } from "./boats";
+import type { WorldBoat } from "./types";
 
 const TRADER_DISCRIMINATOR = "KWFJaW7WcAk=";
 /** Trader account layout: entry count at 224, entries of 40 bytes from 240. */
@@ -26,12 +27,27 @@ interface SpotAsset {
   spot?: { perpMarketSymbol: string; minMarginDiscountBps: number };
 }
 
-async function readPlots(): Promise<WorldPlot[]> {
-  const [ex, stats, spot, slot] = await Promise.all([
+/**
+ * WORLD_MARKETS: which markets get boats. Default SOL,BTC,ETH (SPEC-UPDATE-3.md); "all" for every market the game draws.
+ * A market of a kind the game does not draw (pre-IPO) is never watched.
+ */
+function watchedMarkets(list: ListedMarket[]): WatchedMarkets {
+  const want = (process.env.WORLD_MARKETS || "SOL,BTC,ETH").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const all = want.includes("ALL"), out: WatchedMarkets = new Map();
+  for (const m of list) {
+    const c = assetClassOf(m);
+    if (c && (all || want.includes(m.symbol.toUpperCase()))) out.set(m.symbol, c);
+  }
+  return out;
+}
+
+async function readBoats(): Promise<WorldBoat[]> {
+  const [ex, stats, spot, slot, listed] = await Promise.all([
     phoenix<{ keys: { globalTraderIndex: string[]; activeTraderBuffer: string[] }; markets: MarketInfo[] }>("/v1/view/exchange"),
     phoenix<{ markets: { symbol: string; mark_price: number }[] }>("/v1/markets/stats/latest"),
     phoenix<{ assets: SpotAsset[] }>("/v1/collateral/assets"),
     rpc<number>("getSlot", []),
+    phoenix<ListedMarket[]>("/v1/view/exchange/markets"),
   ]);
   const readAt = Date.now();
   const marks = Object.fromEntries(stats.markets.map((m) => [m.symbol, Number(m.mark_price)]));
@@ -88,19 +104,19 @@ async function readPlots(): Promise<WorldPlot[]> {
       positions: t.positions.entries.map((p) => ({ assetId: Number(p.key), lots: Number(p.value.baseLotPosition), quoteUsd: Number(p.value.virtualQuoteLotPosition) / 1e6 })),
     });
   }
-  return buildPlots(holders.filter((a) => a.authority), ex.markets, marks, readAt);
+  return buildBoats(holders.filter((a) => a.authority), ex.markets, marks, watchedMarkets(listed), readAt);
 }
 
-let cached: { at: number; plots: WorldPlot[] } | null = null;
-let reading: Promise<WorldPlot[]> | null = null;
+let cached: { at: number; boats: WorldBoat[] } | null = null;
+let reading: Promise<WorldBoat[]> | null = null;
 
-/** Every plot, read at most once a minute. If a refresh fails, the last reading stays, with its time on it. */
-export async function worldPlots(): Promise<{ at: number; plots: WorldPlot[] }> {
+/** Every open position, read at most once a minute. If a refresh fails, the last reading stays, with its time on it. */
+export async function worldBoats(): Promise<{ at: number; boats: WorldBoat[] }> {
   if (cached && Date.now() - cached.at < CACHE_MS) return cached;
-  reading ??= readPlots().finally(() => (reading = null));
+  reading ??= readBoats().finally(() => (reading = null));
   try {
-    const plots = await reading;
-    if (!cached || plots[0]?.readAt !== cached.plots[0]?.readAt) cached = { at: Date.now(), plots };
+    const boats = await reading;
+    if (!cached || boats[0]?.readAt !== cached.boats[0]?.readAt) cached = { at: Date.now(), boats };
   } catch (e) {
     if (!cached) throw e;
     console.error("World refresh failed:", e instanceof Error ? e.message : e);

@@ -129,6 +129,16 @@ export interface FillInput {
   price: string;
   realizedPnl: string;
   fees: string;
+  /** Whether this fill rested (maker) or took (taker), when Phoenix says. */
+  liquidity?: string;
+}
+
+/** What a receipt says about a live fill's toll: the rate actually charged, and maker or taker as Phoenix reports. */
+export function liquidityOf(row: Pick<FillInput, "liquidity"> | null, exchangeFeeUsdc: number, notionalUsdc: number, fallbackRate: number) {
+  return {
+    liquidity: row?.liquidity === "maker" ? ("maker" as const) : ("taker" as const),
+    feeRate: notionalUsdc > 0 && Number.isFinite(exchangeFeeUsdc) ? exchangeFeeUsdc / notionalUsdc : fallbackRate,
+  };
 }
 
 /**

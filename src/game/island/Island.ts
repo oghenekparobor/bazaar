@@ -22,6 +22,8 @@ import {
   DEN,
   FLOW,
   GATE,
+  JETTY,
+  MOORING,
   HILLS,
   HOMEP,
   HOME_BACK,
@@ -90,7 +92,7 @@ export interface IslandFarm {
   ash: boolean;
   /** A crew on its way to the toll gate (order sent, not filled yet). */
   opening: { crew: Workers; at: number } | null;
-  lastFill: { kind: "open" | "close"; fee: number; builder: number; slip: number; bps: number; estimate: boolean; at: number } | null;
+  lastFill: { kind: "open" | "close"; fee: number; builder: number; slip: number; bps: number; estimate: boolean; maker?: boolean; at: number } | null;
   rentVisit: { amount: number; at: number } | null;
   lastClose: { reason: string; win: boolean; funding: number; at: number } | null;
 }
@@ -136,6 +138,8 @@ interface Flow {
 interface Receipt {
   fee: number;
   builder: number;
+  /** A sprung trap: the troll waves the crew through for the smaller toll. */
+  maker?: boolean;
   bps: number;
   slip: number;
   est: boolean;
@@ -215,6 +219,56 @@ function still(cv: HTMLCanvasElement, done: (im: ImageBitmap) => void) {
 /** Radians two fingers must twist before the island turns. */
 const TWIST_FROM = 0.1;
 
+/**
+ * What is slow to make: the images, their tints and the built terrain. Kept for the life of the page, so coming
+ * back to the island (from the sea, say) shows it at once instead of loading and building it again.
+ */
+/**
+ * How far the island is from being on screen, 0 to 1, for the preloader: images loading take it to 0.9, the first
+ * frame with the land drawn takes it to 1. It stays at 1 for the life of the page.
+ */
+let progress = 0;
+const watchers = new Set<() => void>();
+const setProgress = (p: number) => {
+  if (p <= progress) return;
+  progress = p;
+  watchers.forEach((f) => f());
+};
+export const islandProgress = () => progress;
+export function onIslandProgress(f: () => void) {
+  watchers.add(f);
+  return () => void watchers.delete(f);
+}
+
+/** The island's images, asked for once per page, as soon as this code loads rather than when the island mounts. */
+let images: Promise<Record<string, Img>> | null = null;
+function islandImages() {
+  let n = 0;
+  const one = () => setProgress((++n / IMGS.length) * 0.9);
+  images ??= Promise.all(
+    IMGS.map(
+      (k) =>
+        new Promise<[string, HTMLImageElement | null]>((done) => {
+          const im = new Image();
+          im.onload = () => (one(), done([k, im]));
+          im.onerror = () => (one(), done([k, null]));
+          im.src = k.startsWith("sea:") ? `/assets/sea/${k.slice(4)}.webp` : `/assets/ts/${k}.webp`;
+        }),
+    ),
+  ).then((all) => Object.fromEntries(all.filter((e): e is [string, HTMLImageElement] => e[1] != null)));
+  return images;
+}
+if (typeof window !== "undefined") void islandImages();
+
+let keep: {
+  img: Record<string, Img>;
+  layers: Ctx[];
+  foamC: HTMLCanvasElement | ImageBitmap | null;
+  proj: HTMLCanvasElement | null;
+  projStill: ImageBitmap | null;
+  projKey: string | null;
+} | null = null;
+
 export class Island {
   // --- camera ---
   cam = { x: 0, y: 0, s: 1 };
@@ -281,7 +335,14 @@ export class Island {
     this.ctx = canvas.getContext("2d")!;
     // Canvas text cannot read CSS variables: take the resolved font names.
     this.fontUi = getComputedStyle(canvas).fontFamily;
-    this.loadImages();
+    if (keep) {
+      this.img = keep.img;
+      this.layers = keep.layers;
+      this.foamC = keep.foamC;
+      this.proj = keep.proj;
+      this.projStill = keep.projStill;
+      this.projKey = keep.projKey;
+    } else this.loadImages();
     const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, k: K, f: (e: WindowEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
       this.off.push(() => t.removeEventListener(k, f as EventListener));
@@ -310,6 +371,7 @@ export class Island {
 
   dispose() {
     this.disposed = true;
+    if (this.layers) keep = { img: this.img, layers: this.layers, foamC: this.foamC, proj: this.proj, projStill: this.projStill, projKey: this.projKey };
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this.ar);
     if (this.fst) clearTimeout(this.fst);
@@ -589,7 +651,7 @@ export class Island {
     // The order went through (or not) at the gate.
     if (fill && fill.at !== S.fill) {
       S.fill = fill.at;
-      const receipt = { fee: fill.fee, builder: fill.builder, bps: Math.max(0, fill.bps), slip: fill.slip, est: fill.estimate };
+      const receipt = { fee: fill.fee, builder: fill.builder, bps: Math.max(0, fill.bps), slip: fill.slip, est: fill.estimate, maker: fill.maker };
       if (fill.kind === "open") {
         const tr = this.trips.find((x) => x.kind === "out" && x.id === id && !x.receipt);
         if (tr) {
@@ -726,7 +788,8 @@ export class Island {
     const r = tr.receipt ?? { fee: 0, builder: 0, bps: 0, slip: 0, est: false }, home = tr.kind === "home";
     this.gateOpen = performance.now() + 3200;
     this.coinAt(GATE[0] - 24, GATE[1]);
-    if (r.fee > 0) this.label(GATE[0], GATE[1] - 30, `${r.est ? "~" : ""}−${fa(r.fee)} toll`, "#ffb3a6");
+    // A sprung trap: the troll glances at the trap crew's token, takes one small coin and waves them through.
+    if (r.fee > 0) this.label(GATE[0], GATE[1] - 30, `${r.est ? "~" : ""}−${fa(r.fee)} ${r.maker ? "trap toll" : "toll"}`, r.maker ? "#ffe08a" : "#ffb3a6");
     if (r.builder > 0) this.label(GATE[0], GATE[1] - 30, `exchange ${r.est ? "~" : ""}${fa(r.fee - r.builder)}, Bazaar ${fa(r.builder)}`, "#fff6e3", true);
     this.trollT = performance.now();
     const nb = r.slip > 0 ? banditCount(r.bps) : 0;
@@ -735,7 +798,7 @@ export class Island {
       for (let k = 0; k < nb; k++) this.bandits.push({ k, t0: t0 + k * 160 });
       setTimeout(() => this.label(GATE[0] + 150, GATE[1] + 70, `−${fa(r.slip)} bandits`, "#ffb3a6"), 1000);
     }
-    tr.wait = nb ? 2500 : 1100;
+    tr.wait = nb ? 2500 : r.maker ? 350 : 1100;
     tr.next = () => {
       tr.stage = 1;
       this.newLeg(tr, home ? HOME_BACK : [[-110, 690], ...PAST[tr.id]]);
@@ -863,18 +926,14 @@ export class Island {
 
   // ---------- images and terrain ----------
   private loadImages() {
-    let left = IMGS.length;
-    for (const k of IMGS) {
-      const im = new Image();
-      im.onload = im.onerror = () => {
-        if (im.naturalWidth) this.img[k] = im;
-        if (--left === 0 && !this.disposed) {
-          this.mkTints();
-          this.buildBg();
-        }
-      };
-      im.src = `/assets/ts/${k}.webp`;
-    }
+    void islandImages().then((img) => {
+      if (this.disposed) return;
+      Object.assign(this.img, img);
+      this.mkTints();
+      this.buildBg();
+      // Kept at once (not only on leaving), so a second mount straight after this one reuses it.
+      keep = { img: this.img, layers: this.layers!, foamC: this.foamC, proj: null, projStill: null, projKey: null };
+    });
   }
   private mkTints() {
     const tint = (k: string, col: string, a: number, out: string) => {
@@ -1096,6 +1155,36 @@ export class Island {
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText("TOLL", b[0], b[1] - 91);
+  }
+  /** The player's ship at its mooring, bobbing, with foam at the waterline. */
+  private homeShip(c: Ctx, t: number) {
+    const im = this.img["sea:homeship"];
+    if (!im) return;
+    const [x, y] = this.P(MOORING[0], MOORING[1], -SLAB), s = 0.62, bob = Math.round(Math.sin(t / 510) * 2);
+    c.fillStyle = "rgba(233,251,255,.45)";
+    c.beginPath();
+    c.ellipse(x, y + 4, 132 * s, 15 * s, 0, 0, Math.PI * 2);
+    c.fill();
+    c.drawImage(im, Math.round(x - (im.width / 2) * s), Math.round(y - 214 * s + bob), Math.round(im.width * s), Math.round(im.height * s));
+  }
+  /** The jetty off the home islet: the way out to the open sea (SPEC-UPDATE-3.md "Entry"). */
+  private jetty(c: Ctx) {
+    const [x0, y0, x1, y1] = JETTY, z = -SLAB * 0.4;
+    c.save();
+    c.setTransform(...this.aff(z));
+    c.fillStyle = "#4a3320";
+    for (let y = y0 + 20; y < y1; y += 44) {
+      c.fillRect(x0 - 8, y, 10, 10);
+      c.fillRect(x1 - 2, y, 10, 10);
+    }
+    c.fillStyle = "#a67748";
+    c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    c.fillStyle = "#7d5634";
+    for (let y = y0; y < y1; y += 14) c.fillRect(x0, y, x1 - x0, 3);
+    c.strokeStyle = "#2a2018";
+    c.lineWidth = 4;
+    c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    c.restore();
   }
   private timber(c: Ctx, x: number, y: number) {
     c.fillStyle = "#2a2018";
@@ -1693,7 +1782,10 @@ export class Island {
     }
     this.sea(c, t);
     const pj = this.buildProj();
-    if (pj) c.drawImage(pj, 0, 0);
+    if (pj) {
+      c.drawImage(pj, 0, 0);
+      if (progress < 1) requestAnimationFrame(() => setProgress(1)); // after this frame is on screen
+    }
 
     const dt = Math.min(200, t - (this.lastT || t));
     this.lastT = t;
@@ -1744,6 +1836,7 @@ export class Island {
     this.liquidityGround(c, view);
     this.trackGround(c, view);
     this.fences(c, view);
+    this.jetty(c);
 
     // Everything standing on the ground, back to front.
     const sp: { y: number; f: () => void }[] = [], fr = Math.floor(t / 100);
@@ -1751,6 +1844,8 @@ export class Island {
       const q = this.onGround(x, y);
       sp.push({ y: this.depth(x, y), f: () => f(q[0], q[1]) });
     };
+    // Your ship, moored off the end of the jetty: tap it (or the sign) to set sail.
+    sp.push({ y: this.depth(MOORING[0], MOORING[1]), f: () => this.homeShip(c, t) });
     for (const [k, x, y] of DECO) if (okAt(x, y)) add(x, y, (sx, sy) => this.blit(c, k, 0, 0, 64, 64, sx, sy, 32, 48));
     for (const [x, y, o, v] of TREES) if (okAt(x, y)) add(x, y, (sx, sy) => this.tree(c, sx, sy, o, t, v));
     add(SPOTS.mine.x, SPOTS.mine.y, (x, y) => {

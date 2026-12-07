@@ -12,3 +12,8 @@ export const SITE_TITLE = "Bazaar · Market Day — trade Solana perps as a pixe
 export const SITE_DESCRIPTION =
   "Trade real Solana perpetual futures as a pixel-art village. Each farm is a live Phoenix market (SOL, BTC, ETH): fill crates to go long, empty them to go short, station bulls (stop-loss), set a shield (take-profit) and keep the bears off the farm (liquidation). Practice free with paper coins, or go Live with USDC.";
 export const THEME = "#47aba9";
+
+/** Where players write for support, data deletion and legal notices (terms, privacy, support pages and the store listing). */
+export const SUPPORT_EMAIL = "robor.eminokanju@gmail.com";
+/** The date the terms and privacy policy last changed. */
+export const LEGAL_UPDATED = "7 December 2026";

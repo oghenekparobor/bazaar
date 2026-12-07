@@ -2,6 +2,7 @@
 
 // Side sheet (bottom sheet on phones) from the Market Day design: trade, load coins, guards, farms, storefront, help, wallet.
 
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Good, Position, Trap } from "@/engine/types";
 import { BUILDER, MAX_BUILDER_BPS } from "@/engine/builder";
@@ -899,6 +900,19 @@ function SettingsSheet() {
             </li>
           ))}
         </ul>
+        <div className="mt-1 grid grid-cols-3 gap-2">
+          {(
+            [
+              ["/terms", "Terms"],
+              ["/privacy", "Privacy"],
+              ["/support", "Support"],
+            ] as const
+          ).map(([href, label]) => (
+            <Link key={href} href={href} className="md-btn flex min-h-12 items-center justify-center text-[15px] font-semibold">
+              {label}
+            </Link>
+          ))}
+        </div>
       </div>
     </>
   );

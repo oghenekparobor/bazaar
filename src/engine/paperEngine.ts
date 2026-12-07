@@ -7,7 +7,10 @@
 
 import { closeReason, legacyMargin } from "./legacy";
 import {
+  PAPER_MAKER_FEE_RATE,
   PAPER_TAKER_FEE,
+  liqPrice,
+  trapHit,
   RENT_VISIT_SEC,
   bellHit,
   effectiveLeverage,
@@ -41,6 +44,8 @@ import {
   type RentState,
   type Side,
   type TradingEngine,
+  type Trap,
+  type TrapParams,
 } from "./types";
 import { NO_BUILDER, builderFee, type BuilderConfig } from "./builder";
 import { checkGuards } from "./guards";
@@ -51,11 +56,12 @@ export const PAPER_STORAGE_KEY = "bazaar.paper.v1";
 const HEARTBEAT_MS = 1_000;
 const FUNDING_REFRESH_MS = 60_000;
 
-type Fees = Pick<FillReceipt, "feeUsdc" | "exchangeFeeUsdc" | "builderFeeUsdc">;
+type Fees = Pick<FillReceipt, "feeUsdc" | "exchangeFeeUsdc" | "builderFeeUsdc" | "liquidity" | "feeRate">;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 interface FarmSave {
   position: Position | null;
+  trap?: Trap | null;
   lastClose: EngineState["lastClose"];
   /** Rent collector clock: when he last came and when he comes next (ms). */
   rentLastAt?: number;
@@ -146,6 +152,7 @@ const initialState = (): EngineState => ({
   rent: null,
   builderRate: 0,
   error: null,
+  trap: null,
 });
 
 /** Round money to 1e-6 USDC so float dust never shows up as "0.0000001". */
@@ -203,6 +210,7 @@ export class PaperEngine implements TradingEngine {
 
   assign(good: Good) {
     this.check(!this.state.position || this.state.position.good === good, "Pack up this farm first, then change its market.");
+    this.check(!this.state.trap || this.state.trap.good === good, "Pick up this farm's trap first, then change its market.");
     if (this.watched.has(good)) return;
     this.watched.add(good);
     this.unsubs.push(this.feed.subscribe(good, (t) => this.onTick(t)));
@@ -280,8 +288,12 @@ export class PaperEngine implements TradingEngine {
     this.check(!this.state.position, "A crew is already working a farm. Pack up first.");
     this.check(collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market.`);
 
-    const size = notional / fill;
-    const cost = this.feesOn(notional, feeRate), fee = cost.feeUsdc;
+    this.placeOpen(good, side, collateralUsdc, leverage, fill, expected, this.feesOn(notional, feeRate), usdc(this.state.marketUsdc - collateralUsdc));
+  }
+
+  /** The position from a fill: market orders pay the taker fee and slippage; a filled resting order the maker fee and none. */
+  private placeOpen(good: Good, side: Side, collateralUsdc: number, leverage: number, fill: number, expected: number, cost: Fees, marketUsdc: number, guards?: Pick<Position, "stopPrice" | "takeProfitPrice">) {
+    const size = (collateralUsdc * leverage) / fill, fee = cost.feeUsdc;
     const buy = side === "long";
     const slip = usdc(slippageUsdc(buy, expected, fill, size));
     const at = this.now();
@@ -305,7 +317,7 @@ export class PaperEngine implements TradingEngine {
       netPnl: 0,
       slippageUsdc: slip,
     };
-    const position = this.revalue(base, base.markPrice);
+    const position = this.revalue({ ...base, ...guards, openLiquidity: cost.liquidity }, base.markPrice);
     const lastFill: FillReceipt = {
       kind: "open",
       good,
@@ -321,9 +333,67 @@ export class PaperEngine implements TradingEngine {
     };
     this.rentLastAt = at;
     this.rentNextAt = at + this.visitMs;
-    this.set({ position, marketUsdc: usdc(this.state.marketUsdc - collateralUsdc), lastClose: null, lastFill, rent: this.rentOf(position, null), error: null });
+    this.set({ position, marketUsdc, trap: null, lastClose: null, lastFill, rent: this.rentOf(position, null), error: null });
     this.tell({ type: "fill", kind: "open", position, fill: lastFill });
     this.syncHeartbeat();
+  }
+
+  // --- traps (expansion spec "Traps"): one at a time, only with no trade open, Paper only for now ---
+
+  async setTrap(t: TrapParams): Promise<void> {
+    this.assign(t.good);
+    this.check(!this.state.position, "A crew is already working this farm. Pack up first.");
+    this.check(!this.state.trap, "A trap is already set here. Pick it up first.");
+    this.check(!this.state.busy, "An order is already being filled. One moment.");
+    this.check(t.collateralUsdc > 0, "Load some coins on the trader first.");
+    this.check(t.collateralUsdc <= this.state.marketUsdc + 1e-9, `Only ${fmt(this.state.marketUsdc)} coins are free at the market. Load more coins first.`);
+    const mark = this.marks.get(t.good);
+    this.check(mark != null, `No ${t.good} price yet. Wait a second and try again.`);
+    this.check(t.price > 0 && !trapHit(t.side, mark!, t.price), "Price is already there. Use Start harvest.");
+    let max: number;
+    try {
+      max = await this.feed.getMaxLeverage(t.good);
+    } catch (e) {
+      return this.fail((e as Error).message);
+    }
+    this.check(t.leverage <= max, `The ${t.good} market allows at most ${max}x. Choose a smaller stack.`);
+    const leverage = effectiveLeverage(t.leverage, max);
+    // The guards are checked against the trap's price, where the trade would start.
+    const at = { side: t.side, markPrice: t.price, entryPrice: t.price, liqPrice: liqPrice(t.side, t.price, leverage), stopPrice: null, takeProfitPrice: null } as unknown as Position;
+    checkGuards(at, t.stopPrice, t.takeProfitPrice, (c, m) => this.check(c, m));
+    this.check(!this.state.trap && !this.state.position, "A trap is already set here. Pick it up first.");
+    void this.makerRate(t.good);
+    void this.refreshFunding(t.good).catch(() => {});
+    this.set({ trap: { ...t, leverage, setAt: this.now() }, marketUsdc: usdc(this.state.marketUsdc - t.collateralUsdc), error: null });
+  }
+
+  async pickUpTrap(): Promise<void> {
+    const t = this.state.trap;
+    if (!t) return;
+    this.set({ trap: null, marketUsdc: usdc(this.state.marketUsdc + t.collateralUsdc), error: null });
+  }
+
+  /** The price came to the resting order: it fills at its own price, as a maker, with no slippage. */
+  private spring(t: Trap) {
+    const rate = this.makerRates.get(t.good) ?? PAPER_MAKER_FEE_RATE;
+    // Its coins were reserved when it was set: the free coins do not change.
+    this.placeOpen(t.good, t.side, t.collateralUsdc, t.leverage, t.price, t.price, this.feesOn(t.collateralUsdc * t.leverage, rate, "maker"), this.state.marketUsdc, { stopPrice: t.stopPrice, takeProfitPrice: t.takeProfitPrice });
+  }
+
+  private readonly makerRates = new Map<Good, number>();
+  private async makerRate(good: Good): Promise<number> {
+    const known = this.makerRates.get(good);
+    if (known != null) return known;
+    try {
+      const r = await this.feed.getMakerFeeRate?.(good);
+      if (r != null && r >= 0) {
+        this.makerRates.set(good, r);
+        return r;
+      }
+    } catch {
+      /* fall back below */
+    }
+    return PAPER_MAKER_FEE_RATE;
   }
 
   async setStopLoss(price: number | null): Promise<void> {
@@ -398,9 +468,9 @@ export class PaperEngine implements TradingEngine {
   }
 
   /** Exchange and builder fee on a fill. */
-  private feesOn(notional: number, rate: number) {
+  private feesOn(notional: number, rate: number, liquidity: FillReceipt["liquidity"] = "taker"): Fees {
     const exchangeFeeUsdc = usdc(feeOf(notional, rate)), builderFeeUsdc = usdc(builderFee(notional, this.builder));
-    return { feeUsdc: usdc(exchangeFeeUsdc + builderFeeUsdc), exchangeFeeUsdc, builderFeeUsdc };
+    return { feeUsdc: usdc(exchangeFeeUsdc + builderFeeUsdc), exchangeFeeUsdc, builderFeeUsdc, liquidity, feeRate: rate };
   }
 
   private async quote(good: Good, side: Side, size: number, expected: number) {
@@ -552,6 +622,8 @@ export class PaperEngine implements TradingEngine {
 
   private onTick(t: PriceTick) {
     this.marks.set(t.good, t.mark);
+    const trap = this.state.trap;
+    if (trap && trap.good === t.good && !this.state.position && trapHit(trap.side, t.mark, trap.price)) return this.spring(trap);
     const p = this.state.position;
     if (!p || p.good !== t.good) {
       if (!this.state.ready) this.set({ ready: true }, false);
@@ -659,9 +731,9 @@ export class PaperEngine implements TradingEngine {
   }
 
   private persist() {
-    const { walletUsdc, marketUsdc, position, lastClose } = this.state;
+    const { walletUsdc, marketUsdc, position, lastClose, trap } = this.state;
     Object.assign(this.purse, { walletUsdc, marketUsdc });
-    this.purse.farms[this.farm] = { position, lastClose, rentLastAt: this.rentLastAt, rentNextAt: this.rentNextAt };
+    this.purse.farms[this.farm] = { position, trap: trap ?? null, lastClose, rentLastAt: this.rentLastAt, rentNextAt: this.rentNextAt };
     this.purse.save();
   }
 
@@ -678,6 +750,7 @@ export class PaperEngine implements TradingEngine {
       this.state = {
         ...this.state,
         position,
+        trap: saved.trap ?? null,
         rent: position ? this.rentOf(position, null) : null,
         lastClose: lc ? { feesPaid: 0, builderFeesPaid: 0, fundingPaid: 0, slippageUsdc: 0, stakeUsdc: 0, ...(lc as Partial<NonNullable<EngineState["lastClose"]>>), reason: closeReason(lc.reason), realizedPnl: lc.realizedPnl, at: lc.at } : null,
       };

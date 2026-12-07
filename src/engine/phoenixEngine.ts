@@ -64,6 +64,7 @@ import {
   openingFill,
   resizeFill,
   type FillInput,
+  liquidityOf,
   type LiveOpenRecord,
   type MarketParams,
 } from "./phoenixMapping";
@@ -455,7 +456,7 @@ export class PhoenixEngine implements TradingEngine {
       rentNextAt: r?.rentNextAt ?? at + RENT_VISIT_SEC * 1000,
     });
     this.set({
-      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, exchangeFeeUsdc: exchange, builderFeeUsdc: builder, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, at, sent: signature && p.tradeId ? { signature, tradeId: p.tradeId, kind: add ? "increase" : "partClose" } : undefined },
+      lastFill: { kind: add ? "open" : "close", good: p.good, side: p.side, expectedPrice: expected, fillPrice: fill, size, feeUsdc: fee, exchangeFeeUsdc: exchange, builderFeeUsdc: builder, slippageUsdc: slip, slippageBps: slippageBps(buy, expected, fill), isEstimate: !row, ...liquidityOf(row, exchange, size * fill, PAPER_TAKER_FEE), at, sent: signature && p.tradeId ? { signature, tradeId: p.tradeId, kind: add ? "increase" : "partClose" } : undefined },
     });
     await this.refresh();
   }
@@ -562,6 +563,8 @@ export class PhoenixEngine implements TradingEngine {
             slippageUsdc: closeSlip,
             slippageBps: manual && ended.exitPrice ? slippageBps(buy, expected, ended.exitPrice) : 0,
             isEstimate: ended.estimate,
+            // Closes take the price: market orders, stops and take profits all fill as taker here.
+            ...liquidityOf(null, ended.closeFee, before.size * (ended.exitPrice ?? expected), PAPER_TAKER_FEE),
             at,
             sent: this.closing && this.sent && before.tradeId ? { signature: this.sent, tradeId: before.tradeId, kind: "close" } : undefined,
           };
@@ -695,6 +698,7 @@ export class PhoenixEngine implements TradingEngine {
       slippageUsdc: slip,
       slippageBps: slippageBps(buy, expected, fillPrice),
       isEstimate: estimate,
+      ...liquidityOf(fill, exchange, p.size * fillPrice, PAPER_TAKER_FEE),
       at: this.now(),
       sent: tradeId ? { signature: tradeId, tradeId, kind: "open" } : undefined,
     };

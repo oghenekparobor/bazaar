@@ -3,7 +3,7 @@ import type { MarketInfo } from "@/engine/types";
 import { awayNews, closeNews, dayWord, earningsNews, hoursNews, macroNews, type Found } from "./news";
 
 const NOW = new Date(2026, 11, 7, 15, 0).getTime(), MIN = 60_000;
-const nvda = (more: Partial<MarketInfo>): MarketInfo => ({ symbol: "NVDA", name: "NVIDIA", assetClass: "equity", maxLeverage: 20, takerFeeRate: 0, hasHours: true, isOpen: true, nextChangeAt: null, closedBoundPct: 0.05, mark: 1, dayChange: 0, ...more });
+const nvda = (more: Partial<MarketInfo>): MarketInfo => ({ symbol: "NVDA", name: "NVIDIA", assetClass: "equity", maxLeverage: 20, takerFeeRate: 0, makerFeeRate: 0, hasHours: true, isOpen: true, nextChangeAt: null, closedBoundPct: 0.05, mark: 1, dayChange: 0, ...more });
 
 describe("the messenger", () => {
   it("reports a stop, a shield and a burn-down, but not a trade the player packed up", () => {

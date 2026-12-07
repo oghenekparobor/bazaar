@@ -24,6 +24,8 @@ export interface MarketInfo {
   /** Phoenix's own maximum. The game caps it at MAX_GAME_LEVERAGE. */
   maxLeverage: number;
   takerFeeRate: number;
+  /** What a resting order (a trap) pays when it fills. */
+  makerFeeRate: number;
   /** Keeps hours: outside them Phoenix holds the price within closedBoundPct of the last outside price. Trading goes on. */
   hasHours: boolean;
   isOpen: boolean;
@@ -39,6 +41,8 @@ export interface MarketInfo {
 export interface Position {
   good: Good;
   side: Side;
+  /** How the trade opened: a sprung trap (maker) or straight away (taker). Unknown on trades opened elsewhere. */
+  openLiquidity?: FillLiquidity;
   collateralUsdc: number;
   leverage: number;
   size: number; // in units of the good
@@ -76,6 +80,9 @@ export interface PartClose {
 }
 
 /** One fill (SPEC-ADDONS.md "Interface additions"). The scene plays it once, keyed on `at`. */
+/** Whether a fill rested and waited (maker: a trap) or took the price on offer (taker: everything else). */
+export type FillLiquidity = "maker" | "taker";
+
 export interface FillReceipt {
   kind: "open" | "close";
   good: Good;
@@ -89,6 +96,10 @@ export interface FillReceipt {
   slippageUsdc: number;
   slippageBps: number;
   isEstimate: boolean; // true when the fee was computed, not reported
+  /** Maker for a trap that filled while resting, taker otherwise (SPEC-UPDATE-4.md Part B). */
+  liquidity: FillLiquidity;
+  /** The exchange rate actually applied to this fill. */
+  feeRate: number;
   at: number; // ms
   /** Live, sent by this game for a trade it opened. */
   sent?: { signature: string; tradeId: string; kind: "open" | "increase" | "partClose" | "close" };
@@ -143,7 +154,26 @@ export interface EngineState {
   /** Builder fee charged on each fill right now, as a share of notional. 0 when it is off. */
   builderRate: number;
   error: string | null; // plain-language message for the HUD
+  /** A trap waiting for its price. Its coins are not in marketUsdc. Paper only for now. */
+  trap?: Trap | null;
 }
+
+/**
+ * A trap (expansion spec "Traps", SPEC-UPDATE-4.md Part B): a resting order that opens the trade only if the price comes
+ * to it. Its collateral is reserved while it waits; it pays the maker fee and no slippage when it fills.
+ */
+export interface Trap {
+  good: Good;
+  side: Side;
+  /** A long's trap waits below the price, a short's above. */
+  price: number;
+  collateralUsdc: number;
+  leverage: number;
+  stopPrice: number | null;
+  takeProfitPrice: number | null;
+  setAt: number;
+}
+export type TrapParams = Omit<Trap, "setAt">;
 
 export interface OpenParams {
   good: Good;
@@ -176,6 +206,10 @@ export interface TradingEngine {
   addSize(size: number, expectedPrice?: number): Promise<void>;
   /** Close a share (0 to 1) of the position at market. */
   closePart(share: number, expectedPrice?: number): Promise<void>;
+  /** Set a trap. Refused with a trade or a trap already on this farm, or when the price is already there. */
+  setTrap?(t: TrapParams): Promise<void>;
+  /** Take the trap back: its coins return to the market. */
+  pickUpTrap?(): Promise<void>;
   dispose(): void;
 }
 
@@ -226,6 +260,7 @@ export interface PriceFeed {
   getFunding?(good: Good): Promise<{ rate: number; intervalSec: number; openInterest?: number }>;
   /** Taker fee rate as a fraction of notional, or null when it cannot be read. */
   getTakerFeeRate?(good: Good): Promise<number | null>;
+  getMakerFeeRate?(good: Good): Promise<number | null>;
   /** Average fill price for a market order of `size` units, walking the public book. null when the book cannot be read. */
   estimateFill?(good: Good, side: Side, size: number): Promise<number | null>;
   /** Liquidity level, refreshed every 15 s. A level changes only after two readings in a row agree. */

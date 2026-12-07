@@ -111,3 +111,20 @@ create table if not exists news_watch (
   symbol        text primary key,
   last_asked_at timestamptz not null
 );
+
+-- Request limits shared by every server (src/server/limit.ts): a keyed hash of the caller, a count for the current minute. Rows older than two minutes are deleted.
+create table if not exists rate_limits (
+  key           text primary key,
+  window_start  timestamptz not null,
+  count         integer not null
+);
+create index if not exists rate_limits_window on rate_limits (window_start);
+
+-- The World's last reading of the chain, shared by every server (src/world/chain.ts): one server reads Phoenix at a time, the rest serve this.
+create table if not exists world_snapshot (
+  id                smallint primary key check (id = 1),
+  read_at           timestamptz,
+  boats             jsonb,
+  refreshing_until  timestamptz             -- a server is reading the chain until then
+);
+insert into world_snapshot (id) values (1) on conflict (id) do nothing;

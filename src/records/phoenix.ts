@@ -50,7 +50,7 @@ const FILL: Record<string, FillRow["kind"]> = { open: "open", increase: "increas
 const spot = (r: Raw) => `${r.slot}-${r.slotIndex}`;
 
 export function toFill(t: Raw, signature: string | null): FillRow {
-  return { at: at(t.timestamp), kind: t.tradeType === "liquidation" ? "liquidation" : (FILL[String(t.action)] ?? "open"), price: n(t.price), size: n(t.size), feeUsdc: n(t.fees), slippageUsdc: null, signature };
+  return { at: at(t.timestamp), kind: t.tradeType === "liquidation" ? "liquidation" : (FILL[String(t.action)] ?? "open"), price: n(t.price), size: n(t.size), feeUsdc: n(t.fees), slippageUsdc: null, signature, liquidity: t.liquidity === "maker" || t.liquidity === "taker" ? t.liquidity : null };
 }
 
 export function toOrder(o: Raw): OrderRow {

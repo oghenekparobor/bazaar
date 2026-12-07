@@ -416,7 +416,14 @@ function Fills({ trade, records }: { trade: TradeRow; records: Records }) {
           <span>
             {size(f.size)} {trade.market}
           </span>
-          <span>toll {fa(f.feeUsdc)}</span>
+          <span>
+            toll {fa(f.feeUsdc)}
+            {f.liquidity && (
+              <span className="ml-1.5 border-2 border-[#161c2e] px-1 text-[11px] font-bold" style={{ background: f.liquidity === "maker" ? "#ffe08a" : "#fff6e3" }}>
+                {f.liquidity === "maker" ? "Trap" : "Now"}
+              </span>
+            )}
+          </span>
           {f.slippageUsdc != null && <span>bandits {fa(f.slippageUsdc)}</span>}
           {f.signature && (
             <a className="text-[#9a3326] underline" href={`https://solscan.io/tx/${f.signature}`} target="_blank" rel="noopener noreferrer">

@@ -26,7 +26,7 @@ export async function GET(request: Request, { params }: RouteContext<"/api/admin
     if (view === "nonce") {
       const wallet = q.get("wallet");
       if (!decode58(wallet, 32)) return answer(400);
-      return tooMany(`sign-in ${callerOf(request)}`, 20) ? answer(429) : json(await newNonce(db, site, wallet!));
+      return (await tooMany(`sign-in ${callerOf(request)}`, 20)) ? answer(429) : json(await newNonce(db, site, wallet!));
     }
     if (!sessionWallet((await cookies()).get(COOKIE)?.value)) return answer(404);
     const range = rangeOf(q);
@@ -50,7 +50,7 @@ export async function POST(request: Request, { params }: RouteContext<"/api/admi
       return answer(204);
     }
     if (view === "login") {
-      if (tooMany(`sign-in ${callerOf(request)}`, 20)) return answer(429);
+      if (await tooMany(`sign-in ${callerOf(request)}`, 20)) return answer(429);
       const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!b || !decode58(b.wallet, 32) || typeof b.nonce !== "string" || typeof b.signature !== "string" || b.signature.length > 200) return answer(400);
       const result = await login(db, site, b.wallet as string, b.nonce, b.signature);

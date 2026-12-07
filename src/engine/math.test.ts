@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slipTier, crewLeverage, crewOf, roomFor, feeOf, fundingOf, liqFromMargin, liqPrice as liqP, netPnl as net, rentPerHour as rph, slippageBps as sbps, slippageUsdc as susd } from "./math";
+import { feeFor, trapSaving, PAPER_MAKER_FEE_RATE, PAPER_TAKER_FEE_RATE, slipTier, crewLeverage, crewOf, roomFor, feeOf, fundingOf, liqFromMargin, liqPrice as liqP, netPnl as net, rentPerHour as rph, slippageBps as sbps, slippageUsdc as susd } from "./math";
 import {
   STOP_PRESETS,
   liquidityLevel,
@@ -212,5 +212,19 @@ describe("leverage by asset (SPEC-UPDATE-1.md)", () => {
     const n = roomFor(50, 20, 20, 0.00035, 0.001);
     expect(n).toBeLessThan(1000);
     expect(n / 20 + n * 0.00135).toBeLessThan(50);
+  });
+});
+
+describe("trap toll (SPEC-UPDATE-4.md Part B)", () => {
+  const m = { takerFeeRate: 0.00035, makerFeeRate: 0.00005 };
+  it("feeFor and trapSaving", () => {
+    expect(feeFor(1000, "taker", m)).toBeCloseTo(0.35, 10);
+    expect(feeFor(1000, "maker", m)).toBeCloseTo(0.05, 10);
+    expect(trapSaving(1000, m)).toBeCloseTo(0.3, 10);
+    expect(feeFor(1000, "taker", { takerFeeRate: 0.000035, makerFeeRate: 0.000005 })).toBeCloseTo(0.035, 10);
+    expect(feeFor(0, "maker", m)).toBe(0);
+  });
+  it("fallback rates", () => {
+    expect([PAPER_TAKER_FEE_RATE, PAPER_MAKER_FEE_RATE]).toEqual([0.00035, 0.00005]);
   });
 });

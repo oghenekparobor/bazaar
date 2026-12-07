@@ -11,6 +11,7 @@ export interface ListedMarket {
   commodityMetadata?: { isAfterHours?: boolean } | null;
   leverageTiers?: { maxLeverage?: number }[];
   takerFee?: number;
+  makerFee?: number;
 }
 
 const FULL_NAME: Record<string, string> = { SPY: "S&P 500 fund", QQQ: "Nasdaq 100 fund", TLT: "US Treasury bond fund", EURUSD: "Euro / US dollar", GBPUSD: "Pound / US dollar", USDJPY: "US dollar / yen" };
@@ -35,6 +36,7 @@ export function marketInfo(m: ListedMarket, stats?: { mark_price?: number; prev_
     assetClass,
     maxLeverage,
     takerFeeRate: m.takerFee ?? 0,
+    makerFeeRate: m.makerFee ?? 0,
     hasHours,
     isOpen,
     nextChangeAt: hasHours && Number.isFinite(next) ? next : null,

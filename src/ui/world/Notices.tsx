@@ -4,32 +4,31 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { farmIdOf, homeFarm } from "@/game/farms";
-import { herd, attackerOf } from "@/game/mapping";
+import { farmIdOf } from "@/game/farms";
 import { gameStore, useGameStore } from "@/store/gameStore";
 import { loadWorldStore, useWorld, worldStore, type CopyDraft } from "@/store/worldStore";
-import { getClosedTrades, getTraderPlots } from "@/world/client";
-import type { WorldPlot } from "@/world/types";
+import { getClosedTrades, getTraderBoats } from "@/world/client";
+import type { WorldBoat } from "@/world/types";
 import { pc, short } from "../market/format";
 import { landCopy } from "../market/actions";
 
 const CHECK_MS = 30_000;
-const sideWord = (s: WorldPlot["side"]) => (s === "long" ? "produce" : "IOU");
-export const draftOf = (p: Pick<WorldPlot, "authority" | "good" | "side" | "entryPrice" | "liqPrice">, stopPrice: number | null = null, takeProfitPrice: number | null = null): CopyDraft => ({
-  authority: p.authority, good: p.good, side: p.side, entryPrice: p.entryPrice, liqPrice: p.liqPrice, stopPrice, takeProfitPrice,
+const sideWord = (s: WorldBoat["side"]) => (s === "long" ? "produce" : "IOU");
+export const draftOf = (p: Pick<WorldBoat, "authority" | "symbol" | "side" | "entryPrice" | "liqPrice">, stopPrice: number | null = null, takeProfitPrice: number | null = null): CopyDraft => ({
+  authority: p.authority, good: p.symbol, side: p.side, entryPrice: p.entryPrice, liqPrice: p.liqPrice, stopPrice, takeProfitPrice,
 });
 
 function useWatch() {
   useEffect(() => {
     loadWorldStore();
-    let seen: Map<string, WorldPlot> | null = null, known = new Set<string>(), stopped = false, last = Date.now();
+    let seen: Map<string, WorldBoat> | null = null, known = new Set<string>(), stopped = false, last = Date.now();
     const check = async () => {
       const { favourites, copiedFrom, notify } = worldStore.getState();
       const who = [...new Set([...favourites, ...(copiedFrom ? [copiedFrom.authority] : [])])];
       if (!who.length || document.hidden) return;
-      let plots: WorldPlot[];
+      let plots: WorldBoat[];
       try {
-        plots = await getTraderPlots(who);
+        plots = await getTraderBoats(who);
       } catch {
         return; // try again at the next check
       }
@@ -37,7 +36,7 @@ function useWatch() {
       const now = new Map(plots.map((p) => [p.id, p]));
       for (const p of plots) {
         if (seen && known.has(p.authority) && !seen.has(p.id) && favourites.includes(p.authority)) {
-          notify({ text: `${short(p.authority)} opened a ${homeFarm(p.good).name.toLowerCase()} · ${sideWord(p.side)}`, copy: draftOf(p) });
+          notify({ text: `${short(p.authority)} set sail: ${p.symbol} · ${sideWord(p.side)}`, copy: draftOf(p) });
         }
       }
       const since = last - 10 * 60_000;
@@ -45,12 +44,12 @@ function useWatch() {
       for (const p of seen?.values() ?? []) {
         if (now.has(p.id) || !who.includes(p.authority)) continue;
         // Gone from the map: ask Phoenix how it ended before saying anything.
-        const end = (await getClosedTrades(p.authority).catch(() => [])).find((c) => c.symbol === p.good && c.side === p.side && c.closedAt > since);
+        const end = (await getClosedTrades(p.authority).catch(() => [])).find((c) => c.symbol === p.symbol && c.side === p.side && c.closedAt > since);
         if (!end || stopped) continue;
-        const farm = homeFarm(p.good).name.toLowerCase(), g = gameStore.getState(), mine = farmIdOf(g.assigned, p.good);
-        const copied = copiedFrom?.authority === p.authority && copiedFrom.good === p.good && copiedFrom.side === p.side && mine && g.farms[mine].engine?.position;
+        const g = gameStore.getState(), mine = farmIdOf(g.assigned, p.symbol);
+        const copied = copiedFrom?.authority === p.authority && copiedFrom.good === p.symbol && copiedFrom.side === p.side && mine && g.farms[mine].engine?.position;
         notify({
-          text: end.liquidated ? `${short(p.authority)}'s ${farm} burned down: the ${herd(attackerOf(p.side)).toLowerCase()} won` : `${short(p.authority)} packed up a ${farm}${end.pnlPct == null ? "" : ` · ${pc(end.pnlPct)}`}`,
+          text: end.liquidated ? `A boat you follow was lost: ${short(p.authority)}, ${p.symbol}.` : `${short(p.authority)} came ashore from ${p.symbol}${end.pnlPct == null ? "" : ` · ${pc(end.pnlPct)}`}`,
           packUp: (copied && mine) || undefined,
         });
       }

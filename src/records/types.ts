@@ -14,6 +14,8 @@ export interface FillRow {
   feeUsdc: number;
   slippageUsdc: number | null;
   signature: string | null;
+  /** Rested (a trap) or took the price, when known. */
+  liquidity?: "maker" | "taker" | null;
 }
 
 export interface TradeRow {

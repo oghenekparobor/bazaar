@@ -8,6 +8,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useSyncExternalStore } from "react";
 import { track } from "@/analytics/product";
+import { FARM_IDS } from "@/engine/types";
 import { anyBusy, burstOf, focusGood, gameStore, useGameStore } from "@/store/gameStore";
 import { uiStore, useUi } from "@/store/uiStore";
 import { PRIVY_APP_ID, setKind, useWalletStore, walletStore } from "@/store/walletStore";
@@ -95,6 +96,7 @@ export function TopBar() {
 /** Both balances and Load coins. On phones: a floating coin button until it is tapped. */
 function Purse() {
   const engine = useGameStore((s) => s.engine);
+  const trapCoins = useGameStore((s) => FARM_IDS.reduce((n, id) => n + (s.farms[id].engine?.trap?.collateralUsdc ?? 0), 0));
   const waiting = useGameStore((s) => s.mode === "live" && !s.walletAddress);
   const open = useUi((s) => s.purse);
   const details = useUi((s) => s.expanded);
@@ -117,6 +119,8 @@ function Purse() {
         </button>
       </div>
     );
+  // Coins kept aside by traps that have not sprung: not in "at market", shown under it.
+  const reserved = trapCoins;
   const figure = "whitespace-nowrap text-base font-bold leading-tight min-[720px]:text-lg";
   const unit = "text-[11px] font-medium min-[720px]:text-[12px]";
   const balance = (dir: "in" | "out", name: string, usdc: number, term: string) => (
@@ -133,7 +137,7 @@ function Purse() {
       <div className="flex min-w-0 gap-2 min-[720px]:gap-4">
         {balance("out", "Coins at home", engine.walletUsdc, "wallet")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
-        {balance("in", "Coins at market", engine.marketUsdc, "trading balance")}
+        {balance("in", "Coins at market", engine.marketUsdc, reserved > 0 ? `${fu(reserved)} reserved for traps` : "trading balance")}
         <div className="w-[3px] bg-[#161c2e] opacity-15" />
         <button className="flex min-w-0 flex-col items-start text-left" onClick={() => uiStore.getState().open("shop")}>
           <span className="md-label whitespace-nowrap text-[10px] text-[#5b4a36] min-[720px]:text-[11px]">Coins on farms</span>
@@ -204,9 +208,8 @@ export function CameraButtons() {
       <button className="md-panel h-11 w-11 cursor-pointer text-[11px] font-bold" title="The Chief's news" onClick={() => uiStore.getState().open("news")}>
         News
       </button>
-      {/* Wide screens have the signpost on the island in view. */}
-      <Link href="/world" className={`${b} !text-[11px] min-[720px]:!hidden`} title="The World: visit real traders">
-        World
+      <Link href="/world" className={`${b} !text-[10px] leading-tight`} title="Set sail: real traders' boats on the open sea">
+        Set sail
       </Link>
       <button className={`${b} text-xl`} title="How it works" onClick={() => uiStore.getState().open("help")}>
         ?

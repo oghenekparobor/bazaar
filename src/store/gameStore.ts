@@ -3,7 +3,7 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { PAPER_TAKER_FEE, bellAt, effectiveLeverage, slippageUsdc, stopLossFor } from "@/engine/math";
+import { PAPER_MAKER_FEE_RATE, PAPER_TAKER_FEE, bellAt, effectiveLeverage, slippageUsdc, stopLossFor } from "@/engine/math";
 import { NudgeFeed } from "@/engine/nudgeFeed";
 import { PaperEngine, PaperPurse } from "@/engine/paperEngine";
 import { PhoenixPriceFeed } from "@/engine/priceFeed";
@@ -42,6 +42,8 @@ export interface Ending {
   funding: number;
   /** Lost to bandits: already inside realizedPnl. */
   slippage: number;
+  /** How it opened: "trap" or "went now", for the toll line. */
+  openLiquidity?: Position["openLiquidity"];
   /** realizedPnl - fees - funding. */
   net: number;
   /** Shares sent home early: already inside the numbers above. */
@@ -87,7 +89,7 @@ export interface GameStore extends FarmTrade {
   prices: Partial<Record<Good, PriceTick>>;
   maxLeverage: Partial<Record<Good, number>>;
   /** Per market: taker fee rate (the toll) and the funding rate per interval (the rent), for the trade sheet's estimates. */
-  rates: Partial<Record<Good, { fee: number; funding: number; intervalSec: number; openInterest: number }>>;
+  rates: Partial<Record<Good, { fee: number; makerFee: number; funding: number; intervalSec: number; openInterest: number }>>;
   /** How deep each market is right now: rain on its farm. */
   liquidity: Partial<Record<Good, Liquidity>>;
   /** How jumpy each market is against its own normal: wind on its farm, a stampede for a burst. Never moves the danger. */
@@ -119,6 +121,9 @@ export interface GameStore extends FarmTrade {
   resetAssignments(): void;
   setTrip(patch: Partial<GameStore["trip"]>): void;
   startHarvest(): Promise<void>;
+  /** Set a trap at `price` with the trip panel's coins, crew and guards (Paper only for now). */
+  setTrap(price: number): Promise<boolean>;
+  pickUpTrap(id?: FarmId): Promise<void>;
   packUp(id?: FarmId): Promise<void>;
   /** Every working farm, one after the other. */
   packUpAll(): Promise<void>;
@@ -168,7 +173,7 @@ const local = () => {
 /** The player has read the Live warning: once on this device, and once per visit with a one-tap wallet. */
 let warnedVisit = false;
 export const warnedLive = () => local()?.getItem(WARNED_KEY) === "1" && (!gameStore.getState().oneTap || warnedVisit);
-const busyFarm = (f: FarmTrade) => f.crew.phase !== "home" || !!f.engine?.position;
+const busyFarm = (f: FarmTrade) => f.crew.phase !== "home" || !!f.engine?.position || !!f.engine?.trap;
 export const working = (s: GameStore) => FARM_IDS.filter((id) => s.farms[id].engine?.position);
 export const anyBusy = (s: GameStore) => FARM_IDS.some((id) => busyFarm(s.farms[id]) || s.farms[id].engine?.busy);
 const outAtMarket = () => FARM_IDS.some((id) => busyFarm(gameStore.getState().farms[id]));
@@ -369,6 +374,39 @@ export const gameStore = createStore<GameStore>()((set, get) => ({
     }
   },
 
+  setTrap: async (price) => {
+    const { selectedGood: good, assigned, trip, maxLeverage } = get(), id = farmIdOf(assigned, good);
+    const engine = id && engines[id], state = engine?.getState();
+    if (!id || !engine?.setTrap || !state || !good || state.position || state.trap) return false;
+    const leverage = effectiveLeverage(trip.lev, maxLeverage[good] ?? trip.lev), size = (trip.coins * leverage) / price;
+    try {
+      const shortfall = trip.coins - state.marketUsdc;
+      if (state.mode === "paper" && shortfall > 0) await engine.loadCoins(shortfall);
+      await engine.setTrap({
+        good,
+        side: trip.side,
+        price,
+        collateralUsdc: trip.coins,
+        leverage,
+        // Guards are set from the trap's price, where the trade would start.
+        stopPrice: trip.stop == null ? null : stopLossFor({ side: trip.side, entryPrice: price, size, collateralUsdc: trip.coins }, trip.stop),
+        takeProfitPrice: trip.tp == null ? null : bellAt(trip.side, price, trip.tp),
+      });
+      showToast("Trap set", `${PLACES[id].name} · ${good} ${trip.side} at ${price.toPrecision(6)}. ${trip.coins} coins are reserved until it springs or you pick it up.`, "#ffe08a");
+      return true;
+    } catch {
+      return false; // the message is in state.error
+    }
+  },
+
+  pickUpTrap: async (id = get().focus) => {
+    try {
+      await engines[id]?.pickUpTrap?.();
+    } catch {
+      /* message is in state.error */
+    }
+  },
+
   packUp: async (id = get().focus) => {
     const engine = engines[id], p = engine?.getState().position;
     if (!engine || !p || get().farms[id].crew.phase !== "at-farm") return;
@@ -529,6 +567,14 @@ function onEngineState(id: FarmId, next: EngineState) {
     patch.crew = { phase: "at-farm", good: pos.good, size: crewForLeverage(pos.leverage, max), side: pos.side };
   }
 
+  // A trap sprang: the crew sets off and goes straight through the gate (the fill is already in).
+  if (prev?.trap && !next.trap && pos && !prev.position) {
+    patch.opening = { good: pos.good, leverage: pos.leverage, at: Date.now() };
+    patch.ending = null;
+    showToast("The trap sprang", `${PLACES[id].name} · ${pos.good} ${pos.side} at ${pos.entryPrice.toPrecision(6)}. The smaller trap toll, no bandits.`, "#ffe08a");
+    setTimeout(() => setFarm(id, { opening: null }), 1500);
+  }
+
   // A Live trade opened here: note what Phoenix will not know about it.
   if (next.mode === "live" && wallet && !prev?.position && pos && s.opening?.good === pos.good)
     saveNote(wallet.address, { good: pos.good, side: pos.side, openedAt: pos.openedAt, leverage: pos.leverage, stakeUsdc: pos.collateralUsdc, copiedFrom: null });
@@ -556,6 +602,7 @@ function onEngineState(id: FarmId, next: EngineState) {
       builderFees: lc.builderFeesPaid,
       funding: lc.fundingPaid,
       slippage: lc.slippageUsdc,
+      openLiquidity: was.openLiquidity,
       net,
       at: lc.at,
     };
@@ -680,8 +727,10 @@ function attach(id: FarmId, next: TradingEngine) {
   enginesOff.push(
     next.subscribe((s) => {
       onEngineState(id, s);
-      // A trade already open when the game starts is the one to show.
-      if (first && s.position && !gameStore.getState().engine?.position) gameStore.getState().focusFarm(id);
+      // A trade already open when the game starts is the one to show, unless the player already chose a farm
+      // (a copy from the World lands on another farm before this engine has loaded: taking focus would empty its sheet).
+      const g = gameStore.getState();
+      if (first && s.position && !g.engine?.position && !g.selectedGood && !worldStore.getState().draft) g.focusFarm(id);
       if (s.ready) first = false;
       syncSetup();
     }),
@@ -731,8 +780,8 @@ function watchMarket(g: Good, live: PriceFeed, i: number) {
   );
   // Toll and rent rates for the trade sheet (refreshed every minute; Phoenix funding settles hourly).
   const loadRates = () =>
-    Promise.all([live.getTakerFeeRate?.(g) ?? null, live.getFunding?.(g) ?? null]).then(
-      ([fee, f]) => gameStore.setState((s) => ({ rates: { ...s.rates, [g]: { fee: fee ?? PAPER_TAKER_FEE, funding: f?.rate ?? 0, intervalSec: f?.intervalSec ?? 3600, openInterest: f?.openInterest ?? 0 } } })),
+    Promise.all([live.getTakerFeeRate?.(g) ?? null, live.getFunding?.(g) ?? null, live.getMakerFeeRate?.(g) ?? null]).then(
+      ([fee, f, maker]) => gameStore.setState((s) => ({ rates: { ...s.rates, [g]: { fee: fee ?? PAPER_TAKER_FEE, makerFee: maker ?? PAPER_MAKER_FEE_RATE, funding: f?.rate ?? 0, intervalSec: f?.intervalSec ?? 3600, openInterest: f?.openInterest ?? 0 } } })),
       () => {},
     );
   void loadRates();

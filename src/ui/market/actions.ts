@@ -69,7 +69,7 @@ export function landCopy() {
   if (!draft) return;
   const s = gameStore.getState(), has = farmIdOf(s.assigned, draft.good);
   // The farm that has this market, or the first idle one takes it.
-  const id = has ?? FARM_ORDER.find((f) => canSwitch(s, f));
+  const id = has ?? (draft.farm && canSwitch(s, draft.farm) ? draft.farm : FARM_ORDER.find((f) => canSwitch(s, f)));
   if (!id || s.farms[id].engine?.position || (!has && !s.assignFarm(id, draft.good))) {
     worldStore.setState({ draft: null });
     showToast(has ? `${draft.good} is already on a farm` : "Every farm is working", `Pack up ${has ? `the ${PLACES[has].name.toLowerCase()}` : "one"} first, then copy the trade.`, "#ff9a8a");

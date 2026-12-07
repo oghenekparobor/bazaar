@@ -123,6 +123,19 @@ export const marginOf = (collateral: number, added: number, fees: number, fundin
 /** Profit after costs: price result minus fees and rent. */
 export const netPnl = (unrealized: number, fees: number, funding: number) => unrealized - fees - funding;
 
+/** Fallback rates (SPEC-UPDATE-4.md Part B) when Phoenix's own cannot be read: 3.5 bps to take, 0.5 bps to rest. */
+export const PAPER_TAKER_FEE_RATE = PAPER_TAKER_FEE;
+export const PAPER_MAKER_FEE_RATE = 0.00005;
+
+type Rates = { takerFeeRate: number; makerFeeRate: number };
+/** Phoenix's toll on a fill: the maker rate for a trap that rested, the taker rate for the rest. */
+export const feeFor = (notionalUsdc: number, liquidity: "maker" | "taker", m: Rates) => notionalUsdc * (liquidity === "maker" ? m.makerFeeRate : m.takerFeeRate);
+/** What a trap saves on the toll, if price reaches it. */
+export const trapSaving = (notionalUsdc: number, m: Rates) => feeFor(notionalUsdc, "taker", m) - feeFor(notionalUsdc, "maker", m);
+
+/** Has the price come to a trap? A long's trap springs at or below its price, a short's at or above. */
+export const trapHit = (side: Side, mark: number, price: number) => (side === "long" ? mark <= price : mark >= price);
+
 /** Fee: notional * takerFeeRate. */
 export const feeOf = (notionalUsdc: number, takerFeeRate: number) => notionalUsdc * takerFeeRate;
 

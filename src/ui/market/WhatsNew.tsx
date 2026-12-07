@@ -10,9 +10,13 @@ import { useGameStore } from "@/store/gameStore";
 import { useUi } from "@/store/uiStore";
 
 export const RELEASE = {
-  id: "2026-12-any-market",
-  title: "New at the market",
+  id: "2026-12-open-sea",
+  title: "New at sea",
   items: [
+    ["#4aa8cc", "#161c2e", "The open sea", "Tap Set sail, or your ship at the jetty. Every boat out there is one real trader's open trade on Phoenix."],
+    ["#f2c14e", "#161c2e", "Copy a trader's harvest", "Tap a boat, then Copy this harvest. Your Trip panel opens on their market and side. You choose the coins, crew, bulls and bell, and you approve the trade yourself."],
+    ["#d1453b", "#fff6e3", "Their result is not yours", "Copying a trade does not copy its result. Your entry, crew, and timing are different. Try it in Paper first."],
+    ["#5a9e4b", "#fff6e3", "Lanterns on the masts", "Light a lantern on a trader to follow them. While the game is open, you get a notice when they open or close a trade. Nothing is ever copied for you."],
     ["#f2c14e", "#161c2e", "Every Phoenix market", "Farms are no longer only SOL, ETH and BTC. Change a farm's sign to any market on Phoenix and trade it."],
     ["#4aa8cc", "#161c2e", "News for your farms", "Headlines about the markets on your farms, so you can see what is moving the price."],
     ["#d1453b", "#fff6e3", "Three trades, kept apart", "Run up to 3 trades at once, one per farm. Each farm has its own coins, so a burn-down on one never touches the others."],

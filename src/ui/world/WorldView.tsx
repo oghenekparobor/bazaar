@@ -5,7 +5,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { AssetClass, FarmId, Side } from "@/engine/types";
 import { reachOf } from "@/engine/volatility";
 import { track } from "@/analytics/product";
@@ -289,6 +289,7 @@ export function WorldView() {
               </button>
             </div>
           )}
+          {!picked && !copying && !flags.sample && <CopyTip />}
           {whale && <WhaleCard w={whale} now={clock.now} sample={flags.sample} onClose={() => setWhale(null)} onBoat={whale.authority ? () => void findAtSea(whale.authority!, whale.symbol) : null} />}
           <button className="md-btn absolute left-2.5 top-1/2 z-[5] h-11 w-11 text-xl font-bold" aria-label="Scroll the sea left" onClick={() => scene.current?.scrollBy(-480, true)}>
             ◀
@@ -633,6 +634,47 @@ function Record({ r }: { r: Trader | null }) {
 }
 
 // ---------- copy ----------
+
+const TIP_KEY = "bazaar.seaCopyTipSeen";
+
+/** How copying works, once per browser, until the player closes it. Read after load, so the server render never shows it. */
+const tipListeners = new Set<() => void>();
+let tipClosed = false; // closed this visit, even when storage is blocked
+const tipSeen = () => {
+  if (tipClosed) return true;
+  try {
+    return window.localStorage.getItem(TIP_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const onTip = (fn: () => void) => (tipListeners.add(fn), () => void tipListeners.delete(fn));
+
+function CopyTip() {
+  const open = !useSyncExternalStore(onTip, tipSeen, () => true);
+  if (!open) return null;
+  const close = () => {
+    tipClosed = true;
+    try {
+      window.localStorage.setItem(TIP_KEY, "1");
+    } catch {
+      /* no storage: it shows again next visit */
+    }
+    tipListeners.forEach((fn) => fn());
+  };
+  return (
+    <div role="note" aria-label="How copying works" className="md-panel absolute bottom-2.5 left-2.5 z-[5] flex w-[min(340px,calc(100%-20px))] flex-col gap-1.5 px-3 py-2.5 text-[13px] leading-snug">
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-[15px] font-bold">Copy a trader&apos;s harvest</span>
+        <button className="md-btn h-9 w-9 shrink-0 font-bold" aria-label="Close" onClick={close}>
+          ×
+        </button>
+      </div>
+      <span>Tap a boat, then Copy this harvest. Your Trip panel opens on their market and side. You choose the coins, crew, bulls and bell, and you approve the trade yourself.</span>
+      <span className="bg-[#161c2e] px-2.5 py-1.5 text-[#fff6e3]">Copying a trade does not copy its result. Your entry, crew, and timing are different.</span>
+    </div>
+  );
+}
 
 function CopyDialog({ t, onClose, onGo }: { t: OpenTrade & { authority: string }; onClose: () => void; onGo: () => void }) {
   const g = gameStore.getState();

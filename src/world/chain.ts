@@ -2,6 +2,7 @@
 // Phoenix keeps positions in two places: active traders share one buffer, everyone else's sit in their own account.
 import "server-only";
 import { decodeActiveTraderBuffer, decodeGlobalTraderIndex, decodeTrader } from "@ellipsis-labs/rise";
+import { db, type Db } from "@/server/db";
 import { PHOENIX_PROGRAM, phoenix, rpc } from "@/server/reads";
 import { assetClassOf, type ListedMarket } from "@/engine/markets";
 import { buildBoats, type MarketInfo, type RawAccount, type WatchedMarkets } from "./boats";
@@ -107,19 +108,71 @@ async function readBoats(): Promise<WorldBoat[]> {
   return buildBoats(holders.filter((a) => a.authority), ex.markets, marks, watchedMarkets(listed), readAt);
 }
 
-let cached: { at: number; boats: WorldBoat[] } | null = null;
-let reading: Promise<WorldBoat[]> | null = null;
+type Reading = { at: number; boats: WorldBoat[] };
+/** A server holds the turn to read the chain this long at most: longer than a request may run. */
+const TURN_S = 45;
+/** How often a server asks the database while another server holds the turn. */
+const ASK_MS = 10_000;
 
-/** Every open position, read at most once a minute. If a refresh fails, the last reading stays, with its time on it. */
-export async function worldBoats(): Promise<{ at: number; boats: WorldBoat[] }> {
-  if (cached && Date.now() - cached.at < CACHE_MS) return cached;
-  reading ??= readBoats().finally(() => (reading = null));
+/**
+ * The shared reading, refreshed from the chain only by the server that takes the turn. The others, and any server
+ * the database cannot help, serve what is there. Without a database, each server reads the chain itself.
+ */
+async function refresh(store: Db | null): Promise<Reading> {
+  if (!store) return { boats: await readBoats(), at: Date.now() };
+  type Row = { read_at: Date | null; boats: WorldBoat[] | null; mine: boolean };
+  const rows = await store.query<Row>(
+    `with turn as (
+       update world_snapshot set refreshing_until = now() + make_interval(secs => $2)
+       where id = 1 and (read_at is null or read_at < $1) and (refreshing_until is null or refreshing_until < now())
+       returning 1)
+     select read_at, boats, exists (select 1 from turn) as mine from world_snapshot where id = 1`,
+    [new Date(Date.now() - CACHE_MS), TURN_S],
+  ).then(
+    (r) => r.rows,
+    (e): Row[] => {
+      // The database cannot help: read the chain as before, once a minute on this server.
+      console.error("World snapshot:", e instanceof Error ? e.message : e);
+      return [];
+    },
+  );
+  const row = rows[0] as Row | undefined, shared = row?.boats && row.read_at ? { boats: row.boats, at: new Date(row.read_at).getTime() } : null;
+  if (row && !row.mine && shared) return shared;
   try {
-    const boats = await reading;
-    if (!cached || boats[0]?.readAt !== cached.boats[0]?.readAt) cached = { at: Date.now(), boats };
+    const boats = await readBoats(), at = Date.now();
+    if (row?.mine)
+      await store
+        .query("update world_snapshot set read_at = $1, boats = $2::jsonb, refreshing_until = null where id = 1", [new Date(at), JSON.stringify(boats)])
+        .catch((e) => console.error("World snapshot not saved:", e instanceof Error ? e.message : e)); // the turn lapses on its own
+    return { boats, at };
+  } catch (e) {
+    if (row?.mine) await store.query("update world_snapshot set refreshing_until = null where id = 1").catch(() => {});
+    if (shared) {
+      console.error("World refresh failed:", e instanceof Error ? e.message : e);
+      return shared;
+    }
+    throw e;
+  }
+}
+
+let cached: Reading | null = null, askAt = 0;
+let reading: Promise<Reading> | null = null;
+
+/**
+ * Every open position, read from the chain at most once a minute across all servers. If a refresh fails, the last
+ * reading stays, with its time on it.
+ */
+export async function worldBoats(store: Db | null = process.env.DATABASE_URL ? db : null): Promise<Reading> {
+  const now = Date.now();
+  if (cached && (now - cached.at < CACHE_MS || now < askAt)) return cached;
+  reading ??= refresh(store).finally(() => (reading = null));
+  try {
+    const got = await reading;
+    if (!cached || got.at >= cached.at) cached = got;
   } catch (e) {
     if (!cached) throw e;
     console.error("World refresh failed:", e instanceof Error ? e.message : e);
   }
+  askAt = Date.now() + ASK_MS;
   return cached!;
 }

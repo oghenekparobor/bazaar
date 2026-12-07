@@ -9,7 +9,7 @@ export const maxDuration = 30;
 export async function GET(request: Request) {
   await connection(); // the switch is read on every request, not once at build time
   if (!headlinesOn()) return Response.json({ on: false, items: [] }, { headers: { "Cache-Control": "public, s-maxage=60" } });
-  if (tooMany(`news ${callerOf(request)}`, 30)) return Response.json({ on: true, items: [] }, { status: 429 });
+  if (await tooMany(`news ${callerOf(request)}`, 30)) return Response.json({ on: true, items: [] }, { status: 429 });
   try {
     const kinds = await marketKinds();
     const symbols = [...new Set((new URL(request.url).searchParams.get("symbols") ?? "").split(","))].filter((s) => kinds.has(s)).slice(0, 3);

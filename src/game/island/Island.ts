@@ -269,6 +269,19 @@ let keep: {
   projKey: string | null;
 } | null = null;
 
+/** Waves for each wind level: grid cell (px), share of cells with a crest, crest length, opacity, life (wind-clock ms), drift downwind (px). */
+const WAVES: Record<VolatilityLevel, { cell: number; density: number; len: number; alpha: number; period: number; drift: number; swell: number; caps: boolean; spray: boolean }> = {
+  low: { cell: 240, density: 0.4, len: 30, alpha: 0.35, period: 5200, drift: 12, swell: 0, caps: false, spray: false },
+  normal: { cell: 180, density: 0.65, len: 48, alpha: 0.5, period: 4200, drift: 30, swell: 6, caps: false, spray: false },
+  high: { cell: 150, density: 0.7, len: 66, alpha: 0.65, period: 3600, drift: 54, swell: 12, caps: true, spray: false },
+  extreme: { cell: 112, density: 0.85, len: 84, alpha: 0.8, period: 3000, drift: 84, swell: 18, caps: true, spray: true },
+};
+/** A steady 0..1 number for a grid cell. */
+const hash2 = (x: number, y: number) => {
+  const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return n - Math.floor(n);
+};
+
 export class Island {
   // --- camera ---
   cam = { x: 0, y: 0, s: 1 };
@@ -1156,6 +1169,45 @@ export class Island {
     c.textBaseline = "middle";
     c.fillText("TOLL", b[0], b[1] - 91);
   }
+  /**
+   * Wave crests on the open water, set by the wind of the market the island follows: a few slow ripples when calm,
+   * rolling crests with white caps in a gale. They run on the wind's own clock, so stronger wind also moves them faster.
+   * The land is drawn over them afterwards, so they only show on water.
+   */
+  private waves(c: Ctx, view: IslandView) {
+    const W = WAVES[this.seaState(view)], ph = this.windT, u = 6; // u: one wave pixel, in island px
+
+    for (let gy = 0; gy < WORLD_H; gy += W.cell)
+      for (let gx = 0; gx < WORLD_W; gx += W.cell) {
+        const h = hash2(gx, gy);
+        if (h > W.density) continue;
+        // Each crest swells, runs downwind and fades, at its own time.
+        const life = (ph / W.period + h * 7.13) % 1, a = Math.sin(Math.PI * life);
+        if (a < 0.12) continue;
+        const len = Math.max(3, Math.round((W.len * (0.7 + ((h * 13.7) % 0.6)) * (0.55 + 0.45 * a)) / u)) * u;
+        const x = Math.round((gx + ((h * 31.3) % 1) * W.cell * 0.7 + life * W.drift) / u) * u;
+        const y = Math.round((gy + ((h * 57.1) % 1) * W.cell * 0.8 + W.swell * Math.sin(ph / 600 + h * 9)) / u) * u;
+        c.globalAlpha = W.alpha * a;
+        // Shadow under the crest, the crest, then its curl.
+        c.fillStyle = "#2c8288";
+        c.fillRect(x, y + u, len, u);
+        c.fillStyle = "#dff6f4";
+        c.fillRect(x + u, y, len - 2 * u, u);
+        c.fillRect(x + len - 2 * u, y + u, u, u);
+        if (W.caps && a > 0.55) {
+          c.fillStyle = "#ffffff";
+          c.fillRect(x + Math.round((len * 0.3) / u) * u, y - u, Math.max(2, Math.round((len * 0.35) / u)) * u, u);
+        }
+        // In a gale, spray streaks off the back of the crest.
+        if (W.spray && a > 0.45) {
+          c.globalAlpha = W.alpha * a * 0.55;
+          c.fillStyle = "#e9fbff";
+          c.fillRect(x - 5 * u - Math.round(life * 4) * u, y, 2 * u, u);
+          c.fillRect(x - 9 * u - Math.round(life * 6) * u, y + u, u, u);
+        }
+      }
+    c.globalAlpha = 1;
+  }
   /** The player's ship at its mooring, bobbing, with foam at the waterline. */
   private homeShip(c: Ctx, t: number) {
     const im = this.img["sea:homeship"];
@@ -1343,6 +1395,13 @@ export class Island {
         this.pawn(c, ["pY", "pR", "pP"][k % 3], 1, fr * 2 + k, x, y, s.up ? -1 : 1);
       });
     }
+  }
+  /** The sea's wind: the farm the island follows, else the windiest farm. */
+  private seaState(view: IslandView): VolatilityLevel {
+    const focus = view.farms.find((f) => f.id === view.focus)?.wind;
+    if (focus) return focus;
+    const order: VolatilityLevel[] = ["low", "normal", "high", "extreme"];
+    return view.farms.reduce<VolatilityLevel | null>((m, f) => (f.wind && (!m || order.indexOf(f.wind) > order.indexOf(m)) ? f.wind : m), null) ?? "normal";
   }
   private gust = (view: IslandView) => view.farms.find((f) => f.id === view.focus)?.wind ?? "normal";
   /** A gale blows streaks across the whole island. */
@@ -1762,6 +1821,7 @@ export class Island {
     if (!this.wPat && this.img.wbg) this.wPat = c.createPattern(this.img.wbg, "repeat");
     c.fillStyle = this.wPat ?? "#47aba9";
     c.fillRect(0, 0, WORLD_W, WORLD_H);
+    this.waves(c, view);
     const ff = Math.floor(t / 110) % 8;
     for (const [r, x, y, o] of [
       ["r1", 70, 360, 0],

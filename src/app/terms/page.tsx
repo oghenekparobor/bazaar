@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MAX_BUILDER_BPS } from "@/engine/builder";
-import { LegalPage, List, Mail, Section } from "@/ui/Legal";
+import { LegalPage, List, Mail, Section, Telegram } from "@/ui/Legal";
 
 export const metadata: Metadata = { title: "Terms of use", description: "The terms for playing Bazaar, including the risks of Live mode.", alternates: { canonical: "/terms" } };
 
@@ -102,7 +102,7 @@ export default function TermsPage() {
 
       <Section title="11. Contact">
         <p>
-          Questions about these terms: <Mail subject="Bazaar terms" />. See also the <Link className="underline" href="/privacy">privacy policy</Link>.
+          Questions about these terms: <Mail subject="Bazaar terms" />, or <Telegram /> on Telegram. See also the <Link className="underline" href="/privacy">privacy policy</Link>.
         </p>
       </Section>
     </LegalPage>

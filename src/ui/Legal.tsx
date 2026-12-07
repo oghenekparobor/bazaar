@@ -1,11 +1,17 @@
 // The plain pages: terms, privacy and support (SPEC-STORE.md). Readable text, no game chrome, reachable without a wallet.
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LEGAL_UPDATED, SUPPORT_EMAIL } from "@/lib/site";
+import { LEGAL_UPDATED, SUPPORT_EMAIL, SUPPORT_TELEGRAM } from "@/lib/site";
 
 export const Mail = ({ subject }: { subject?: string }) => (
   <a className="font-semibold text-[#1f5f7a] underline" href={`mailto:${SUPPORT_EMAIL}${subject ? `?subject=${encodeURIComponent(subject)}` : ""}`}>
     {SUPPORT_EMAIL}
+  </a>
+);
+
+export const Telegram = () => (
+  <a className="font-semibold text-[#1f5f7a] underline" href={`https://t.me/${SUPPORT_TELEGRAM}`} target="_blank" rel="noopener noreferrer">
+    @{SUPPORT_TELEGRAM}
   </a>
 );
 

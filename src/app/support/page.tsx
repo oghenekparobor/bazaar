@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LegalPage, List, Mail, Section } from "@/ui/Legal";
+import { LegalPage, List, Mail, Section, Telegram } from "@/ui/Legal";
 
 export const metadata: Metadata = { title: "Support", description: "Help with Bazaar: wallets, trades, the dApp Store app and your data.", alternates: { canonical: "/support" } };
 
@@ -11,7 +11,7 @@ export default function SupportPage() {
       title="Support"
       intro={
         <p>
-          Write to <Mail subject="Bazaar support" />. Say what you were doing, on which device, and include your wallet address and the transaction signature if it is about a trade. Never send your
+          Write to <Mail subject="Bazaar support" /> or message <Telegram /> on Telegram. Say what you were doing, on which device, and include your wallet address and the transaction signature if it is about a trade. Never send your
           recovery phrase or private key: nobody from Bazaar will ever ask for them.
         </p>
       }

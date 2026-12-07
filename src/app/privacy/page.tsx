@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LegalPage, List, Mail, Section } from "@/ui/Legal";
+import { LegalPage, List, Mail, Section, Telegram } from "@/ui/Legal";
 
 export const metadata: Metadata = { title: "Privacy policy", description: "What Bazaar records, why, who else sees it, and how to have it deleted.", alternates: { canonical: "/privacy" } };
 
@@ -84,7 +84,7 @@ export default function PrivacyPage() {
 
       <Section title="Changes and contact">
         <p>
-          This policy may change; the date at the top shows the latest version. Questions or requests: <Mail subject="Bazaar privacy" />.
+          This policy may change; the date at the top shows the latest version. Questions or requests: <Mail subject="Bazaar privacy" />, or <Telegram /> on Telegram.
         </p>
       </Section>
     </LegalPage>

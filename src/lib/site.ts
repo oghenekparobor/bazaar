@@ -15,5 +15,7 @@ export const THEME = "#47aba9";
 
 /** Where players write for support, data deletion and legal notices (terms, privacy, support pages and the store listing). */
 export const SUPPORT_EMAIL = "robor.eminokanju@gmail.com";
+/** Telegram handle for support, without the @. */
+export const SUPPORT_TELEGRAM = "oghenekparob_r";
 /** The date the terms and privacy policy last changed. */
 export const LEGAL_UPDATED = "7 December 2026";

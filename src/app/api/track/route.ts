@@ -1,4 +1,5 @@
 // POST /api/track: the game reports a Live fill, or what it knows about a Live trade. The player never waits on it.
+import { isBot } from "@/server/bot";
 import { db } from "@/server/db";
 import { callerOf, tooMany } from "@/server/limit";
 import { rpc } from "@/server/reads";
@@ -41,6 +42,7 @@ export async function POST(request: Request) {
     }
   const r = parseReport(body);
   if (!r) return answer(400);
+  if (await isBot()) return answer(403);
   if ((await tooMany(`caller ${callerOf(request)}`, 120)) || (await tooMany(`wallet ${r.wallet}`, 30))) return answer(429);
   try {
     if (r.type === "trade") return answer((await saveTrade(db, r)) ? 202 : 422);

@@ -1,6 +1,7 @@
 // Everything behind /admin. Without a valid session every data route answers 404, like a route that does not exist.
 import { cookies } from "next/headers";
 import { COOKIE, login, newNonce, newSession, SESSION_MS, sessionWallet } from "@/server/admin";
+import { isBot } from "@/server/bot";
 import { db } from "@/server/db";
 import { callerOf, tooMany } from "@/server/limit";
 import { addReceipt, breakdown, csv, daily, health, quality, rangeOf, receipts, summary, traders } from "@/server/stats";
@@ -26,6 +27,7 @@ export async function GET(request: Request, { params }: RouteContext<"/api/admin
     if (view === "nonce") {
       const wallet = q.get("wallet");
       if (!decode58(wallet, 32)) return answer(400);
+      if (await isBot()) return answer(403);
       return (await tooMany(`sign-in ${callerOf(request)}`, 20)) ? answer(429) : json(await newNonce(db, site, wallet!));
     }
     if (!sessionWallet((await cookies()).get(COOKIE)?.value)) return answer(404);
@@ -50,6 +52,7 @@ export async function POST(request: Request, { params }: RouteContext<"/api/admi
       return answer(204);
     }
     if (view === "login") {
+      if (await isBot()) return answer(403);
       if (await tooMany(`sign-in ${callerOf(request)}`, 20)) return answer(429);
       const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!b || !decode58(b.wallet, 32) || typeof b.nonce !== "string" || typeof b.signature !== "string" || b.signature.length > 200) return answer(400);

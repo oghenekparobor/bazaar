@@ -17,6 +17,8 @@ import { BottomHud } from "@/ui/market/Ledger";
 import { SheetHost } from "@/ui/market/Sheets";
 import { useUi } from "@/store/uiStore";
 import { OneTapWatch } from "@/ui/oneTapGuard";
+import { Offline } from "@/ui/Offline";
+import { ShellBack } from "@/ui/ShellBack";
 import { Summary } from "@/ui/Summary";
 import { preloadChart } from "@/ui/Chart";
 import { IMGS } from "@/game/island/world";
@@ -47,6 +49,7 @@ export default function Home() {
       ))}
       <WalletBridge />
       <OneTapWatch />
+      <ShellBack />
       <main className="md relative h-dvh w-screen select-none overflow-hidden bg-[#47aba9]">
         {/* The game is a canvas: this text is for screen readers and search engines. */}
         <h1 className="sr-only">{SITE_NAME}</h1>
@@ -72,6 +75,7 @@ export default function Home() {
         <NewsCard />
         <Intro />
         <WhatsNew />
+        <Offline />
       </main>
     </WalletProviders>
   );

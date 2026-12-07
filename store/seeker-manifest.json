@@ -1,0 +1,11 @@
+{
+  "name": "Bazaar",
+  "short_name": "Bazaar",
+  "start_url": "https://www.bazaarr.fun/?shell=seeker",
+  "scope": "https://www.bazaarr.fun/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#47aba9",
+  "theme_color": "#47aba9",
+  "icons": [{ "src": "https://www.bazaarr.fun/icon.png", "sizes": "512x512", "type": "image/png" }]
+}

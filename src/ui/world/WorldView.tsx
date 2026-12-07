@@ -167,7 +167,7 @@ export function WorldView() {
 
   return (
     <main className="md flex min-h-dvh flex-col bg-[#1d2540] text-[#161c2e]" style={{ fontFamily: "var(--font-pixelify), system-ui, sans-serif" }}>
-      <header className="sticky top-0 z-[20] flex flex-wrap items-center gap-x-3.5 gap-y-2.5 bg-[#161c2e] px-3.5 py-2.5 text-[#fff6e3] shadow-[0_4px_0_rgba(0,0,0,.25)]">
+      <header className="sticky top-0 z-[20] flex flex-wrap items-center gap-x-3.5 gap-y-2.5 bg-[#161c2e] px-3.5 pb-2.5 text-[#fff6e3] shadow-[0_4px_0_rgba(0,0,0,.25)]" style={{ paddingTop: "calc(10px + env(safe-area-inset-top))" }}>
         <Link href="/" className="md-btn flex min-h-11 items-center px-3 text-[15px] font-bold">
           ← My island
         </Link>

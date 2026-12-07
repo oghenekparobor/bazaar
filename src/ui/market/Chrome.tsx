@@ -40,7 +40,7 @@ export function TopBar() {
   const seg = (on: boolean, bg: string) => ({ background: on ? bg : "transparent", color: on ? (bg === INK ? CREAM : "#fff6e3") : INK });
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] flex flex-wrap items-start justify-between gap-2.5 px-3 py-2.5">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] flex flex-wrap items-start justify-between gap-2.5 px-3 pb-2.5" style={{ paddingTop: "calc(10px + env(safe-area-inset-top))" }}>
       <div className="md-panel pointer-events-auto flex overflow-hidden" title={locked ? "Pack up before switching" : undefined}>
         <button
           aria-pressed={!live}

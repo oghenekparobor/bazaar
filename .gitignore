@@ -44,3 +44,6 @@ next-env.d.ts
 
 ext
 docs
+# Android signing keys (SPEC-STORE.md): never in the repo
+*.keystore
+*.jks

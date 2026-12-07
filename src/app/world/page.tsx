@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Pixelify_Sans, Silkscreen } from "next/font/google";
 import { pageUrl } from "@/world/url";
+import { Offline } from "@/ui/Offline";
 import { WorldView } from "@/ui/world/WorldView";
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ export default function WorldPage() {
       <link rel="preload" as="fetch" crossOrigin="anonymous" href={pageUrl({ sort: "biggest" })} />
       <div className={`${pixelify.variable} ${silkscreen.variable}`}>
         <WorldView />
+        <Offline />
       </div>
     </>
   );

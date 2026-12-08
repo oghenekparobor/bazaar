@@ -17,6 +17,8 @@ import { openLoad } from "./actions";
 import { PackUpAll, useOnFarms } from "./farms";
 import { dark, fu, INK, CREAM, sg, short } from "./format";
 import { islandRef } from "./islandRef";
+import { surface } from "@/lib/surface";
+import { SolanaMobileWalletAdapterWalletName } from "@solana-mobile/wallet-standard-mobile";
 
 export { short };
 
@@ -306,24 +308,44 @@ export function ToastLine() {
   );
 }
 
-/** Connect: the choice between an own wallet and Privy, or straight to the wallet list when Privy is not set up. */
-export function useConnect() {
+/** Solana Mobile's name for Mobile Wallet Adapter in the UI (MWA UX guidelines). */
+export const INSTALLED_WALLET = "Use Installed Wallet";
+export const onSeeker = () => surface() === "seeker";
+
+/**
+ * Opens the player's wallet. In the Seeker app it goes straight to the phone's wallet through Mobile Wallet Adapter,
+ * selecting it and connecting in the same tap: Android lets a wallet open only from a tap, and the MWA guidelines ask
+ * for no wallet list. Elsewhere it shows the wallet list.
+ */
+export function useOpenWallet() {
   const { setVisible } = useWalletModal();
+  const { wallets, select } = useWallet();
   return () => {
-    track("connect_shown");
-    if (PRIVY_APP_ID) walletStore.setState({ step: "choose" });
-    else setVisible(true);
+    const mwa = onSeeker() ? wallets.find((w) => w.adapter.name === SolanaMobileWalletAdapterWalletName) : undefined;
+    if (!mwa) return setVisible(true);
+    select(mwa.adapter.name);
+    if (!mwa.adapter.connected && !mwa.adapter.connecting) void mwa.adapter.connect().catch((e: Error) => console.warn("wallet:", e.name, e.message));
   };
 }
 
-/** Use a wallet app or extension: the one already connected, or the list. */
+/** Connect: the choice between an own wallet and Privy, or straight to the wallet when Privy is not set up. */
+export function useConnect() {
+  const open = useOpenWallet();
+  return () => {
+    track("connect_shown");
+    if (PRIVY_APP_ID) walletStore.setState({ step: "choose" });
+    else open();
+  };
+}
+
+/** Use a wallet app or extension: the one already connected, or open it. */
 export function useOwnWallet() {
-  const { setVisible } = useWalletModal();
+  const open = useOpenWallet();
   const { publicKey } = useWallet();
   return () => {
     setKind("external");
     walletStore.setState({ step: null });
-    if (!publicKey) setVisible(true);
+    if (!publicKey) open();
   };
 }
 

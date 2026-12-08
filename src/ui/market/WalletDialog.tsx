@@ -3,7 +3,6 @@
 // Connect and the Privy wallet (SPEC-TOWNHALL-PRIVY.md): choose a wallet, sign in, put coins in, set limits, send out, leave.
 
 import { useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import QRCode from "qrcode";
 import { useEffect, useState, type ReactNode } from "react";
 import { gameStore, useGameStore } from "@/store/gameStore";
@@ -14,7 +13,7 @@ import { externalWallet } from "@/wallet/external";
 import { addressProblem, FEE_SOL, transfer } from "@/wallet/transfer";
 import { HoldBar, setLimits, useHold, useLimits } from "../oneTapGuard";
 import { openLoad } from "./actions";
-import { useOwnWallet } from "./Chrome";
+import { INSTALLED_WALLET, onSeeker, useOpenWallet, useOwnWallet } from "./Chrome";
 import { fu, short } from "./format";
 
 const HEAD = {
@@ -99,7 +98,7 @@ function Choose() {
       <div className="grid grid-cols-1 gap-2.5 min-[480px]:grid-cols-2">
         <button className={`md-btn ${card}`} onClick={own}>
           <span className="h-7 w-7 border-[3px] border-[#161c2e] bg-[#4f8fd6]" />
-          <span className="text-lg font-bold">Use my own wallet</span>
+          <span className="text-lg font-bold">{onSeeker() ? INSTALLED_WALLET : "Use my own wallet"}</span>
           <span className="text-sm">You approve each action in your wallet.</span>
         </button>
         <button className={`md-btn-gold ${card}`} onClick={usePrivyWallet}>
@@ -246,13 +245,13 @@ const down = (n: number, d: number) => Math.max(0, Math.floor(n * 10 ** d + 1e-6
 /** From the player's own wallet app into the Privy wallet. */
 function MoveIn({ to, done }: { to: string; done: () => void }) {
   const { publicKey, signTransaction } = useWallet();
-  const { setVisible } = useWalletModal();
+  const openWallet = useOpenWallet();
   const from = publicKey?.toBase58() ?? null;
   const b = useBalances(from, 20_000);
   const [usdc, setUsdc] = useState(""), [sol, setSol] = useState("0.05"), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   if (!from || !signTransaction)
     return (
-      <button className="md-btn min-h-[52px] text-base font-bold" onClick={() => setVisible(true)}>
+      <button className="md-btn min-h-[52px] text-base font-bold" onClick={openWallet}>
         Connect the wallet to move from
       </button>
     );

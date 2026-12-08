@@ -302,7 +302,8 @@ export class Island {
   private proj: HTMLCanvasElement | null = null;
   private projStill: ImageBitmap | null = null;
   private projKey: string | null = null;
-  private wPat: CanvasPattern | null = null;
+  /** The sea's tiled background, painted once: a repeating pattern fill across the whole world is too slow for a phone's GPU every frame. */
+  private water: HTMLCanvasElement | ImageBitmap | null = null;
   private foamC: HTMLCanvasElement | ImageBitmap | null = null;
   private parts: { x: number; y: number; vx: number; vy: number; life: number; col: string }[] = [];
   private fx: Fx[] = [];
@@ -1807,6 +1808,18 @@ export class Island {
     }
   }
 
+  private paintWater(tile: Img) {
+    const cv = document.createElement("canvas");
+    cv.width = WORLD_W;
+    cv.height = WORLD_H;
+    const x = cv.getContext("2d")!;
+    x.imageSmoothingEnabled = false;
+    x.fillStyle = x.createPattern(tile, "repeat") ?? "#47aba9";
+    x.fillRect(0, 0, WORLD_W, WORLD_H);
+    still(cv, (im) => (this.water = im));
+    return cv;
+  }
+
   // ---------- frame ----------
   private draw(t: number) {
     if (this.thT != null && Math.abs(this.thT - this.th) > 0.001) {
@@ -1818,9 +1831,12 @@ export class Island {
     for (const f of view.farms) this.syncEvents(f);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.imageSmoothingEnabled = false;
-    if (!this.wPat && this.img.wbg) this.wPat = c.createPattern(this.img.wbg, "repeat");
-    c.fillStyle = this.wPat ?? "#47aba9";
-    c.fillRect(0, 0, WORLD_W, WORLD_H);
+    if (!this.water && this.img.wbg) this.water = this.paintWater(this.img.wbg);
+    if (this.water) c.drawImage(this.water, 0, 0);
+    else {
+      c.fillStyle = "#47aba9";
+      c.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
     this.waves(c, view);
     const ff = Math.floor(t / 110) % 8;
     for (const [r, x, y, o] of [

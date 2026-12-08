@@ -131,16 +131,22 @@ If the key is lost, Bazaar can never be updated in the store under this listing.
 
 To make the project again later (a new icon, a new name), run the same `init` with `--force`. It reuses the existing keystore.
 
-### One change to the generated project
+### Two changes to the generated project
 
-`webshell init` wraps the game in pull-to-refresh, which takes every downward drag on a page that never scrolls, as Bazaar's does, and makes panning and panel scrolling stutter. Turn it off in `~/bazaar-shell/app/src/main/java/_fun/bazaarr/MainActivity.kt`:
+**Portrait only.** `webshell init` ignores the manifest's `"orientation": "portrait"`. Lock it in `~/bazaar-shell/app/src/main/AndroidManifest.xml`, on the `.MainActivity` activity:
+
+```xml
+android:screenOrientation="portrait"
+```
+
+**No pull-to-refresh.** `webshell init` wraps the game in pull-to-refresh, which takes every downward drag on a page that never scrolls, as Bazaar's does, and makes panning and panel scrolling stutter. Turn it off in `~/bazaar-shell/app/src/main/java/_fun/bazaarr/MainActivity.kt`:
 
 ```kotlin
 setOnChildScrollUpCallback { _, _ -> webView.canScrollVertically(-1) }   // before
 setOnChildScrollUpCallback { _, _ -> true }                              // after
 ```
 
-`init --force` writes the project again and undoes this: make the change again after it.
+`init --force` writes the project again and undoes both: make them again after it.
 
 ## 5. Build the signed APK
 

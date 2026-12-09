@@ -262,7 +262,8 @@ if (typeof window !== "undefined") void islandImages();
 
 let keep: {
   img: Record<string, Img>;
-  layers: Ctx[];
+  layers: Img[];
+  sides: Img[] | null;
   foamC: HTMLCanvasElement | ImageBitmap | null;
   proj: HTMLCanvasElement | null;
   projStill: ImageBitmap | null;
@@ -298,7 +299,18 @@ export class Island {
   // --- render state ---
   private ctx: Ctx;
   private img: Record<string, Img> = {};
-  private layers: Ctx[] | null = null;
+  /** One flat image per terrain level (canvases until their decoded copies are ready). */
+  private layers: Img[] | null = null;
+  /** Half-size, pre-shaded copies of the layers: the cliff sides while the island is turning. */
+  private sides: Img[] | null = null;
+  /** When the island last turned: the terrain is built the quick way until it has been still a moment. */
+  private turnedAt = -1e9;
+  /** When the camera was last moved by a gesture: the canvas is not repainted while one runs (unless turning). */
+  private gestureAt = -1e9;
+  /** A camera waiting to be put on screen at the next animation frame. */
+  private camRaf = 0;
+  /** The angle the tap areas were placed for. */
+  private hitTh: number | null = null;
   private proj: HTMLCanvasElement | null = null;
   private projStill: ImageBitmap | null = null;
   private projKey: string | null = null;
@@ -352,6 +364,7 @@ export class Island {
     if (keep) {
       this.img = keep.img;
       this.layers = keep.layers;
+      this.sides = keep.sides;
       this.foamC = keep.foamC;
       this.proj = keep.proj;
       this.projStill = keep.projStill;
@@ -376,7 +389,11 @@ export class Island {
     setTimeout(() => !this.disposed && this.onResize(), 50);
     const loop = (t: number) => {
       this.raf = requestAnimationFrame(loop);
-      if (t - this.lastFrame < 50) return;
+      // While a pinch, drag or wheel is moving the camera the browser only has to move the finished picture; repainting
+      // the whole world under it held up the gesture. Turning still repaints: the picture itself changes.
+      const turning = this.thT != null && this.thT !== this.th;
+      if (!turning && t - this.gestureAt < 150 && t - this.lastFrame < 250) return;
+      if (t - this.lastFrame < (turning ? 33 : 50)) return;
       this.lastFrame = t;
       this.draw(t);
     };
@@ -385,9 +402,10 @@ export class Island {
 
   dispose() {
     this.disposed = true;
-    if (this.layers) keep = { img: this.img, layers: this.layers, foamC: this.foamC, proj: this.proj, projStill: this.projStill, projKey: this.projKey };
+    if (this.layers) keep = { img: this.img, layers: this.layers, sides: this.sides, foamC: this.foamC, proj: this.proj, projStill: this.projStill, projKey: this.projKey };
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this.ar);
+    cancelAnimationFrame(this.camRaf);
     if (this.fst) clearTimeout(this.fst);
     this.off.forEach((f) => f());
   }
@@ -430,17 +448,34 @@ export class Island {
       y: Math.min(vh * 0.5 - 60 * s, Math.max(vh * 0.5 - (WORLD_H - 30) * s, c.y)),
     };
   }
+  /**
+   * The camera changes at once; the screen follows at the next animation frame. Pointer and wheel events come faster
+   * than frames, and moving the labels for each one made the browser lay the page out again and again.
+   */
   private setCam(c: Island["cam"]) {
     this.cam = this.clampCam(c);
+    if (this.camRaf) return;
+    this.camRaf = requestAnimationFrame(() => {
+      this.camRaf = 0;
+      this.applyCam();
+    });
+  }
+  private applyCam() {
     this.world.style.transform = `translate3d(${this.cam.x}px,${this.cam.y}px,0) scale(${this.cam.s})`;
     this.positionOverlays();
+  }
+  /** A gesture is moving the camera: let the compositor have the frames. */
+  private gesture() {
+    this.gestureAt = performance.now();
   }
   private animateTo(tgt: Island["cam"], ms = 450) {
     cancelAnimationFrame(this.ar);
     const from = { ...this.cam }, to = this.clampCam(tgt), t0 = performance.now();
     const step = (t: number) => {
       const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
-      this.setCam({ s: from.s + (to.s - from.s) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
+      // Already inside a frame: put it on screen now rather than a frame later.
+      this.cam = this.clampCam({ s: from.s + (to.s - from.s) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
+      this.applyCam();
       if (k < 1) this.ar = requestAnimationFrame(step);
     };
     this.ar = requestAnimationFrame(step);
@@ -519,11 +554,14 @@ export class Island {
   positionOverlays() {
     const vw = window.innerWidth, vh = window.innerHeight, c = this.cam;
     const k = Math.max(0.55, Math.min(1, c.s / 0.9)), compact = c.s < 0.6;
-    this.overlay.querySelectorAll<HTMLElement>("[data-wx]").forEach((el) => {
+    // Every size is read before anything is written, so the page is laid out at most once, not once per label.
+    const labels = [...this.overlay.querySelectorAll<HTMLElement>("[data-wx]")].map((el) => ({ el, w: el.offsetWidth, h: el.offsetHeight }));
+    const hits = this.hitTh === this.th ? [] : [...this.world.querySelectorAll<HTMLElement>("[data-hx]")].map((el) => ({ el, w: el.offsetWidth, h: el.offsetHeight }));
+    for (const { el, w: w0, h: h0 } of labels) {
       if (el.dataset.minor) el.style.visibility = compact ? "hidden" : "visible";
       const q = this.ground(+el.dataset.wx!, +el.dataset.wy!);
       const sx = c.x + (q[0] + (+(el.dataset.ox ?? 0) || 0)) * c.s, sy = c.y + (q[1] + (+(el.dataset.oy ?? 0) || 0)) * c.s;
-      const kk = el.dataset.clamp ? 1 : k, w = el.offsetWidth * kk, h = el.offsetHeight * kk;
+      const kk = el.dataset.clamp ? 1 : k, w = w0 * kk, h = h0 * kk;
       let l = sx - w / 2, t = el.dataset.anchor === "bottom" ? sy - h : sy;
       if (el.dataset.clamp) {
         l = Math.max(64, Math.min(vw - w - 8, l));
@@ -531,12 +569,14 @@ export class Island {
       }
       el.style.transformOrigin = "0 0";
       el.style.transform = `translate(${Math.round(l)}px,${Math.round(t)}px) scale(${kk})`;
-    });
-    this.world.querySelectorAll<HTMLElement>("[data-hx]").forEach((el) => {
+    }
+    // Tap areas live inside the world, so only turning moves them.
+    for (const { el, w, h } of hits) {
       const gx = +el.dataset.hx!, gy = +el.dataset.hy!, q = this.P(gx, gy, zAt(gx, gy));
-      el.style.left = `${Math.round(q[0] - el.offsetWidth / 2)}px`;
-      el.style.top = `${Math.round(q[1] - el.offsetHeight + 10)}px`;
-    });
+      el.style.left = `${Math.round(q[0] - w / 2)}px`;
+      el.style.top = `${Math.round(q[1] - h + 10)}px`;
+    }
+    if (hits.length) this.hitTh = this.th;
   }
 
   // ---------- input ----------
@@ -564,11 +604,15 @@ export class Island {
         this.touched = true;
         this.vp.style.cursor = "grabbing";
       }
-      if (this.dragged) this.setCam({ ...this.g.cam, x: this.g.cam.x + dx, y: this.g.cam.y + dy });
+      if (this.dragged) {
+        this.gesture();
+        this.setCam({ ...this.g.cam, x: this.g.cam.x + dx, y: this.g.cam.y + dy });
+      }
     } else if (this.ptrs.size >= 2 && this.pz) {
       const [a, b] = [...this.ptrs.values()], c = this.pz.cam;
       const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const s = this.clampS((c.s * d) / this.pz.d), wx = (this.pz.mx - c.x) / c.s, wy = (this.pz.my - c.y) / c.s;
+      this.gesture();
       this.setCam({ s, x: mx - wx * s, y: my - wy * s });
       // Twisting the fingers turns the island with them, past a small angle so a plain pinch does not.
       const turn = Math.atan2(b.y - a.y, b.x - a.x) - this.pz.angle, by = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -593,6 +637,7 @@ export class Island {
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     this.touched = true;
+    this.gesture();
     const trackpadPan = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY));
     if (trackpadPan) {
       this.setCam({ ...this.cam, x: this.cam.x - e.deltaX, y: this.cam.y - e.deltaY });
@@ -946,7 +991,7 @@ export class Island {
       this.mkTints();
       this.buildBg();
       // Kept at once (not only on leaving), so a second mount straight after this one reuses it.
-      keep = { img: this.img, layers: this.layers!, foamC: this.foamC, proj: null, projStill: null, projKey: null };
+      keep = { img: this.img, layers: this.layers!, sides: this.sides, foamC: this.foamC, proj: null, projStill: null, projKey: null };
     });
   }
   private mkTints() {
@@ -972,7 +1017,7 @@ export class Island {
   /** One flat canvas per terrain level; buildProj extrudes them for the current rotation. */
   private buildBg() {
     const LW = MAP_W * 64, LH = MAP_H * 64, X0 = TX0, X1 = TX0 + MAP_W, Y0 = TY0, Y1 = TY0 + MAP_H;
-    const LY = (this.layers = [0, 1, 2, 3].map(() => {
+    const LY = [0, 1, 2, 3].map(() => {
       const k = document.createElement("canvas");
       k.width = LW;
       k.height = LH;
@@ -980,7 +1025,9 @@ export class Island {
       x.imageSmoothingEnabled = false;
       x.translate(-X0 * 64, -Y0 * 64);
       return x;
-    }));
+    });
+    const layers: Img[] = (this.layers = LY.map((x) => x.canvas));
+    this.sides = null;
     this.projKey = null;
     const E = this.img.elev, SH = this.img.shadow2 ?? this.img.shadow;
     const idx = (m: (x: number, y: number) => boolean, x: number, y: number) => {
@@ -1054,11 +1101,42 @@ export class Island {
     fx.drawImage(f2, 0, 0);
     this.foamC = fc;
     still(fc, (im) => (this.foamC = im));
+    // Decoded copies draw several times faster than canvases (see still()).
+    LY.forEach((x, L) => still(x.canvas, (im) => (layers[L] = im)));
+  }
+  /**
+   * The cliff sides for turning: each layer at half size, shaded once. Building the sides with a filter on every
+   * slice took a phone's GPU far longer than a frame, so turning the island stuttered.
+   */
+  private sideImages(): Img[] | null {
+    if (this.sides || !this.layers) return this.sides;
+    const LW = MAP_W * 64, LH = MAP_H * 64;
+    const sides: Img[] = (this.sides = this.layers.map((ly) => {
+      const cv = document.createElement("canvas");
+      cv.width = LW / 2;
+      cv.height = LH / 2;
+      const x = cv.getContext("2d")!;
+      const filters = "filter" in CanvasRenderingContext2D.prototype;
+      if (filters) x.filter = "brightness(.55) saturate(.8)";
+      x.drawImage(ly, 0, 0, LW / 2, LH / 2);
+      if (!filters) {
+        // No canvas filters (older Safari): darken what was drawn instead.
+        x.globalCompositeOperation = "source-atop";
+        x.fillStyle = "rgba(20,24,16,.45)";
+        x.fillRect(0, 0, cv.width, cv.height);
+      }
+      return cv;
+    }));
+    sides.forEach((cv, L) => still(cv as HTMLCanvasElement, (im) => (sides[L] = im)));
+    return sides;
   }
   private buildProj() {
     if (!this.layers) return null;
-    const key = this.th.toFixed(4);
+    // While turning (and a moment after), the quick build; once still, the full one, which is then kept.
+    const turning = performance.now() - this.turnedAt < 250;
+    const key = this.th.toFixed(4) + (turning ? "~" : "");
     if (this.projKey === key && this.proj) return this.projStill ?? this.proj;
+    if (turning && this.projKey === key.slice(0, -1) && this.proj) return this.projStill ?? this.proj;
     if (!this.proj) {
       this.proj = document.createElement("canvas");
       this.proj.width = WORLD_W;
@@ -1068,23 +1146,39 @@ export class Island {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, WORLD_W, WORLD_H);
     c.imageSmoothingEnabled = false;
+    const sides = turning ? this.sideImages() : null;
+    if (sides) {
+      const LW = MAP_W * 64, LH = MAP_H * 64;
+      this.layers.forEach((ly, L) => {
+        const top = L * ZL, bot = L === 0 ? -SLAB : (L - 1) * ZL;
+        for (let z = bot; z < top; z += 6) {
+          c.setTransform(...this.aff(z));
+          c.drawImage(sides[L], TX0 * 64, TY0 * 64, LW, LH);
+        }
+        c.setTransform(...this.aff(top));
+        c.drawImage(ly, TX0 * 64, TY0 * 64);
+      });
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      this.projKey = key;
+      this.projStill = null;
+      return this.proj;
+    }
     this.layers.forEach((ly, L) => {
       const top = L * ZL, bot = L === 0 ? -SLAB : (L - 1) * ZL;
       for (let z = bot; z < top; z += 3) {
         const k = (z - bot) / Math.max(1, top - bot);
         c.setTransform(...this.aff(z));
         c.filter = `brightness(${(0.42 + k * 0.25).toFixed(2)}) saturate(.8)`;
-        c.drawImage(ly.canvas, TX0 * 64, TY0 * 64);
+        c.drawImage(ly, TX0 * 64, TY0 * 64);
       }
       c.filter = "none";
       c.setTransform(...this.aff(top));
-      c.drawImage(ly.canvas, TX0 * 64, TY0 * 64);
+      c.drawImage(ly, TX0 * 64, TY0 * 64);
     });
     c.setTransform(1, 0, 0, 1, 0, 0);
     this.projKey = key;
     this.projStill = null;
-    // Not while the island is turning: the next frame replaces it.
-    if (this.thT == null || this.thT === this.th) still(this.proj, (im) => this.projKey === key && (this.projStill = im));
+    still(this.proj, (im) => this.projKey === key && (this.projStill = im));
     return this.proj;
   }
 
@@ -1822,9 +1916,11 @@ export class Island {
 
   // ---------- frame ----------
   private draw(t: number) {
-    if (this.thT != null && Math.abs(this.thT - this.th) > 0.001) {
-      this.th += (this.thT - this.th) * 0.35;
+    if (this.thT != null && this.thT !== this.th) {
+      // Under the fingers the island turns with them; from the keys it eases round.
+      this.th = this.ptrs.size >= 2 ? this.thT : this.th + (this.thT - this.th) * 0.35;
       if (Math.abs(this.thT - this.th) < 0.002) this.th = this.thT;
+      this.turnedAt = performance.now();
     }
     this.positionOverlays();
     const c = this.ctx, view = this.getView();

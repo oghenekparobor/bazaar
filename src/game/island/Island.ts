@@ -52,6 +52,8 @@ import {
   okAt,
   zAt,
 } from "./world";
+import { PLACES } from "../farms";
+import { snowOn, snowingOn, standing } from "./season";
 
 export type Workers = 1 | 2 | 3;
 
@@ -244,9 +246,10 @@ export function onIslandProgress(f: () => void) {
 let images: Promise<Record<string, Img>> | null = null;
 function islandImages() {
   let n = 0;
-  const one = () => setProgress((++n / IMGS.length) * 0.9);
+  const names = snowOn(new Date()) ? [...IMGS, "snowman"] : IMGS;
+  const one = () => setProgress((++n / names.length) * 0.9);
   images ??= Promise.all(
-    IMGS.map(
+    names.map(
       (k) =>
         new Promise<[string, HTMLImageElement | null]>((done) => {
           const im = new Image();
@@ -268,6 +271,7 @@ let keep: {
   proj: HTMLCanvasElement | null;
   projStill: ImageBitmap | null;
   projKey: string | null;
+  snow: number;
 } | null = null;
 
 /** Waves for each wind level: grid cell (px), share of cells with a crest, crest length, opacity, life (wind-clock ms), drift downwind (px). */
@@ -282,6 +286,40 @@ const hash2 = (x: number, y: number) => {
   const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
   return n - Math.floor(n);
 };
+
+/** Snow lies in cells this big (ground px), in drifts about DRIFT across. */
+const FLAKE = 8, DRIFT = 190;
+const COLS = (MAP_W * 64) / FLAKE, ROWS = (MAP_H * 64) / FLAKE;
+/** The ground round a farm shows how deep its market is (liquidityGround), so snow never covers it. */
+const FARM_GROUND = Object.values(PLACES).map((p) => [p.x * 4, p.y * 4 + 20]);
+/**
+ * Which cells of the map have snow on them, row by row: smooth noise, so it makes drifts, with slightly ragged edges.
+ * Worked out once for all levels, and the noise's coarse grid once per row: this runs while the island is loading.
+ */
+function snowCover(snow: number) {
+  const lies = new Uint8Array(COLS * ROWS), ease = (k: number) => k * k * (3 - 2 * k), from = 1 - 0.58 * snow;
+  const g0 = Math.floor((TX0 * 64) / DRIFT), coarse = new Float64Array(Math.ceil((MAP_W * 64) / DRIFT) + 3);
+  // The map's last row has no cliff face of its own: its lowest strip is what the cliff is drawn from, so it stays grass.
+  for (let r = 0; r < ROWS - 2; r++) {
+    const y = TY0 * 64 + r * FLAKE, gy = Math.floor(y / DRIFT), v = ease(y / DRIFT - gy);
+    for (let k = 0; k < coarse.length; k++) coarse[k] = hash2(g0 + k, gy) * (1 - v) + hash2(g0 + k, gy + 1) * v;
+    for (let q = 0; q < COLS; q++) {
+      const x = TX0 * 64 + q * FLAKE, gx = Math.floor(x / DRIFT), u = ease(x / DRIFT - gx);
+      const n = coarse[gx - g0] * (1 - u) + coarse[gx - g0 + 1] * u;
+      if (n + 0.04 <= from || n + (hash2(x, y) - 0.5) * 0.08 <= from) continue;
+      if (!FARM_GROUND.some(([fx, fy]) => ((x - fx) / 215) ** 2 + ((y - fy) / 175) ** 2 < 1)) lies[r * COLS + q] = 1;
+    }
+  }
+  return lies;
+}
+/** The falling flakes: where each starts across and down, its sway, and how near it is (size, speed, opacity). */
+const FLAKES = [0, 1, 2].map((near) => ({
+  size: 5 + near * 2,
+  alpha: 0.6 + near * 0.15,
+  blown: 0.015 + near * 0.008,
+  fall: 0.045 + near * 0.02,
+  at: Array.from({ length: 140 }, (_, k) => k * 3 + near).map((i) => [hash2(i, 1) * WORLD_W, hash2(i, 2) * WORLD_H, i]),
+}));
 
 export class Island {
   // --- camera ---
@@ -348,6 +386,11 @@ export class Island {
   ];
   /** Per farm: store events already played (keyed on their time) and the last position seen. */
   private seen = perFarm(() => ({ opening: 0, fill: 0, visit: 0, close: 0, added: 0, init: false, pos: null as IslandPosition | null }));
+  /** How much snow the land and trees are painted with, and when the calendar was last looked at. */
+  private snow = snowOn(new Date());
+  private snowAt = 0;
+  private snowing = snowingOn(new Date());
+  private readonly still = window.matchMedia("(prefers-reduced-motion: reduce)");
   private disposed = false;
   private readonly off: (() => void)[] = [];
 
@@ -369,6 +412,7 @@ export class Island {
       this.proj = keep.proj;
       this.projStill = keep.projStill;
       this.projKey = keep.projKey;
+      this.snow = keep.snow;
     } else this.loadImages();
     const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, k: K, f: (e: WindowEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(k, f as EventListener, o);
@@ -402,7 +446,7 @@ export class Island {
 
   dispose() {
     this.disposed = true;
-    if (this.layers) keep = { img: this.img, layers: this.layers, sides: this.sides, foamC: this.foamC, proj: this.proj, projStill: this.projStill, projKey: this.projKey };
+    if (this.layers) keep = { img: this.img, layers: this.layers, sides: this.sides, foamC: this.foamC, proj: this.proj, projStill: this.projStill, projKey: this.projKey, snow: this.snow };
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this.ar);
     cancelAnimationFrame(this.camRaf);
@@ -991,7 +1035,7 @@ export class Island {
       this.mkTints();
       this.buildBg();
       // Kept at once (not only on leaving), so a second mount straight after this one reuses it.
-      keep = { img: this.img, layers: this.layers!, sides: this.sides, foamC: this.foamC, proj: null, projStill: null, projKey: null };
+      keep = { img: this.img, layers: this.layers!, sides: this.sides, foamC: this.foamC, proj: null, projStill: null, projKey: null, snow: this.snow };
     });
   }
   private mkTints() {
@@ -1013,6 +1057,84 @@ export class Island {
     tint("pP", "#2a2018", 0.25, "coll");
     tint("tree", "#f2c84b", 0.42, "treeY");
     tint("tree", "#e0782e", 0.36, "treeO");
+    if (this.snow) this.snowTrees();
+  }
+  /** Trees with snow on the lit tips of their branches: fewer of them, and only the brightest, as it melts. */
+  private snowTrees() {
+    const base = this.img.tree;
+    if (!base) return;
+    // Only the swaying row of the sheet is ever drawn. The snow is the same on every tint, so the pixels are read once.
+    const w = base.width, h = 192, snow = document.createElement("canvas");
+    snow.width = w;
+    snow.height = h;
+    const x = snow.getContext("2d", { willReadFrequently: true })!;
+    x.drawImage(base, 0, 0);
+    const px = x.getImageData(0, 0, w, h), d = px.data, from = 215 - 75 * this.snow;
+    for (let i = 0; i < d.length; i += 4) {
+      // The green of the leaves tells light from shade; the trunk is redder than it is green.
+      const green = d[i + 1];
+      if (d[i + 3] < 200 || green < from || d[i] > green) {
+        d[i + 3] = 0;
+        continue;
+      }
+      const bright = green > 170;
+      d[i] = bright ? 246 : 205;
+      d[i + 1] = bright ? 250 : 222;
+      d[i + 2] = bright ? 253 : 236;
+      d[i + 3] = 255;
+    }
+    x.putImageData(px, 0, 0);
+    for (const k of ["tree", "treeY", "treeO"]) {
+      const im = this.img[k];
+      if (!im) continue;
+      const cv = document.createElement("canvas");
+      cv.width = w;
+      cv.height = h;
+      const c = cv.getContext("2d")!;
+      c.drawImage(im, 0, 0);
+      c.globalCompositeOperation = "source-atop";
+      c.drawImage(snow, 0, 0);
+      this.img[k + "S"] = cv;
+      still(cv, (im) => (this.img[k + "S"] = im));
+    }
+  }
+  /** Snow on the tops of one terrain level, with a shaded lower edge. Cliff faces and farm ground stay clear. */
+  private snowLayer(c: Ctx, L: number, lies: Uint8Array) {
+    const per = 64 / FLAKE;
+    c.save();
+    c.globalCompositeOperation = "source-atop";
+    for (let r = 0; r < ROWS; r++) {
+      const y = TY0 * 64 + r * FLAKE, ty = TY0 + Math.floor(r / per);
+      // Neighbouring cells of one colour are painted as one strip.
+      let from = 0, col = "";
+      for (let q = 0; q <= COLS; q++) {
+        const i = r * COLS + q;
+        let next = "";
+        if (q < COLS && lies[i]) {
+          const tx = TX0 + Math.floor(q / per);
+          if (lv(tx, ty) === L && !isStair(tx, ty)) next = !lies[i + COLS] ? "#b9cedd" : hash2(y, TX0 * 64 + q * FLAKE) < 0.06 ? "#dde9f2" : "#f3f8fc";
+        }
+        if (next === col) continue;
+        if (col) {
+          c.fillStyle = col;
+          c.fillRect(TX0 * 64 + from * FLAKE, y, (q - from) * FLAKE, FLAKE);
+        }
+        from = q;
+        col = next;
+      }
+    }
+    c.restore();
+  }
+  /** Once a minute, look at the calendar: a page left open overnight melts (or whitens) with everyone else's. */
+  private season(t: number) {
+    if (!this.layers || t - this.snowAt < 60_000) return;
+    this.snowAt = t;
+    const now = new Date(), snow = snowOn(now);
+    this.snowing = snowingOn(now);
+    if (snow === this.snow) return;
+    this.snow = snow;
+    this.mkTints();
+    this.buildBg();
   }
   /** One flat canvas per terrain level; buildProj extrudes them for the current rotation. */
   private buildBg() {
@@ -1080,6 +1202,10 @@ export class Island {
             c.fillStyle = "rgba(30,60,40,.35)";
             for (let k = 1; k < 4; k++) c.fillRect(sx * 64 + 8, sy * 64 + k * 15, 48, 3);
           }
+    }
+    if (this.snow) {
+      const lies = snowCover(this.snow);
+      for (let L = 1; L <= 3; L++) this.snowLayer(LY[L], L, lies);
     }
     // Foam: the beach layer blurred outwards, two rings.
     const mk = (r: number, col: string) => {
@@ -1222,7 +1348,7 @@ export class Island {
   }
   private tree(c: Ctx, x: number, y: number, o: number, _t: number, v = 0) {
     const t = this.windT; // trees sway with the wind
-    this.blit(c, ["tree", "treeY", "treeO"][v % 3], (Math.floor(t / 180 + o * 2) % 4) * 192, 0, 192, 192, x, y, 96, 170);
+    this.blit(c, ["tree", "treeY", "treeO"][v % 3] + (this.snow ? "S" : ""), (Math.floor(t / 180 + o * 2) % 4) * 192, 0, 192, 192, x, y, 96, 170);
   }
   private gateDraw(c: Ctx, open: boolean) {
     const z = zAt(GATE[0], GATE[1]), a = this.P(GATE[0], GATE[1] - 46, z), b = this.P(GATE[0], GATE[1] + 46, z);
@@ -1426,6 +1552,21 @@ export class Island {
       c.stroke();
       c.restore();
     }
+  }
+
+  /** Snow falling over the whole island, as heavy on the last day of the season as on the first, blown by the same wind as the trees. Square flakes: rain, which means a deep market, is streaks. */
+  private snowfall(c: Ctx, t: number) {
+    if (!this.snowing || this.still.matches) return;
+    c.save();
+    c.fillStyle = "#ffffff";
+    for (const f of FLAKES) {
+      c.globalAlpha = f.alpha;
+      for (const [x0, y0, i] of f.at) {
+        const x = (x0 + this.windT * f.blown + Math.sin(t / 900 + i) * 16) % WORLD_W, y = (y0 + t * f.fall) % WORLD_H;
+        c.fillRect(Math.round(x), Math.round(y), f.size, f.size);
+      }
+    }
+    c.restore();
   }
 
   // ---------- wind, rival crews, stampede ----------
@@ -1923,6 +2064,7 @@ export class Island {
       this.turnedAt = performance.now();
     }
     this.positionOverlays();
+    this.season(t);
     const c = this.ctx, view = this.getView();
     for (const f of view.farms) this.syncEvents(f);
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -2020,6 +2162,7 @@ export class Island {
     sp.push({ y: this.depth(MOORING[0], MOORING[1]), f: () => this.homeShip(c, t) });
     for (const [k, x, y] of DECO) if (okAt(x, y)) add(x, y, (sx, sy) => this.blit(c, k, 0, 0, 64, 64, sx, sy, 32, 48));
     for (const [x, y, o, v] of TREES) if (okAt(x, y)) add(x, y, (sx, sy) => this.tree(c, sx, sy, o, t, v));
+    standing(this.snow).forEach(([x, y], i) => add(x, y, (sx, sy) => this.blit(c, "snowman", i * 32, 0, 32, 64, sx, sy, 16, 60, 2)));
     add(SPOTS.mine.x, SPOTS.mine.y, (x, y) => {
       this.blit(c, "mine", 0, 0, 192, 128, x, y, 96, 112, 1.2);
       if (Math.floor(t / 300) % 5 === 0) {
@@ -2158,6 +2301,7 @@ export class Island {
     this.stationSigns(c, view);
     this.smoke(c, view);
     this.rain(c, view, t);
+    this.snowfall(c, t);
     this.drawBandits(c, fr);
     this.drawClouds(c, t);
     this.gale(c, view, t);
